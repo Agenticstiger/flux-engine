@@ -96,10 +96,11 @@ def test_the_numbers_read_from_joined_rows_rest_on_the_profile(tmp_path: Path) -
     assert len(under_rule) == 8 and {item["source"] for item in under_rule} == {"profile"}
 
 
-def test_the_eight_numbers_are_counted_as_resting_on_the_profile(tmp_path: Path) -> None:
+def test_the_twelve_numbers_are_counted_as_resting_on_the_profile(tmp_path: Path) -> None:
     counts = _line(_init(tmp_path, _profile(SHARE, WEIGHTS)))
-    # Before the numbers were labelled, the same bundle counted 1 on the profile and 11 default.
-    assert counts == {"declared": 32, "profile": 9, "assumed": 20, "default": 3}
+    # The rule's eight, the four edges of the histogram `verify` compares, and its row count. The
+    # two statistics it compares have an assumed tolerance each.
+    assert counts == {"declared": 38, "profile": 13, "assumed": 22, "default": 3}
 
 
 def test_a_profile_without_joined_row_statistics_gives_the_register_it_gave(

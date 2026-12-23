@@ -111,6 +111,7 @@ __all__ = [
     "PropertyOutcome",
     "Refusal",
     "emit_stream_digest",
+    "joined_reference",
     "joined_statistics",
     "relationship_statistic_ids",
     "slice_refusal",
@@ -1133,6 +1134,80 @@ def _profiled_statistics(
     )
 
 
+def joined_reference(
+    block: FidelityBlock,
+    profile: Profile,
+    declared: JoinedStatistic,
+    held: JoinedRelationship,
+    domain: Optional[str],
+) -> StatisticEntry:
+    """The profile's statistic for *declared*, or refuse (``FLX-5037``) one it cannot answer.
+
+    The relationship is the profile's entry with the same name between the same two tables,
+    joined on the same key columns: a join on other columns counts other rows. *domain* is the one
+    the contract reads an expression's operands in, ``None`` for a rule.
+    """
+    name = declared.relationship
+    entries = [
+        entry
+        for entry in profile.relationships
+        if entry.name == name and entry.child_table == block.expose_id
+    ]
+    if len(entries) != 1:
+        holds = "two entries for" if entries else "no statistics over"
+        raise FluxError(FLX_5037, f"the profile holds {holds} the relationship {name!r}")
+    (found,) = entries
+    profiled = set(zip(found.child_columns, found.parent_columns, strict=True))
+    declared_keys = set(zip(held.child_columns, held.parent_columns, strict=True))
+    if found.parent_table != held.parent_table or profiled != declared_keys:
+        raise FluxError(
+            FLX_5037,
+            f"the profile joins the relationship {name!r} to another table or on other columns "
+            "than the contract",
+        )
+    bits = block.encoding.fractional_bits
+    if declared.expression is not None and profile.fractional_bits != bits:
+        raise FluxError(
+            FLX_5037,
+            f"the profile forms the expression on fractionalBits "
+            f"{profile.fractional_bits}, the block declares {bits}",
+        )
+    statistics = _profiled_statistics(found, declared)
+    if not statistics:
+        raise FluxError(FLX_5037, f"the profile holds no statistic for {declared.subject}")
+    reference = next((each for each in statistics if each.bins == declared.declaration.bins), None)
+    if reference is None:
+        raise FluxError(
+            FLX_5037,
+            f"the profile holds a statistic for {declared.subject}, but not with its bins",
+        )
+    if declared.expression is not None:
+        _require_operands(block, profile, declared.expression, held.parent_table, domain)
+    return reference
+
+
+def _require_operands(
+    block: FidelityBlock,
+    profile: Profile,
+    wanted: ExpressionDeclaration,
+    parent: str,
+    domain: Optional[str],
+) -> None:
+    """Refuse (``FLX-5037``) a profile that reads an operand in another unit than the run does.
+
+    A timestamp's difference is in milliseconds, so the bins of a column read as a number are
+    not the bins the run counts on. A ``category`` states no unit: a whole-number column that
+    declares its values is one to a profile, and an operand all the same.
+    """
+    for table, column in ((block.expose_id, wanted.column), (parent, wanted.parent)):
+        held = profile.tables[table].columns[column].domain
+        if held not in (domain, "category"):
+            raise FluxError(
+                FLX_5037,
+                f"the profile reads column {column!r} of {table!r} as {held}, the run as {domain}",
+            )
+
+
 def width_units_of(compiled: CompiledFidelity, entry: CompiledProperty) -> Optional[int]:
     """The declared range's width on the block's grid, for a mean or a quantile.
 
@@ -1523,71 +1598,6 @@ class ClearProfile:
             [],
         )
 
-    def _joined_reference(
-        self, declared: JoinedStatistic, held: JoinedRelationship
-    ) -> StatisticEntry:
-        """The profile's statistic for *declared*, or refuse (``FLX-5037``).
-
-        The relationship is the profile's entry with the same name between the same two tables,
-        joined on the same key columns: a join on other columns counts other rows.
-        """
-        block = self.compiled.block
-        name = declared.relationship
-        entries = [
-            entry
-            for entry in self.profile.relationships
-            if entry.name == name and entry.child_table == block.expose_id
-        ]
-        if len(entries) != 1:
-            holds = "two entries for" if entries else "no statistics over"
-            raise FluxError(FLX_5037, f"the profile holds {holds} the relationship {name!r}")
-        (found,) = entries
-        profiled = set(zip(found.child_columns, found.parent_columns, strict=True))
-        declared_keys = set(zip(held.child_columns, held.parent_columns, strict=True))
-        if found.parent_table != held.parent_table or profiled != declared_keys:
-            raise FluxError(
-                FLX_5037,
-                f"the profile joins the relationship {name!r} to another table or on other columns "
-                "than the contract",
-            )
-        bits = block.encoding.fractional_bits
-        if declared.expression is not None and self.profile.fractional_bits != bits:
-            raise FluxError(
-                FLX_5037,
-                f"the profile forms the expression on fractionalBits "
-                f"{self.profile.fractional_bits}, the block declares {bits}",
-            )
-        statistics = _profiled_statistics(found, declared)
-        if not statistics:
-            raise FluxError(FLX_5037, f"the profile holds no statistic for {declared.subject}")
-        for candidate in statistics:
-            if candidate.bins == declared.declaration.bins:
-                return candidate
-        raise FluxError(
-            FLX_5037,
-            f"the profile holds a statistic for {declared.subject}, but not with its bins",
-        )
-
-    def _require_operands(
-        self, wanted: ExpressionDeclaration, parent: str, domain: Optional[str]
-    ) -> None:
-        """Refuse (``FLX-5037``) a profile that reads an operand in another unit than the run does.
-
-        A timestamp's difference is in milliseconds, so the bins of a column read as a number are
-        not the bins the run counts on. A ``category`` states no unit: a whole-number column that
-        declares its values is one to a profile, and an operand all the same.
-        """
-        for table, column in (
-            (self.compiled.block.expose_id, wanted.column),
-            (parent, wanted.parent),
-        ):
-            held = self.profile.tables[table].columns[column].domain
-            if held not in (domain, "category"):
-                raise FluxError(
-                    FLX_5037,
-                    f"the profile reads column {column!r} of {table!r} as {held}, the run as {domain}",
-                )
-
     def _evaluate_joined(self, declared: JoinedStatistic) -> Tuple[PropertyOutcome, List[Refusal]]:
         """Compare one statistic over a relationship with the profile's, refusing only that one."""
         base = declared.outcome()
@@ -1608,9 +1618,7 @@ class ClearProfile:
                 margin=render_exact(compiled.margin) if compiled.margin is not None else None,
                 epsilon=render_exact(compiled.epsilon),
             )
-            reference = self._joined_reference(declared, held)
-            if declared.expression is not None:
-                self._require_operands(declared.expression, held.parent_table, counted.domain)
+            reference = joined_reference(block, self.profile, declared, held, counted.domain)
             (group,) = reference.groups
             synthetic = counted.statistic
             if not group.published or group.statistic is None:

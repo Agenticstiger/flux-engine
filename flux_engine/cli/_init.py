@@ -1340,6 +1340,54 @@ def _left_out_name(prop: Any) -> str:
     return f"{document['property']} of {' and '.join(printable(str(name)) for name in columns)}"
 
 
+def _joined_checks_document(expose: Any) -> Dict[str, Any]:
+    """What the expose's block declares over its relationships and leaves out; nothing for neither."""
+    found: Dict[str, Any] = {}
+    if expose.joined:
+        found["relationships"] = [dict(entry) for entry in expose.joined]
+    if expose.joined_left_out:
+        found["relationshipsLeftOut"] = [
+            {"statistic": name, "reason": why} for name, why in expose.joined_left_out
+        ]
+    return found
+
+
+def _joined_checks_lines(exposes: Sequence[Any]) -> List[str]:
+    """What a person should know of the joined-row statistics `verify` compares, and of those it does not."""
+    from flux_engine.seam.coverage import printable
+
+    lines = []
+    drawn = [
+        f"{printable(expose.expose_id)} (over relationship {printable(str(entry['relationship']))})"
+        for expose in exposes
+        for entry in expose.joined
+        if "expressions" in entry
+    ]
+    if drawn:
+        noun = "a histogram" if len(drawn) == 1 else "histograms"
+        lines.append(
+            f"checks: `verify` compares {noun} of {', '.join(drawn)} with the profile's, and that "
+            "check can fail. A run draws one difference or ratio for every parent alike and cuts it to the "
+            "rule's bounds, so where it is commonly a large share of the parent's value the histogram "
+            "moves, most visibly on a large table. So it does where many rows violate the rule or are not "
+            "covered by it. If it does not matter to your use, raise the entry's `max` under "
+            "`fidelity.relationships` and run again"
+        )
+    left_out = [
+        f"  - {printable(expose.expose_id)}: {printable(name)}: {printable(why)}"
+        for expose in exposes
+        for name, why in expose.joined_left_out
+    ]
+    if left_out:
+        noun = "statistic" if len(left_out) == 1 else "statistics"
+        lines.append(
+            f"checks: left out {len(left_out)} joined-row {noun} the bundle was written from, which "
+            "`verify` does not compare the run with:"
+        )
+        lines += left_out
+    return lines
+
+
 def _described(
     directory: str,
     bundle: Any,
@@ -1392,7 +1440,7 @@ def _described(
         if expose.copula is not None:
             lines += [f"  copula: {printable(sentence)}" for sentence in expose.copula.notes]
         assumptions += expose.assumptions
-        if not expose.properties:
+        if not expose.properties and not expose.joined:
             (carried if expose.carries else nothing_to_verify).append(printable(expose.expose_id))
         left_out += [
             (printable(expose.expose_id), _left_out_name(prop)) for prop in expose.left_out
@@ -1411,6 +1459,7 @@ def _described(
                     {"subject": subject, "assumption": sentence}
                     for subject, sentence in expose.assumptions
                 ],
+                **_joined_checks_document(expose),
                 **(
                     {
                         "copula": {
@@ -1446,6 +1495,7 @@ def _described(
             f"compare with (FLX-5037): {gone}; the fidelity block lists no such property, "
             "and a profile that carries the statistic lets you declare it"
         )
+    lines += _joined_checks_lines(bundle.exposes)
     if nothing_to_verify:
         tables = ", ".join(nothing_to_verify)
         noun, has = ("table", "has") if len(nothing_to_verify) == 1 else ("tables", "have")

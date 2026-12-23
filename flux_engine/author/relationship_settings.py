@@ -46,7 +46,11 @@ from flux_engine.generator.rules import Band, _bounds_leaves
 from flux_engine.seam.keys import ContractKeys, Relationship
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM
 
-__all__ = ["RelationshipSettings", "plan_relationship_settings"]
+__all__ = [
+    "RelationshipSettings",
+    "RuleSetting",
+    "plan_relationship_settings",
+]
 
 #: The name a document gives the choice to release joined-row statistics without noise.
 JOINED_ROWS = "joinedRows"
@@ -59,7 +63,7 @@ _PERCENT_PLACES = Decimal("0.0001")
 _Note = Tuple[Tuple[str, ...], str]
 
 #: A setting of a rule of an emit: the emit's expose id, the rule's id and the setting's key.
-_Setting = Tuple[str, str, str]
+RuleSetting = Tuple[str, str, str]
 
 #: A number a setting wrote: its position below the namespace, and the profile pointer and note
 #: of the statistic it was read from.
@@ -78,14 +82,14 @@ class RelationshipSettings:
     unused: List[_Note] = field(default_factory=list)
 
     #: The statistic each setting was read from, by the emit's expose id, the rule's id and the key.
-    origins: Dict[_Setting, Tuple[Tuple[str, ...], str]] = field(default_factory=dict)
+    origins: Dict[RuleSetting, Tuple[Tuple[str, ...], str]] = field(default_factory=dict)
 
-    def merge_into(self, emits: Mapping[str, Any]) -> Set[_Setting]:
+    def merge_into(self, emits: Mapping[str, Any]) -> Set[RuleSetting]:
         """Write the settings under each emit's ``invariants``, never replacing one already there.
 
         Returns the settings it wrote: one the emit already held is kept, and is not among them.
         """
-        wrote: Set[_Setting] = set()
+        wrote: Set[RuleSetting] = set()
         for expose_id, rules in self.settings.items():
             emit = emits.get(expose_id)
             if not isinstance(emit, dict):
@@ -99,7 +103,15 @@ class RelationshipSettings:
                         wrote.add((expose_id, rule, key))
         return wrote
 
-    def written_numbers(self, wrote: Set[_Setting]) -> List[_Number]:
+    def generated(self, expose_id: str, wrote: Set[RuleSetting]) -> Set[str]:
+        """The columns of *expose_id* that a setting in *wrote* has a rule draw."""
+        return {
+            str(self.settings[expose][rule]["generates"])
+            for expose, rule, key in wrote
+            if expose == expose_id and key == "generates"
+        }
+
+    def written_numbers(self, wrote: Set[RuleSetting]) -> List[_Number]:
         """What each number of the settings in *wrote* rests on, for the parameter register.
 
         Each is the number's position below the emit's namespace (``emits``, the expose id,
@@ -338,6 +350,8 @@ def _rule_target(
         )
     if context.holds(rule, "target"):
         return "the bundle already holds a target for this rule, and it is kept"
+    if (context.expose_id, rule, "target") in context.plan.origins:
+        return "another statistic already sets the target of this rule"
     share = (Decimal(counts[0]) * 100 / Decimal(sum(counts))).quantize(
         _PERCENT_PLACES, rounding=ROUND_HALF_EVEN
     )

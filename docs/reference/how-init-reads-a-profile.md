@@ -24,6 +24,7 @@ The rules run from the most the profile says to the least. Each row is one rule,
 | the same, grouped by an INT column the profile lists at most 64 whole numbers of (a `levelHistogram/1` or `support/1`) | that INT column declared as a categorical over those integer levels (canonical decimal text, each inside the contract's range), then `given` it as above | profile |
 | a histogram or level counts `per` the columns a contract `dependency` follows, when those columns are a key of the table or a relationship's foreign key | the dependent column drawn from that statistic in place of the one that counts rows, no histogram or mean property for it (a run's properties count rows, the statistic counts entities), and a choice that says so | profile |
 | children per parent of a relationship the contract declares (`relationships`) | a `counts` entry whose `children` are the histogram's classes, so each class of parents holds its published share of the parents; a relationship the layout cannot place keeps the foreign key's `bins` and `binWeights`, each class a share of the parent's keys | assumption, from the profile's counts |
+| the joined rows of a relationship: how many violate a contract rule, or the histogram of a difference or a ratio over a parent column (format `1-8-0`) | the rule's `target`, or its draw (`generates` and `distribution`), and an entry of `fidelity.relationships` that `verify` compares the run with | profile, with the tolerance assumed |
 | as many distinct values as values | `unique: true`: an identifier the engine derives | no number |
 | an `enum(...)` type | `support: declared`, with `maxCardinality` its number of levels | contract |
 | a key, in its `semantics` | no key of its own: the engine reads keys from the contract | no number |
@@ -111,6 +112,15 @@ These rules shape the assumptions:
   the bundle says so. A column with a null fraction, one a summary over the children sets, a key, a column of a
   rule, or one drawn given a linked row cannot be given. The ledger says why, and the entry has no `given`.
   A relationship's noisy histogram is read as its point estimate, as a column's is, with its noise in the ledger.
+- A joined-row statistic that sets a rule's target or draw is also declared in the child's
+  `fidelity.relationships`, so `verify` compares the run with it. One that sets nothing is not declared. One that `verify`
+  would refuse whatever the run holds is left out, and `init` prints it with the reason: a difference of two dates, bins off the
+  block's grid, a parent that keeps versions of its rows under the key, a profile that joins on other columns. A run draws one
+  difference or ratio for every parent alike and cuts it to the rule's bounds, and it draws a row that violates the rule or is not covered by it from the column's own
+  statistics, so the check of its histogram can fail
+  ([what to do then](../how-to/score-a-run-against-a-profile.md#a-histogram-over-joined-rows-is-outside)). A committed slice cannot
+  answer a block that declares `relationships` (`FLX-5039`): to check such a bundle against a slice, take the entry out first, with the lines of the
+  `parameters` register that point into it, and lower the position in the lines that point into a later entry.
 - A table whose profile publishes `kendallTau/1` gets one `fidelity.copula`. The same holds for `spearmanRho/1` when no Kendall value is published for
   any pair. The copula covers the number and timestamp columns that `init` draws from bins and
   weights, with no `given` and no `allocation`. It leaves out any column that a clique, rule, key, relationship, history or date

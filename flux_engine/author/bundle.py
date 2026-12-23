@@ -169,6 +169,7 @@ from flux_engine.author.history import (
 )
 from flux_engine.author.history import _pointers as declared_pointers
 from flux_engine.author.identifier_formats import identifier_labels, identifiers_block
+from flux_engine.author.joined_checks import JoinedChecks, plan_joined_checks
 from flux_engine.author.ledger import Ledger
 from flux_engine.author.noisy import cite_noisy, point_estimates
 from flux_engine.author.order_activation import OrderedBy
@@ -312,6 +313,11 @@ class AuthoredExpose:
     #: The properties the profile has no statistic for (``FLX-5037``), left out of a block that
     #: carries no other property.
     left_out: List[PropertyPlan] = field(default_factory=list)
+    #: What the block declares over the expose's relationships: the joined-row statistics of the
+    #: profile that the bundle was written from.
+    joined: List[Dict[str, Any]] = field(default_factory=list)
+    #: The joined-row statistics that were read and are not declared: what each is, and why.
+    joined_left_out: List[Tuple[str, str]] = field(default_factory=list)
     #: The history a projected emit takes the values of some columns from, which are not scored.
     carries: Optional[str] = None
     skipped: Optional[str] = None
@@ -5543,6 +5549,13 @@ def _dated_cited(
             yield key, entry, member, tokens, how
 
 
+def _report_joined_checks(authored: Sequence[AuthoredExpose], checks: JoinedChecks) -> None:
+    """Give each expose what its block declares over its relationships, and what it leaves out."""
+    for expose in authored:
+        expose.joined = checks.declared.get(expose.expose_id, [])
+        expose.joined_left_out = checks.left_out.get(expose.expose_id, [])
+
+
 def _joined_labels(
     profile: Mapping[str, Any], numbers: Sequence[Tuple[Tuple[str, ...], Tuple[str, ...], str]]
 ) -> List[Tuple[Tuple[str, ...], Basis]]:
@@ -6530,7 +6543,16 @@ def _draft_documents(
         spread.unused + histories.unused + dated.unused + joined.unused,
         spread.records,
     )
-    joined_numbers = joined.written_numbers(joined.merge_into(emits))
+    wrote = joined.merge_into(emits)
+    for expose in planned.authored:
+        # A rule cannot draw a column whose rows are allocated exactly (FLX-6210).
+        for plan in expose.columns:
+            if plan.name in joined.generated(expose.expose_id, wrote):
+                _sample_again(plan)
+    checks = plan_joined_checks(contract, reading.profile, reading.scored, joined, wrote, emits)
+    checks.declare_in(emits)
+    _report_joined_checks(planned.authored, checks)
+    joined_numbers = joined.written_numbers(wrote) + checks.numbers
     simulation = _simulation_document(contract, planned.authored, namespace, layers.window, team)
     contract_ids = {
         str(expose.get("exposeId")) for expose in contract["exposes"] if isinstance(expose, Mapping)
@@ -6550,6 +6572,7 @@ def _draft_documents(
             namespace, spread, dated, reading.profile, declared is not None, histories.derived
         )
         + _joined_labels(reading.profile, joined_numbers)
+        + checks.tolerances
         + list(identifier_labels(namespace)),
     )
     # The register counts numbers as the engine reads the files back (a YAML
@@ -7975,10 +7998,16 @@ def _release_dated_columns(exposes: Sequence[AuthoredExpose], dated: Any) -> Non
     for expose in exposes:
         held = set_by_dates.get(expose.expose_id, ())
         for plan in expose.columns:
-            if plan.name in held and plan.declaration.get("allocation") == "exact":
-                del plan.declaration["allocation"]
-                if plan.how.endswith(EXACT_HOW):
-                    plan.how = plan.how[: -len(EXACT_HOW)].rstrip("; ")
+            if plan.name in held:
+                _sample_again(plan)
+
+
+def _sample_again(plan: ColumnPlan) -> None:
+    """Take ``allocation: exact`` off *plan*, and the words that say so."""
+    if plan.declaration.get("allocation") == "exact":
+        del plan.declaration["allocation"]
+        if plan.how.endswith(EXACT_HOW):
+            plan.how = plan.how[: -len(EXACT_HOW)].rstrip("; ")
 
 
 def _declare_copulas(

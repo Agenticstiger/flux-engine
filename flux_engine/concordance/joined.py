@@ -57,13 +57,14 @@ from flux_engine.concordance.verifier import (
     FidelityEvaluation,
     GroupOutcome,
     Refusal,
+    joined_reference,
     joined_statistics,
 )
 from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError
 from flux_engine.expr2.evaluate import decoder
 from flux_engine.expr2.rows import Rows
-from flux_engine.expr2.scope import Link, Model
+from flux_engine.expr2.scope import Expose, Link, Model
 from flux_engine.generator.rules import model_from_contract
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.keys import declared_exposes
@@ -75,10 +76,17 @@ from flux_stats.fidelity import (
     declared_value_domain,
 )
 from flux_stats.fixedpoint import FLX_5005, Grid
+from flux_stats.profile import Profile
 from flux_stats.reading import ValueDomain, read_exact
 from flux_stats.registry import GroupStatistic
 
-__all__ = ["JoinedCount", "JoinedRelationship", "count_joined_rows", "coverage_notes"]
+__all__ = [
+    "JoinedCount",
+    "JoinedRelationship",
+    "count_joined_rows",
+    "coverage_notes",
+    "refused_before_a_run",
+]
 
 #: Why a statistic leaves a child row out, as a note states it.
 NOT_JOINED = "that join no parent row"
@@ -240,6 +248,19 @@ class _Tables:
         )
 
 
+def _no_one_row(link: Link) -> str:
+    return f"so a row that {link.name!r} links has no one row of {link.target!r} to be joined with"
+
+
+def _require_unversioned(target: Expose, link: Link) -> None:
+    """Refuse (``FLX-5005``) a link that joins on the key its target keeps versions of its rows under."""
+    if target.versions is not None and set(target.versions.entity) == set(link.to_columns):
+        raise FluxError(
+            FLX_5005,
+            f"{link.target!r} keeps versions of its rows under the key, {_no_one_row(link)}",
+        )
+
+
 def _read_link(tables: _Tables, source: str, link: Link) -> None:
     """Read the keys *link* joins on, or refuse (``FLX-5005``) one with more than one row to reach.
 
@@ -252,21 +273,40 @@ def _read_link(tables: _Tables, source: str, link: Link) -> None:
     if (link.target, link.to_columns) in tables.unique:
         return
     target = tables.model.exposes[link.target]
-    no_one_row = (
-        f"so a row that {link.name!r} links has no one row of {link.target!r} to be joined with"
-    )
-    if target.versions is not None and set(target.versions.entity) == set(link.to_columns):
-        raise FluxError(
-            FLX_5005, f"{link.target!r} keeps versions of its rows under the key, {no_one_row}"
-        )
+    _require_unversioned(target, link)
     keys = [decoder(target.columns[name]) for name in link.to_columns]
     seen: Set[Tuple[Any, ...]] = set()
     for cells in zip(*stored, strict=True):
         key = tuple(read(cell) for read, cell in zip(keys, cells, strict=True))
         if key in seen and None not in key:
-            raise FluxError(FLX_5005, f"{link.target!r} repeats a key, {no_one_row}")
+            raise FluxError(FLX_5005, f"{link.target!r} repeats a key, {_no_one_row(link)}")
         seen.add(key)
     tables.unique.add((link.target, link.to_columns))
+
+
+def _links_on(model: Model, expose_id: str, path: Sequence[str]) -> List[Tuple[str, Link]]:
+    """Each link *path* crosses from *expose_id*, with the expose it starts at."""
+    found = []
+    here = expose_id
+    for step in path:
+        link = model.exposes[here].links[step]
+        found.append((here, link))
+        here = link.target
+    return found
+
+
+def _judged_rule(
+    contract: Mapping[str, Any], model: Model, expose_id: str, rule_id: str
+) -> RowRule:
+    """The rule *rule_id*, or refuse (``FLX-5030``) one that judges no joined row on its own."""
+    rule = row_rule(contract, model, expose_id, rule_id)
+    if rule is None or any(read.reach not in ("row", "link") for read in rule.reads):
+        raise FluxError(
+            FLX_5030,
+            f"rule {rule_id!r} is a dependency or a summary over other rows, which gives no single "
+            "joined row a verdict, so it has no share over a relationship",
+        )
+    return rule
 
 
 def _read_rule(tables: _Tables, contract: Mapping[str, Any], rule_id: str) -> RowRule:
@@ -275,21 +315,12 @@ def _read_rule(tables: _Tables, contract: Mapping[str, Any], rule_id: str) -> Ro
     A rule is refused when no joined row can be judged by it on its own (``FLX-5030``), and when it
     reads a table, a column or a link the run cannot answer for.
     """
-    rule = row_rule(contract, tables.model, tables.expose_id, rule_id)
-    if rule is None or any(read.reach not in ("row", "link") for read in rule.reads):
-        raise FluxError(
-            FLX_5030,
-            f"rule {rule_id!r} is a dependency or a summary over other rows, which gives no single "
-            "joined row a verdict, so it has no share over a relationship",
-        )
+    rule = _judged_rule(contract, tables.model, tables.expose_id, rule_id)
     if rule.column is not None:
         tables.read(tables.expose_id, (rule.column,))
     for read in rule.reads:
-        here = tables.expose_id
-        for step in read.path:
-            link = tables.model.exposes[here].links[step]
+        for here, link in _links_on(tables.model, tables.expose_id, read.path):
             _read_link(tables, here, link)
-            here = link.target
         tables.read(read.expose, (read.column,))
     return rule
 
@@ -399,6 +430,60 @@ def _links_of(model: Model, expose_id: str, block: FidelityBlock) -> Dict[str, L
     return {name: held[name] for name in names}
 
 
+def _model_of(contract: Mapping[str, Any], expose_id: str) -> Model:
+    """The contract's tables as the rules of *expose_id* read them.
+
+    A rule's path may cross into a table that keeps versions, as the plan let it: whether the link
+    it crosses reaches one row of that table is for :func:`_require_unversioned` to say.
+    """
+    others = frozenset(declared_exposes(contract)) - {expose_id}
+    return model_from_contract(contract, open_to=others)
+
+
+def _keys_of(link: Link, counts: Mapping[str, Union[JoinedCount, Refusal]]) -> JoinedRelationship:
+    return JoinedRelationship(
+        parent_table=nfc(link.target),
+        parent_columns=tuple(nfc(column) for column in link.to_columns),
+        child_columns=tuple(nfc(column) for column in link.from_columns),
+        counts=counts,
+    )
+
+
+def refused_before_a_run(
+    contract: Mapping[str, Any], block: FidelityBlock, profile: Profile
+) -> Dict[str, Refusal]:
+    """The statistics *block* declares over its relationships that ``verify`` refuses whatever a run holds.
+
+    By statistic id, each with the refusal :func:`count_joined_rows` or the comparison with *profile*
+    makes of it from the contract, the block and the profile alone. What only the rows can show, a
+    key repeated or a cell that cannot be read, is not here.
+    """
+    statistics = joined_statistics(block)
+    if not statistics:
+        return {}
+    expose_id = nfc(block.expose_id)
+    model = _model_of(contract, expose_id)
+    links = _links_of(model, expose_id, block)
+    found: Dict[str, Refusal] = {}
+    for statistic in statistics:
+        link, wanted = links[statistic.relationship], statistic.expression
+        try:
+            _require_unversioned(model.exposes[link.target], link)
+            if statistic.rule is not None:
+                rule = _judged_rule(contract, model, expose_id, statistic.rule)
+                for read in rule.reads:
+                    for _, crossed in _links_on(model, expose_id, read.path):
+                        _require_unversioned(model.exposes[crossed.target], crossed)
+            domain = (
+                None if wanted is None else _operand(model, expose_id, wanted.column).domain.value
+            )
+            statistic.compiled(block)
+            joined_reference(block, profile, statistic, _keys_of(link, {}), domain)
+        except _UNREADABLE as error:
+            found[statistic.property_id] = _refusal(statistic.property_id, error)
+    return found
+
+
 def count_joined_rows(
     contract: Mapping[str, Any], block: FidelityBlock, rows: Any, parents: ParentRows
 ) -> Dict[str, JoinedRelationship]:
@@ -412,10 +497,7 @@ def count_joined_rows(
     if not statistics:
         return {}
     expose_id = nfc(block.expose_id)
-    # A rule's path may cross into a table that keeps versions, as the plan let it: whether the link
-    # it crosses reaches one row of that table is for _read_link to say.
-    others = frozenset(declared_exposes(contract)) - {expose_id}
-    model = model_from_contract(contract, open_to=others)
+    model = _model_of(contract, expose_id)
     links = _links_of(model, expose_id, block)
     tables = _Tables(model, expose_id, rows, parents)
     rules: Dict[str, RowRule] = {}
@@ -447,11 +529,9 @@ def count_joined_rows(
         except _UNREADABLE as error:
             counts[property_id] = _refusal(property_id, error)
     return {
-        name: JoinedRelationship(
-            parent_table=nfc(link.target),
-            parent_columns=tuple(nfc(column) for column in link.to_columns),
-            child_columns=tuple(nfc(column) for column in link.from_columns),
-            counts={
+        name: _keys_of(
+            link,
+            {
                 statistic.property_id: counts[statistic.property_id]
                 for statistic in statistics
                 if statistic.relationship == name
