@@ -45,7 +45,28 @@ stay Proposed.
 - **Format numbers.** Profile 1-3-0, request 1-1-0 and scorecard 1-4-0 shipped without shapes.
   Section 4's statistic takes the next number of each when it is built.
 
-**Built:** sections 7 and 8, the profile overlays, shipped in 0.10.0; sections 1 and 2, the identifiers under `shares`, with section 4's check that every value of a listed column matches its format and `init`'s equal shares. **Not built:** section 3, a prefix that follows the linked row; section 4's `shapeHistogram/1`; and sections 5 and 6, the text cells drawn from a pinned Faker under `text`.
+**Amended 2026-12-23**, with sections 5 and 6, the text cells:
+
+- **Pairs left out.** The table of section 5 is `text/1`: 2,624 of its 2,750 formatter and locale
+  pairs. Beside `city` under `it_IT`, three groups are out. Seventeen call `sample` or `uniform`,
+  which section 6 refuses: `company` and `url` under `en_PH`, `es_CL`, `fil_PH` and `tl_PH`; `name`
+  under `es_CL`; `safe_email` and `user_name` under `az_AZ`, `bg_BG`, `mk_MK` and `ru_RU`. Three do
+  not exist: `phone_number` under `en_PH`, `fil_PH` and `tl_PH`. And 31 `prefix` and 74 `suffix`
+  pairs only ever return an empty string. A cell that still reaches a refused method is refused.
+- **One Faker for one table.** The table was checked on Faker 40.54.0, so an engine refuses a bundle
+  that pins another version even where that version is installed (`FLX-3423`).
+- **`validationRules`.** Section 6 refuses a value that fails its column's `validationRules`. The
+  engine has no matcher for a contract's regular expression that is linear in the value, so
+  `validate` refuses a column the contract holds to any rule, or to an `enum(...)` type, before a
+  row is made. The declared length is held on every value (`FLX-3424`).
+- **Declared statistics.** A listed column that declares levels or any other draw is refused, not
+  drawn over them in silence. A `nullFraction` may stand.
+- **Histories.** A history's text column is drawn on an entity's first version and repeated on the
+  others, as every column the history does not set. The history lists it, and its projections copy it.
+- **NFC.** A value is written in NFC, as every string of a row is, where Faker returns another form.
+- **The vectors** hold one digest for each pair over its first 16 rows, and the values of a few.
+
+**Built:** sections 7 and 8, the profile overlays, shipped in 0.10.0; sections 1 and 2, the identifiers under `shares`, with section 4's check that every value of a listed column matches its format and `init`'s equal shares; and sections 5 and 6, the text cells written by a pinned Faker under `text`. **Not built:** section 3, a prefix that follows the linked row, and section 4's `shapeHistogram/1`.
 
 ## Context
 

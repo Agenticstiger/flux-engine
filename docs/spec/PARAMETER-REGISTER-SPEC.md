@@ -307,6 +307,7 @@ finite decimal, as above. `<n>` is an index of the key's list:
 | `rates[<n>].month[]`, `.dayOfWeek[]`, `.hourOfWeek[]` | the seasonal weights |
 | `conditions.<exposeId>[<n>].count` | the rows of a group |
 | `identifiers.<exposeId>.<column>.shares.<label>` | the share of a pattern of an identifier format |
+| `text.columns.<exposeId>.<column>.locales.<locale>` | the share of a locale of a text column |
 | `emits.<exposeId>.fidelity.copula.rankCorrelations.pairs[].value` | a pair's rank correlation (SEAM-FIDELITY-SPEC.md section 2) |
 
 A `levels` list that names the levels of a column, as `history[<n>].tracked[].initial` and

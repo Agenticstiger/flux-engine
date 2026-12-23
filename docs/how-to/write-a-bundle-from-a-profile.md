@@ -313,6 +313,39 @@ With `--clone`, `init` also leaves out the identifiers of the continued history'
 except its natural key: a clone adds rows, and a format has values for the rows of one run only. The
 report names each one.
 
+### Give a column plausible text
+
+A profile publishes no names, streets or remarks, so `init` gives such a column opaque levels such as
+`full_name-1`. To write plausible text instead, take the column's entry out of `fidelity.columns` and
+its entries out of `parameters`, and list it under `text` with a Faker formatter and the share of each
+locale:
+
+```yaml
+text:
+  faker: "40.54.0"
+  columns:
+    reader:
+      full_name: {formatter: name, locales: {en_GB: "0.7", de_DE: "0.3"}}
+      remark: {formatter: sentence, locales: {en_GB: "1"}}
+```
+
+Faker is an optional dependency, pinned exactly because its values change between releases:
+
+```text
+pip install 'flux-sim-engine[text]'
+```
+
+The formatters are `name`, `first_name`, `last_name`, `prefix`, `suffix`, `company`, `company_suffix`,
+`job`, `catch_phrase`, `bs`, `street_address`, `street_name`, `building_number`, `city`, `postcode`,
+`country`, `address`, `phone_number`, `safe_email`, `user_name`, `url`, `word`, `sentence`,
+`paragraph` and `text`. A formatter or a locale the engine does not write is refused by name.
+
+- A `nullFraction` may stay beside the text. Other statistics may not.
+- `address`, `street_address` and `text` can hold a line break.
+- A value longer than its column's type, such as `varchar(40)`, stops the run and names the row.
+- The values are made up, and Faker keeps `safe_email` to reserved domains. A generated `url`,
+  `phone_number` or name can still match a real one, so contact nobody with them.
+
 ## 5. Run it, check it, ship it
 
 Before the run, check the bundle against the profile it pins. Plain `fluxsim validate` reads no

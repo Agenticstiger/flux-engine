@@ -312,7 +312,8 @@ def refuse_text_column(
             expose_id,
             column.name,
             f"declares statistics under fidelity.columns[{column.name!r}]; text takes the place of "
-            "a draw, so only a nullFraction may stand beside it",
+            "a draw, so only a nullFraction may stand beside it. Take the others out, and their "
+            "entries under parameters",
         )
 
 
