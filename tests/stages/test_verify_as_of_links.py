@@ -453,8 +453,11 @@ def test_a_column_every_version_shares_groups_a_row_whatever_its_date(tmp_path: 
 # --- a copy over an as-of link ----------------------------------------------------------------
 
 
+@pytest.mark.parametrize("sentinel", [False, True], ids=["null", "sentinel"])
 @pytest.mark.parametrize("path", ["subscription", "invoice.subscription"], ids=["one", "two"])
-def test_a_copy_holds_null_where_its_link_reaches_no_version(path: str) -> None:
+def test_a_copy_holds_null_or_its_sentinel_where_its_link_reaches_no_version(
+    path: str, sentinel: bool
+) -> None:
     """Three rows: one reads the first version, one the second, and one is dated before both."""
     contract = yaml.safe_load((FIXTURE / "subscriptions.fluid.yml").read_text("utf-8"))
     _contract(contract)
@@ -471,7 +474,9 @@ def test_a_copy_holds_null_where_its_link_reaches_no_version(path: str) -> None:
     ]
     dates = ["2024-02-01", "2025-02-01", "2023-02-01"]
 
-    def counted(held: List[Optional[str]], entries: Tuple[AsOfEntry, ...]) -> Tuple[int, int, Any]:
+    def counted(
+        held: List[Optional[str]], entries: Tuple[AsOfEntry, ...], rule: str = "copy"
+    ) -> Tuple[int, int, Any]:
         invoices = [[key, 7, on, held[key - 1]] for key, on in enumerate(dates, 1)]
         names = ["subscription_sk", "subscription_id", "valid_from", "valid_to", "plan"]
         tables = {
@@ -489,16 +494,29 @@ def test_a_copy_holds_null_where_its_link_reaches_no_version(path: str) -> None:
                 [[key, key, held[key - 1]] for key in (1, 2, 3)],
             ),
         }
+        link = {"relationship": path.split(".")[0], "sentinels": {"plan_then": "none"}}
         source = RuleSource(
+            extension={"links": [link]} if sentinel else None,
             copies=(("copy", "plan_then", f"{path}.plan", "flux-expr/2"),),
             asof=entries,
             histories=history_entries_of({"history": history}, "subscription_version"),
         )
         shares = rule_shares(contract, emit, tables, source)
-        (found,) = [share for share in shares if share.rule_id == "copy"]
+        (found,) = [share for share in shares if share.rule_id == rule]
         return found.holds.satisfied, found.holds.total, found.met
 
     entries = (AsOfEntry("invoice", "subscription", "invoice_date"),)
+    if sentinel:
+        line = f"sentinel:{path.split('.')[0]}.plan_then"
+        assert counted(["basic", "pro", "none"], entries) == (2, 2, True)
+        assert counted(["basic", "pro", "none"], entries, line) == (1, 1, True)
+        # NULL, and the plan the first version holds, are both no sentinel.
+        assert counted(["basic", "pro", None], entries, line) == (0, 1, False)
+        assert counted(["basic", "pro", "basic"], entries, line) == (0, 1, False)
+        # A row that reaches a version is the copy's, a sentinel there included.
+        assert counted(["none", "pro", "none"], entries) == (1, 2, False)
+        assert counted(["none", "pro", "none"], entries, line) == (1, 1, True)
+        return
     assert counted(["basic", "pro", None], entries) == (3, 3, True)
     assert counted(["basic", "pro", "team"], entries) == (2, 3, False)
 
@@ -548,4 +566,23 @@ def test_a_rule_that_reads_a_version_two_links_away_passes(tmp_path: Path) -> No
     assert all(read.valid is not None and read.value == read.valid["plan"] for read in reads)
     assert any(read.value != read.first["plan"] for read in reads)
     assert counted == (ROWS, ROWS, True)
+    assert code == 0
+
+
+def test_a_row_that_reaches_no_version_holds_its_sentinel(tmp_path: Path) -> None:
+    """Some invoices are dated before their subscription starts, and a payment of one reads no plan."""
+
+    def edit(namespace: Dict[str, Any]) -> None:
+        namespace["emits"]["invoice"]["fidelity"]["columns"]["invoice_date"] = WIDE
+        namespace["emits"]["payment"]["rules"] = [PLAN_THEN]
+        namespace["links"] = [
+            {"emit": "payment", "relationship": "invoice", "sentinels": {"plan_then": "none"}}
+        ]
+
+    layout, code, counted = _verified(
+        tmp_path, _bundle(tmp_path, edit), "payment", "sentinel:invoice.plan_then"
+    )
+    unread = [read for read in _reads(layout, "payment", "plan_then") if read.valid is None]
+    assert 0 < len(unread) < ROWS and {read.value for read in unread} == {"none"}
+    assert counted == (len(unread), len(unread), True)
     assert code == 0

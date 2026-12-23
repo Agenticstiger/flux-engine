@@ -60,6 +60,7 @@ from typing import (
     Hashable,
     List,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -98,6 +99,7 @@ from flux_engine.generator.rules import (
     FORM_DEPENDENCY,
     FORM_DERIVE,
     Band,
+    _is_whole_path,
     model_from_contract,
     sentinel_value,
 )
@@ -387,12 +389,18 @@ def _link_path(checked: Checked) -> Tuple[str, ...]:
     return ()
 
 
-def _sentinel_path(entries: Sequence[LinkEntry], column: str, value: Checked) -> Tuple[str, ...]:
+def _sentinel_path(
+    entries: Sequence[LinkEntry], column: str, value: Checked, when: Optional[Checked] = None
+) -> Tuple[str, ...]:
     """The path of a ``derive`` of *column* a link's sentinel covers, else ``()``.
 
     A row whose path reaches no row holds the sentinel, and the sentinel's own line decides it:
-    the ``derive`` covers the rows whose path reaches a row.
+    the ``derive`` covers the rows whose path reaches a row. That is a copy with no ``when``, whose
+    whole text is the path, as the plan sets a sentinel on no other rule: one that only reads the
+    link, as ``COALESCE(account.score, 0)`` does, gives every row it covers its own value.
     """
+    if when is not None or not _is_whole_path(value.parsed.tree):
+        return ()
     path = _link_path(value)
     for entry in entries:
         if path and path[0] == entry.relationship and column in dict(entry.sentinels):
@@ -432,10 +440,28 @@ def _bridge_share(
     return Holds(sum(1 for key in keys if pairs[key] == 1), len(keys))
 
 
+class _Copied(NamedTuple):
+    """The copy a sentinel belongs to: the first of its column through the sentinel's relationship."""
+
+    path: Tuple[str, ...]
+    #: The conditions of the ``derive`` rules on the column declared before the copy.
+    earlier: Tuple[Optional[Checked], ...]
+
+
 def _sentinel_share(
-    column: str, text: str, path: Sequence[str], rows: Rows, expose_id: str, model: Model
+    column: str,
+    text: str,
+    path: Sequence[str],
+    rows: Rows,
+    expose_id: str,
+    model: Model,
+    earlier: Sequence[Optional[Checked]] = (),
 ) -> Holds:
-    """A sentinel: of the rows whose path reaches no row, the share whose *column* holds it."""
+    """A sentinel: of the rows left to its copy whose path reaches no row, the share whose *column* holds it.
+
+    A row that one of *earlier* covers is not left to the copy: that rule, declared before it, sets the
+    column there (EXPR-SPEC-2 section 6).
+    """
     column_type = model.exposes[expose_id].columns[column]
     read = decoder(column_type)
     value = sentinel_value(text, column_type, column)
@@ -443,7 +469,7 @@ def _sentinel_share(
     expected = read(nfc(value) if column_type.kind is Kind.STRING else value)
     covered = satisfied = 0
     for view in rows.rows(expose_id):
-        if _reaches(view, path):
+        if _reaches(view, path) or any(_covers(condition, view) for condition in earlier):
             continue
         covered += 1
         if read(view.get(column)) == expected:
@@ -452,15 +478,21 @@ def _sentinel_share(
 
 
 def _note(
-    copied: Dict[Tuple[str, str], Tuple[str, ...]],
+    copied: Dict[Tuple[str, str], _Copied],
     entries: Sequence[LinkEntry],
     column: str,
     value: Checked,
+    when: Optional[Checked] = None,
+    earlier: Sequence[Optional[Checked]] = (),
 ) -> None:
-    """Remember the path of a copy a sentinel covers, by its relationship and column."""
-    path = _sentinel_path(entries, column, value)
+    """Remember the copy a sentinel belongs to, by its relationship and column.
+
+    *earlier* is the conditions of the ``derive`` rules of the column declared before it. Such a copy
+    has no ``when``, so the first covers every row left to it and a later one covers none.
+    """
+    path = _sentinel_path(entries, column, value, when)
     if path:
-        copied[(path[0], column)] = path
+        copied.setdefault((path[0], column), _Copied(path, tuple(earlier)))
 
 
 def _reaches(view: Any, path: Sequence[str]) -> bool:
@@ -787,7 +819,8 @@ class _Scoring:
     model: Model
     rows: Rows
     links: Sequence[Any]
-    copied: Dict[Tuple[str, str], Tuple[str, ...]] = field(default_factory=dict)
+    #: The copy each sentinel belongs to, by its relationship and column.
+    copied: Dict[Tuple[str, str], _Copied] = field(default_factory=dict)
     found: List[RuleShare] = field(default_factory=list)
     #: The conditions of the ``derive`` rules met so far, in declared order, by the column they set.
     conditions: Dict[str, List[Optional[Checked]]] = field(default_factory=dict)
@@ -901,8 +934,8 @@ def _score_contract_derive(
             scoring.add_derive(rule_id, ORIGIN_CONTRACT, column, summary, when, band=band)
         return  # an aggregate that does not generate follows the generator
     value = _checked_text(invariant, "expr", model, target)
-    _note(scoring.copied, links, column, value)
-    reach = _sentinel_path(links, column, value)
+    _note(scoring.copied, links, column, value, when, scoring.conditions.get(column, ()))
+    reach = _sentinel_path(links, column, value, when)
     scoring.add_derive(rule_id, ORIGIN_CONTRACT, column, value, when, reach, band)
 
 
@@ -916,8 +949,9 @@ def _score_bundle_rules(scoring: _Scoring) -> None:
             scoring.add(flux_rule.id, FORM_CHECK, ORIGIN_BUNDLE, holds, False)
         else:
             column = nfc(flux_rule.derive)
-            _note(scoring.copied, links, column, flux_rule.value)
-            reach = _sentinel_path(links, column, flux_rule.value)
+            value, when = flux_rule.value, flux_rule.when
+            _note(scoring.copied, links, column, value, when, scoring.conditions.get(column, ()))
+            reach = _sentinel_path(links, column, value, when)
             scoring.add_derive(
                 flux_rule.id, ORIGIN_BUNDLE, column, flux_rule.value, flux_rule.when, reach
             )
@@ -969,10 +1003,10 @@ def _score_links(scoring: _Scoring) -> None:
                 True,
             )
         for column, text in link_entry.sentinels:
-            path = scoring.copied.get((link_entry.relationship, column))
-            if path is None:
+            copy = scoring.copied.get((link_entry.relationship, column))
+            if copy is None:
                 continue  # `plan` refuses a sentinel no copy through the relationship holds
-            holds = _sentinel_share(column, text, path, rows, target, model)
+            holds = _sentinel_share(column, text, copy.path, rows, target, model, copy.earlier)
             scoring.add(
                 f"{SENTINEL_RULE_PREFIX}{link_entry.relationship}.{column}",
                 FORM_CHECK,
