@@ -55,6 +55,9 @@ pytestmark = pytest.mark.unit
 
 #: The digest of every record one clean delivery leaves on the devices topics, and the settings
 #: fingerprint of each stream, as the engine before these options wrote them (main db2c5405).
+#: A change event names the engine's version (``source.version``), so the digest is of records
+#: written under the version it was taken with.
+BASE_VERSION = "0.19.0"
 BASE_RECORDS_DIGEST = "4957892f9afe526b62502efbe00a54f197f816ad5703386c0ddefd0ae0fe65cf"
 BASE_FINGERPRINTS: Mapping[str, str] = {
     "site": "02ac894462f8155f",
@@ -104,9 +107,10 @@ def _records_digest(stored: Mapping[str, List[Stored]]) -> str:
 
 
 def test_a_delivery_without_the_options_is_unchanged(
-    reference: Mapping[str, List[Stored]],
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert _records_digest(reference) == BASE_RECORDS_DIGEST
+    monkeypatch.setattr(flux_engine, "__version__", BASE_VERSION)
+    assert _records_digest(clean_delivery(kept)) == BASE_RECORDS_DIGEST
     settings = KafkaSettings.parse(BOOTSTRAP, INTERNAL)
     shapes = stream_shapes(DEVICES, SIMULATION, settings.shape)
     assert {e: settings_fingerprint(s, settings) for e, s in shapes.items()} == BASE_FINGERPRINTS

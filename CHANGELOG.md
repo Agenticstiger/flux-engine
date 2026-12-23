@@ -26,6 +26,313 @@ new release's section.
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-23
+
+A minor release. A living clone's population can grow: a history's `continuation` entry takes `arrivals`, a rate of
+new entities a day. `fluxsim clone verify` also checks the privacy receipt of the run a clone started from and, for
+each window, that the changes and ends a clone made follow the law its continuation declares. The boundary goes
+further: `fluxsim boundary count` writes the directly-follows counts of an event log as one document that may leave
+the owner's side, and `verify`, `ship` and `run` take the owner's state document (`--boundary-state`, with
+`--trust-owner-key` for a signed one) in place of the owner's records. Identifiers can follow the `identifierFormat`
+their contract declares, and `fluxsim init` lists such columns. The Kafka sink can write a table keyed by its primary
+entity to a compacted topic and can name the run's lineage in each record's headers. Two paths need less: a run with
+workers hands a parent's lifetimes to them as files, and a stored table of conditional weights is held as an array and
+may be twice as large. Fixed: `clone export` repeated a primary key when an entity had more than one added version,
+since 0.15.0; a Simulation that emits one `exposeId` more than once lost all but one of those streams and exited 0,
+and is refused now (`FLX-3105`); a snapshot sent to Kafka under a key that repeats lost rows to compaction, and is
+refused now (`FLX-3504`); `ship` reported success for an archive larger than its own check accepts. Upgrading: make an
+existing clone export again, into a new folder, since its keys, bytes and run digest change; a clone made from a
+bundle that gives one `exposeId` more than once cannot go on under this release; a new bundle of a contract that
+declares an `identifierFormat` generates those columns in their format; a rule that sets a column a history sets
+itself (its natural entity, its activation, the start or the end of its validity window) is refused by `validate` and
+`plan` (`FLX-6210`), where the rule used to write over the history; a run that `fluxsim verify` of 0.19.0 passed can
+fail now, and one it failed can pass, since it read the first version of a row linked as of a date, not the one valid
+on that date, and it miscounted two `derive` rules on one column; the run itself is as it was, so verify it again;
+`apply --run-id` refuses a recorded plan whose generator digest this engine does not work out (`FLX-2126`); an
+`events` entry that leaves the event's own key empty is refused (`FLX-3403`); `ship` reads every `--committed-slice`,
+which must be a regular file of at most `--max-slice-bytes`, and a second one for the same table is a usage error.
+Known gap: `fluxsim verify` does not report a repeated key in a table with versions. The model-assisted mode is being
+built in a package that is not published: no command reaches it, and `fidelity: agentic` is refused. Recorded plans
+replay to the digests they recorded.
+
+### Added
+
+- `fluxsim boundary count` runs on the owner's side and writes the directly-follows counts of an OCEL 2.0 event log as one JSON document that names its format (`boundary-counts`, version 1-0-0). The owner names the question in a declaration file of object types and activity pairs, which is read as hostile input and refused with the new `FLX-5045`, and the document holds the counts of those edges, the digest of the declaration and the minimum count it was written under, with no id, time, attribute, size or path of the log. `--min-count` (from 1 to 1,000, 5 when not given) refuses the document when a declared edge was taken by 1 to one below it distinct objects, so one object that repeats a step does not pass; an edge no object took passes. The command makes no state directory and keeps nothing. Schemas and examples of both formats are published in `docs/spec`, with a how-to and a reference page. `FLX-5044` is now titled "a boundary document cannot be written or read", since it covers both documents.
+- `fluxsim run --sink kafka:` takes `--sink-opt compact.EXPOSE=true`: a table keyed by its
+  whole primary entity is written to a compacted topic, which a topic the sink creates gets
+  without a retention limit. It is refused for an event history, for a table keyed by other
+  columns, and for a table whose rows come from the scenario: their keys can repeat, and
+  compaction would shorten them.
+- `--sink-opt lineage-headers=true` adds the run's lineage job and the expose's dataset to each
+  Kafka record's headers, as the run's OpenLineage event names them and without any credential.
+  It is refused for an external audience.
+- A stream of 1,000,000 rows or more sent to a Kafka topic of one partition is logged as a
+  warning that names the topic and the `partitions` option. Nothing it writes changes.
+- The model-assisted mode's skill runner and outcome store, in the unpublished `flux-engine-agentic`
+  distribution. Every model call's outcome (the server's bytes, a timeout, a transport error or a
+  budget refusal) is stored and synced in the clone's `outcomes/` store and indexed in
+  `outcomes.ndjson` before the tick that rests on it is made; each tick leaf of such a clone binds
+  its calls; a replay, a resume and a regeneration read the stored outcomes and never ask a model.
+  The library functions `start_clone`, `step_clone`, `resume_clone` and `replay_clone` take the
+  skills as `agentic`. No command line reaches it yet and `fidelity: agentic` stays refused.
+- `FLX-4119` (an outcome store or its index is not valid), `FLX-4120` (a replay or a resume holds
+  no outcome that matches a call), `FLX-4121` (a skill call is refused before a request is built)
+  and `FLX-4122` (a clone that asks a model is refused by a command that does not read its
+  outcomes yet).
+- `fluxsim clone verify` checks the privacy receipt of the run a clone started from. It follows the run's digest
+  file to the clone's genesis, the plan to that file, and the receipt to the plan, and reports `pass`, `fail`
+  (exit 1), `none recorded`, `not applicable` or `not checked`. The report names what it does not check yet, and ends with the
+  badge it supports.
+- The clone badge re-checks that chain on every read, on every surface. A receipt that holds reads
+  `receipt verified; full checks not run on this head`, with its digest. The word `verified` alone is the
+  report of `clone verify`, for a full check that passed with a receipt that holds.
+- The scenario skill and the archetype skills of the model-assisted mode, in the unpublished
+  `flux-engine-agentic` distribution. A call's answer is one whole number for each group of a
+  multiplier it may name, one for each target of each group of a row, and nothing else; the kernel
+  judges each entry it yields exactly as it judges a person's (the parameter's bounds, the caps in
+  nats with the pull-back, `seq`, `from` and `author`), in canonical order, the scenario's first and then each archetype's. An entry the
+  kernel takes is written to the entries log and synced before any row of its tick is made, and
+  the tick's leaf binds it; an answer that comes to the value in force already writes none. Where
+  the scenario and an archetype answer for one group at one tick, the scenario's answer holds
+  unless the kernel refuses it. A model that does not answer, or an answer that changes nothing,
+  leaves every row as it was.
+- A resume, a regeneration and a replay judge the same proposals again from the stored outcomes and
+  check that each gives the entry the log holds; none writes an entry a second time, and a replay
+  and the regeneration of a committed tick write nothing. A prompt holds the clone's
+  own counts, the bounds `open` states and names; it holds nothing of the bundle's rows and rates,
+  nor of what the kernel made of an earlier answer. `flux-engine-agentic` also holds the default
+  model's lock entry, OLMo 2 1B Instruct at Q4_K_M.
+- `FLX-4123` (the entries log of a model-assisted clone does not hold what its stored outcomes
+  yield).
+- `fluxsim clone verify` checks, for each window, that the changes and ends a clone made follow the law its continuation
+  declares. Each window gets up to two statistical lines per continued history: `transitions` (the G statistic of the
+  moves of each tracked column, by the level they leave, against the row in force at each change, entries included) and
+  `ends` (the ends seen against the hazard each instant at risk carried). A window that holds too little to test, or
+  is not complete, says `not-checked`, never a pass, and its counts wait for the next window.
+- A line fails the report (exit 1) when a CUSUM over its tests passes a limit that was set by simulating lawful clones
+  and rises with the number of tests: over the 1,040 tests simulated, twenty years of weekly windows, at most 1 in 1,000
+  lawful clones fails, in every world simulated. Small clones show only large departures: the report gives each window's
+  score, CUSUM, limit and counts in a new `statistics` member of `windows[]` in the JSON report.
+- The report keeps its list of what it does not check yet: the lengths of versions and the window at the seam, arrivals
+  and the population, divergence along entity paths, and entries on dwell and on length rates.
+- A string identifier can follow the `identifierFormat` its contract declares. List the column
+  under the new `identifiers` key of a Simulation, with the share of rows each pattern takes, and
+  its values match the format and never repeat. Foreign keys, histories and their projections hold
+  the same keys. `verify` holds every value of a listed column to its format, and reports a
+  declared format that no Simulation lists. A history takes a format on its natural key and on a
+  key of its versions, and no other column. A bundle without the key keeps every byte. Kernel
+  0.2.0 only (ADR 0030, KERNEL-SPEC-2 section 6.4).
+- `FLX-3422` refuses, at `plan`, a pattern with fewer values than the rows its share gives it.
+- A clone's population can grow. A history's `continuation` entry takes `arrivals`: `perDay`, the rate of new entities, and
+  optionally the seasonal factors `month`, `dayOfWeek` and `hourOfWeek`. Each new entity's first event is a `c`, and it then
+  changes and ends as every other entity does. The same bundle and seed give the same entities at any tick size, for one run or
+  many steps, and after any resume.
+- `fluxsim plan` prints the rate of new entities, the rate they are drawn under and how long the natural key has room for.
+- `fluxsim clone verify` holds each new entity to one `c`, in the window it comes in, and a `c` of any other entity still fails.
+- `fluxsim verify`, `fluxsim ship` and `fluxsim run` take `--boundary-state EXPOSE_ID=FILE`: the owner's state document, compared with in place of the owner's records, so a party that holds the document and not the records can verify and ship against it. A table takes `--committed-slice` or `--boundary-state`, never both (exit 2). Before anything is compared the document is checked against the run's own declarations: a document of another table, a record count outside `records`, a statistic that does not hold exactly the declared properties in their one spelling (rank correlations aside, which a state does not hold), a level a column with a declared support does not declare, column commitments for other columns, or a format 1-0-0 document (write it again) is refused with the new `FLX-5046`, and a document formed under other declarations with `FLX-5011`. The state's age is measured against this host's clock, so `budget.maxStateAge` is checked; a time up to five minutes ahead of the clock counts as age zero, and further ahead is refused. The owner's check budget does not apply, and `checkOrdinal` is 1 for each run.
+- `--trust-owner-key PATH` (the owner's ed25519 public key, raw or hex) makes the owner's signature required: a document that is not signed, names another key, or does not verify against that key, is refused, and the option with no `--boundary-state` is a usage error (exit 2). The state directory then remembers, per key and table, the latest state accepted and the declarations it was formed under, in `boundary/consumer.json`, and refuses an older state, or a second document for the same state under the same declarations. The step that accepted a document remembers it: `verify` once its verdict passed, `ship` once it accepted every emit and every grade check passed, before it writes anything. A `verify` that fails, or a `ship` that withholds or fails a grade check, remembers nothing. A failure after that leaves the document remembered, and the memory does not refuse that same document again: a `ship` whose pack is refused or cannot be written, or the sink or the ship of a `run --verify`. The pack's `EVIDENCE.md` says when an emit was checked against the owner's document, and whether a trusted key signed it.
+- `ship` writes `recordVersion` 2 for a record formed from a document: its `committedState` names the document's digest, the slice digest and who the consumer found signed the document (`ownerAttestation`, `"none"` without a key), and copies the document's `C1`. Version 1 records are unchanged and both are read.
+- `fluxsim boundary commit --signing-key FILE` signs the document with the owner's ed25519 key and prints the key's name and public half, the value a consumer gives `--trust-owner-key`; `--json` reports them as `signed` and `ownerKey`.
+- `fluxsim boundary count` takes `--max-log-bytes N`, the most bytes of the event log it reads. The limit was 16 MiB with no way to raise it, and it still is 16 MiB when the option is not given. The refusal of a larger log (`FLX-5043`), the help and the reference page name the limit and the option. The reader's other bounds, such as 2,000,000 opening brackets in one file, stay as they are, and the reference page lists them.
+
+### Changed
+
+- `fluxsim verify`, `fluxsim ship` and `fluxsim run` open a `--committed-slice` the way `fluxsim boundary commit` opens it. The slice must be a regular file: a link, a pipe, a device and a directory are refused with `FLX-5035`, a pipe without waiting on it. At most `--max-slice-bytes` is read (64 MiB unless raised), and a larger file is refused. A line that names a key twice, holds `NaN` or `Infinity`, or nests deeper than 64 levels, is refused instead of being read, and so is a URL that holds a space, a `?` or a `#` (write a space in a name as `%20`). A slice that was a link before now needs the path of the file itself, a `file:` URL with a path that is not absolute is refused, and lines are split on line feeds only, so a file that ends its lines with a carriage return alone is no longer read. A refusal now names the table the slice was given for. The new `--max-slice-bytes` takes a whole number of at least 1, and any other value is a usage error (exit 2) on all four commands; `boundary commit` refused such a value with `FLX-5035` and exit 1 before. The Python API's `verify`, `ship` and `run` take the bound as `max_slice_bytes`. The slice is read in pieces, so a large bound reserves no memory the file does not fill, and `ship` reads the slice only the strict way, also where it checks that the slice is not packed.
+- `read_ocel_log` reads an event log in pieces, as every read under a byte bound now does, so an `OcelLimits.max_bytes` too large to reserve reads the log instead of being refused with `FLX-5043`.
+- A run with workers hands the slices of a child whose dates fall within a parent's lifetime the lifetimes
+  of the parent's rows, where the parent emit is in the pool too. The parent's slices return the two
+  columns the child reads (18 bytes a row), the run puts them together in slice order, writes them as
+  files into a private directory of the temporary directory, and the child's slices map them read-only
+  instead of making the parent rows themselves. The directory is removed when the pool shuts down, also
+  after a refusal or a killed worker, and one left by a killed process is swept by the next run that writes
+  a table. A run writes at most 64 MiB of tables, first come first served; where no table can be made (a
+  `--shard` run, a table that does not fit, a file that fails its check) the child makes the parent rows as
+  before. No run, plan or digest changes.
+- A run with workers that fails waits a bounded time for its workers to end: they are
+  asked to stop, then terminated, then killed, so a worker that ignores SIGTERM can no longer hold the
+  run open.
+- `--sink-opt retention` applies to the Kafka topics that delete. A snapshot's compacted topic
+  is created with `retention.ms=-1` instead of the option's value, which a topic that only
+  compacts ignored. A warning names each compacted topic the sink creates without it, and
+  each receipt records the retention under `retention` when the option is given.
+- A clone checkpoint's header states how many outcomes its clone's outcome index held by its tick,
+  and a resume refuses an index that holds fewer. Clones that ask no model keep every byte: their
+  leaves, segment manifests and checkpoints are unchanged.
+- `fluxsim clone verify`, `clone export` and `clone fork` refuse a model-assisted clone with
+  `FLX-4122`; they do not read its outcomes yet. Every other clone is checked as before.
+- A clone whose run's plan, run digest file or receipt was edited after the clone started reads
+  `unverified: the run's evidence does not hold`, where the edited plan used to give another reading.
+- `clone export` and `clone fork` refuse a clone whose receipt line fails, and say so.
+- In the JSON report of `clone verify`, a run that pins no profile gives `privacyReceipt.status` `not-applicable`
+  where it gave `not-recorded`.
+- A clone whose run's digest file cannot be read reads `unverified: not checked` on every surface, where a run that
+  pins no profile used to read `declared numbers only`.
+- A conditional weight table that a bundle keeps in its store is held as the array its blob holds, eight bytes
+  a cell, and a row is spelled only when a reader takes it. It was rebuilt as nested decimal texts and read as
+  exact decimals, 188 bytes a cell at its peak on a table of 500,000 cells; a table of 4,000,000 cells now
+  loads and is checked at about 9 bytes a cell. The digest of the plan still spells every row, at a peak of
+  152 bytes a cell where it was 297 (200,000 cells). A table keeps the rows last drawn from, at most 1,024 of
+  them and about 150 bytes a kept cell, so a table with few, wide rows gains less once it is drawn from. The
+  rows, plans and digests are those of the bundle before, and a bundle keeps every byte of its files. The
+  limit on a stored table is as it was: the parameter register lists every cell, about 500 bytes a cell, and
+  still does. Each worker of a run with `--jobs` receives its own copy of the array, so a run with `n` workers
+  holds a table `n + 1` times.
+- `flux_engine.clone.calls.CadenceDriver.before_tick` takes the tick's `Kernel` as a second
+  argument, and the hook gains `require_bound(bound, tick)`, which `resume --from genesis` asks
+  before it cuts anything. The hook came in with the skill runner and is in no release, so no
+  released interface changes. `resume --from genesis` of a model-assisted clone also cuts the model's entries that no
+  committed leaf binds from the entries log, as it cuts the outcomes that yielded them; it refuses
+  (`FLX-4123`) when a person's entry follows them.
+- `resume_clone` and `step_clone` refuse a clone that asks a model when they are given no skills
+  (`FLX-4122`), and `add_entry` takes a person's entries only on such a clone.
+- An entry that would take a clone's entries log past the 64 MiB it is read under, or a line past
+  64 KiB, is refused, a person's or a model's. Before, it was written and the log could not be read
+  again.
+- A clone that asks no model keeps every byte: its leaves, segment manifests, checkpoints and
+  entries log are unchanged.
+- `fluxsim clone export` and `fluxsim clone fork` still refuse a clone that does not hold. One whose rows hold and whose
+  statistical lines do not is exported or forked with a warning: the text output names the line and its first failing
+  window, and the reports of both, in `--json`, the Python API and the MCP tools, have a new member `statisticalAlarms`,
+  `[]` when there is none.
+- The JSON report of `fluxsim clone verify` has two new members beside `ok`: `holds`, whether every line but the
+  statistical ones holds, and `statisticalAlarms`.
+- A verify from a checkpoint runs no statistical line, as it runs no other window line.
+- `fluxsim init` lists every identifier column whose contract declares an `identifierFormat`, at
+  equal shares, so a new bundle of such a contract generates those columns in their format instead
+  of as 32 hex digits, and 0.19.0 does not read that bundle (`FLX-3105`). A contract without a format gives the bundle it gave before, and a format
+  the engine cannot use leaves its column out rather than stopping `init`, and the report names
+  the column and the reason. So does the format of a column that takes its values elsewhere, unless
+  the column it reads declares the same one. With `--clone`, an identifier of the continued
+  history's versions or of its events is left out too, and the report says so: a clone adds rows
+  past the run, and a format has values for the run's rows alone. The history's natural key and
+  every other table keep theirs, except a column that copies one of those identifiers (a foreign
+  key, or a snapshot of the history): it has no format either, and the report does not name it
+  when it declares the same format.
+- `fluxsim boundary commit` writes format 1-1-0 of the state document. It adds `C1`, the per-column commitments, and names the records by a digest keyed by the state's blinding value (`state.slice.digest`, with `digestFunction`) in place of the path of the slice, which no longer leaves the owner. Only the owner can recompute the digest. A signed document carries `signature`. Format 1-0-0 documents are still read.
+- A bundle's store holds a conditional weight table of up to 64 MiB, just under 8.4 million cells, where it held
+  32 MiB. The parameter register lists a table of more than 4,194,304 cells as blocks, one for the cells each entry
+  decides, with their count and the digest of the blob that holds them (register format 1-5-0). It listed every cell,
+  about 500 bytes a cell in plan and validate. A smaller table keeps its record, its digest and its plan.
+- `fluxsim calibrate --fit` refuses a parameter that names a place in such a table (`FLX-3717`), and a table of that size
+  with a name that is not in Unicode NFC, or that holds a NUL, is refused (`FLX-3105`).
+- `fluxsim ship` reads every committed slice and compares its bytes with the files it packs, also for a table that declares no fidelity block. A slice it cannot read (a missing file, a link, a pipe, a directory, a file larger than `--max-slice-bytes`, or a `file://` URL that names another host or holds a space, a `?` or a `#`) stops it with `FLX-5035` before it writes anything, and before it reads the run's receipt. For a table with no fidelity block, a slice that was missing, a pipe or a directory was ignored before, and a link to a regular file, a larger file and a file such a URL led to were compared. In the Python API, a value that is not a `file://` URL, a bare path included, stops `ship` too, and was ignored before for such a table; the command line refuses one as a usage error, as before. Name the file a link points to, write a space as `%20`, and raise `--max-slice-bytes` for a slice of more than 64 MiB.
+- `fluxsim verify`, `fluxsim ship` and `fluxsim run` refuse a second `--committed-slice` for one table as a usage error (exit 2). The last one was used before and the others were dropped without a word. `--boundary-state` is held to the same rule.
+- The refusal of a slice that is too large names `--max-slice-bytes`, and the refusal of one that is a link says to name the file itself.
+
+### Fixed
+
+- When `fluxsim ship` refuses with `FLX-8003` because it would pack a committed slice or a copy of one, the message prints that file's path in printable form, so a control character in the path cannot change what the terminal shows.
+- A stream that compaction would shorten is refused before a record of it is sent when its
+  existing Kafka topic compacts: an event history (`history`, `events` or `periods`), whose
+  earlier events compaction deleted, and a table not keyed by its whole primary entity or
+  whose rows come from the scenario, whose repeated keys kept only their last row. A living
+  clone's topics are checked the same way.
+- `fluxsim ship` refuses a run whose files are more than an evidence archive may hold: 256 MiB before compression, or
+  10,000 files. It exits 1, writes no pack, and says which limit was passed; past 256 MiB it names the largest files. It
+  printed `shipped` and exited 0 before, and `flux_engine.evidence.pack.verify_evidence`, as well as `flux-spec`'s own
+  check, then refused the archive it had written.
+- When `fluxsim apply --run-id` generates the rows of a recorded plan, it now refuses a plan whose `generatorDigest` for an emit is not the one this engine works out for it, with the new `FLX-2126`, before it writes the run. Rows that `fluxsim plan` staged, and a committed run that is kept, are taken as they are. Before, a plan recorded by an engine whose generator had since moved without a plan-era key could be written out again with other rows and no word, and only `fluxsim replay --assert-digest` showed it. A recorded plan is built under its own era, so a plan made before a plan-era key keeps its digests, and `fluxsim replay` is unchanged: it reports a moved run as `FLX-2106`.
+- An `events` entry that maps the event's own key column, the one that holds the history's
+  natural entity, under `before` while `on` keeps `c`, or under `after` while it keeps `d`, is
+  refused by `validate` and for a new plan with `FLX-3403`. The key was NULL on every such event,
+  so `--verify` refused the run and no sink received a row, while `validate` accepted the bundle
+  (#164). An entry under `after` in a history where no entity ends emptied nothing, so its runs
+  passed, and it is refused too. The message says what to change. A run or a clone that was made
+  with such an entry is read as it was made: `verify` still fails the run whose events lost their
+  key, and `replay` and `apply --run-id` still make it again. Another column that reads the
+  natural entity, such as `before: {previous_account_id: account_id}`, is read as before.
+- `fluxsim clone export` gives each version the clone added a surrogate key of its own. It repeated the key of the
+  entity's version before, so an exported history held several rows under one primary key. A version now takes the key
+  of its place among the rows the history gains, by start, entity and version, and keeps it in every later export. A
+  fork's export has the same keys until the fork takes an entry of its own. An export whose added versions run past the
+  room of a short STRING key is refused with `FLX-3403`. Make an existing export again, into a new folder: a new one has
+  other keys on those versions, so other bytes and another run digest, under the run id it had. A history keyed by its
+  entity and start is not affected.
+- A Simulation that emits one `exposeId` more than once, from two contracts or from one under two version ranges, is refused with `FLX-3105`, and the message names each entry with its contract, and the `exposeId`. A run keeps an emit's rows under its `exposeId` alone, so before this `fluxsim run` of two contracts that shared one wrote only the rows of the emit listed last and exited 0, and `verify` and `replay` agreed with it. `validate`, `plan` and `run` refuse such a bundle now, and so do `apply`, `replay`, `verify` and `ship` for a plan or a run made from one before; they leave its files as they are. So do the clone commands that regenerate such a run (`clone start`, `step`, `resume`, `up`, `replay`, `entry add`, `fork`, `export` and `verify`): a clone made from it on 0.19.0 cannot go on under this release, and a changed bundle is not the one it was made from (`FLX-2101`). Keep using 0.19.0 for that clone, or change the bundle, run it again and make the clone again. Keep one of the emits, give the exposes different `exposeId`s, or emit them from separate Simulations.
+- A snapshot sent to Kafka with a `--sink-opt key.EXPOSE` that leaves out a column of its
+  history's entity is refused (`FLX-3504`) before anything is sent, and the message names the
+  key to use. A snapshot's topic is compacted, so with a column whose values repeat only one
+  record of each value was kept, with no message. A delivery that 0.19.0 sent, whole or in
+  part, with a key that is refused now cannot be taken up again: with the old key it is refused,
+  and with another key, while the brokers keep its progress, the sink finds a delivery made with
+  other key settings. Deliver it to another topic (`topic-prefix` or `topic.EXPOSE`).
+  Only when nothing else on the old topic is needed: delete it, which removes every record on it, other runs' too,
+  and the group that holds this delivery's progress, which the refusal names.
+- The explanations of `FLX-4119`, `FLX-4120`, `FLX-4121` and `FLX-4123` say that the model-assisted mode is
+  planned and in no release, as those of `FLX-4117`, `FLX-4118` and `FLX-4122` do. The pages on a clone's limits,
+  on how FLUX compares and on what an installation can do say what of that mode is built, and that installing
+  `flux-engine-agentic` does not turn on `fidelity: agentic`.
+- `fluxsim verify`, `fluxsim ship` and `fluxsim run` refuse a `--boundary-state` for a table that declares no fidelity block (`FLX-5046`, exit 2), with or without `--trust-owner-key`. Nothing is compared for such a table, so the document was not opened, and a missing file or a wrong key passed. `run` refuses it before it plans, and refuses a `--boundary-state` given without `--verify` or `--ship`, which nothing would read. A `verify` of a run directory that lost the record of a table's fidelity block fails when a document was given for the table, instead of reporting it as not checked.
+- `fluxsim verify` and `fluxsim ship` print a note under the fidelity line of a table checked against a state document. It says whether the document carries no signature, carries one that was not checked because no owner key was given, or is signed by the trusted owner key. `EVIDENCE.md` speaks of the owner only when a trusted key signed the document. The note is not part of the `--json` output, whose `stateDocument.ownerAttestation` is as it was.
+- `fluxsim verify --update-golden` with `--trust-owner-key` remembers the document when it writes the baseline, as a `verify` that passes does, so an older state of the same table is refused later. It also prints the note.
+- A rule that sets a column a history sets itself is refused by `validate` and `plan`
+  (`FLX-6210`): its natural entity, the start or the end of its validity window, or its
+  `activation` column. Such a rule wrote over the history with no message, so two entities
+  could share a key and a version could end before it started. This holds for every form:
+  a `dependency` into the column, a contract or FLUX-side `derive` of it, a check with
+  `generates` on it, and a `sharedColumns` or `sharedAttribute` copy the run makes into it.
+  0.19.0 ran most of them. A copy into the entity is not made, as before, since it is a key.
+  Write the rule so that the entity or the date determines the other columns, or leave
+  the column out of it, since the history sets it; for an `activation` column that a rule keeps right by itself, take `activation` out of the
+  history's entry. A check that only states something about
+  these columns is counted as before, and a recorded plan that holds such a rule still replays.
+- `init` writes no history for an expose whose contract holds such a rule, and its report says
+  why; with the rule on the activation column it writes the history without that member. It no
+  longer names a history's own column in a check's `generates` from a statistic over joined rows.
+- `fluxsim ship` packs a run whose property is grouped by a column of a linked row (`groupBy: <relationship>.<column>`)
+  when the run is checked against its pinned profile. `fluxsim verify` passed such a run, and `ship` then withheld it with
+  `FLX-5037`, saying that the profile holds no such column. Nothing wrong was packed. Every release since 0.10.0 does
+  this, 0.19.0 included.
+- The reader of a state document holds each key and text to its bounds before it normalises it, and before the signature is checked: a key or a text longer than 65,536 characters is refused, and so is one that holds more than 30 combining marks (characters with a combining class other than 0) in a row, the limit of Unicode's Stream-Safe Text Format (`FLX-5044`). `fluxsim boundary commit` refuses to write a document with such a run, since no reader would take it. The reader of a counts document (`fluxsim boundary count`) applies the same rule under its own bound of 1,024 characters. Every other document reads as before, with the same digest and the same signed bytes.
+- `fluxsim verify` and `fluxsim ship` read the version of a linked row that is valid on the date in three places where
+  they read the first version: a `within` date over a link with an `asOf` entry, a rule that reaches such a link after
+  the first link of its path, and a property grouped by a column behind one that differs between versions
+  (`groupBy: <relationship>.<column>`). They could pass a run that was wrong, and fail one that was right. **A run that
+  an earlier release passed can fail now**, and one it failed can pass, so verify a run with such a link again. No plan,
+  row or digest changes.
+- A `within` date over such a link that covers no row, since no row reaches a version on its date, is listed as not
+  scored. It was checked against the first version.
+- A copy over such a link is checked on a row that reaches no version too: it has to hold NULL there. Such a row was
+  left out where the link was the first of the path.
+- A property grouped by a column that differs between the versions of an entity is refused (`FLX-8001`) when the link
+  has no `asOf` entry, since nothing says which version a row reads. Declare one. A column that is the same on every
+  version needs none, and is read by the key whatever the date.
+- `fluxsim verify` counts a row under the first `derive` rule that covers it, in declared order, when several rules set
+  one column, as the run does. It counted the row under every rule whose `when` held, so it was wrong both ways: a right
+  run could fail on a later rule, and a run that broke a later rule with a `percent` band could pass, because the rows
+  of the first rule diluted its share, and `ship` then packed it. A run that 0.19.0 passed can therefore fail now, and
+  it did break its rule. No plan, row or digest changes, no scorecard row does, and a contract or bundle with one
+  `derive` rule on each column reads as before.
+
+### Known issues
+
+- A history gains entities only when its natural key has room: a STRING or uuid identifier, or an INT with no declared range
+  or bins. Any other key is refused at `plan` by name, the built-in demo world's and one that follows an identifier format
+  among them.
+- `fluxsim clone export` refuses a clone whose history declares `arrivals`.
+- The statistical line `ends` of `fluxsim clone verify` follows the entities a clone started with. The report lists the ends of
+  later ones under `notYetChecked`.
+- An entry cannot change the rate of arrivals yet. A range opened for it in `spec.clone.open` already sets the rate they are drawn
+  under, so with `arrivals` declared that key needs `times` and takes no `by`; `fluxsim plan` refuses it otherwise, and refuses
+  any other key under `arrivals`.
+- A run ignores the `asOf` entry of a table that has no rule of its own, where another table reads through that link
+  (`invoice.subscription` from a payment): it reads the version the row's key picked, not the one valid on the date.
+  `fluxsim verify` fails such a run. Give the table any rule: a `check` its contract can state, such as `amount >= 0`,
+  is enough. Taking the entry out does not help. 0.19.0 does the same, and its `verify` can pass such a run.
+- A `within` date over a link into a table with a history needs an `asOf` entry for that link. `fluxsim plan` accepts
+  one without: the run then reads the version the row's key picked and `fluxsim verify` the first one, so `verify` can
+  pass a wrong run and fail a right one. Declare an `asOf` entry on the link. 0.19.0 does the same.
+- `plan` accepts a `history` on a table whose rows a generator plugin makes. The plugin's values then replace the validity
+  dates the history laid out, so versions can overlap, and `fluxsim verify` does not check them and passes the run. Leave
+  the plugin off a table that has a history.
+- `fluxsim verify` can fail a right run in two cases over a `history`, as in 0.19.0:
+  - A rule reads a further table through the history (`subscription.agent.code`), a `links` condition decides per
+    version whether the history holds that link, and the link into the history has no `asOf` entry. Declare one: each
+    row then reads the version valid on its date.
+  - A history keeps to the lifetime of its parent, which is a history too, and a `duration` in the parent's `lifetimes`
+    entry draws the end, so it can differ between versions (line `history:within_parent`). Leave the `duration` out: the
+    end is then drawn from its column's declared range. An `asOf` entry does not help here.
+
 ## 0.19.0 - 2026-12-21
 
 A minor release. A living clone can send its ticks to Kafka: `fluxsim clone up` and `clone resume` take

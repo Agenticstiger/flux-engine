@@ -10,7 +10,7 @@ model to real records. Most synthetic data tools take the opposite route: they t
 sample from it. This page says what FLUX is good at, where it is not, and how it compares with the other tools,
 so you can pick the right one for the job.
 
-The facts about FLUX were checked on 21 December 2026 against FLUX 0.19.0, and the other facts on 27 November 2026
+The facts about FLUX were checked on 23 December 2026 against FLUX 0.20.0, and the other facts on 27 November 2026
 against the [sources](#sources) at the end. They are checked again at each FLUX release.
 
 ## What FLUX is good at
@@ -52,9 +52,10 @@ against the [sources](#sources) at the end. They are checked again at each FLUX 
   `flux-learned`, is designed but deferred.
 - **Many-core scaling.** A run is quick on one core, but extra workers stop paying off. The 536,500-row links world
   takes 3.64 seconds on one job and 1.09 on 16. On 2.68 million rows, 16 jobs are no faster than 12.
-  About 0.6 seconds of every run does not split across workers. 0.15.0 and 0.17.1 moved some of that work, 0.16.0, 0.16.1 and 0.17.0 shipped no performance work, 0.18.0 made one generation path faster and 0.19.0 several more, and the figures here
-  were measured on 0.11.0 and not taken again. The other tools have not been benchmarked on the same worlds. The
-  [speed roadmap](#roadmap-faster-on-many-cores) says what changed and what is still open.
+  About 0.6 seconds of every run does not split across workers. 0.15.0 and 0.17.1 moved some of that work, 0.16.0,
+  0.16.1 and 0.17.0 shipped no performance work, 0.18.0 made one generation path faster, 0.19.0 several more and
+  0.20.0 one more, and the figures here were measured on 0.11.0 and not taken again. The other tools have not been
+  benchmarked on the same worlds. The [speed roadmap](#roadmap-faster-on-many-cores) says what changed and what is still open.
 - **Not evidence, and not a privacy tool by itself.** The rows reproduce the scenario you describe, not the real
   world. Only a P3 run carries a formal privacy guarantee: the profiler adds the noise, and FLUX checks the stated
   budget.
@@ -71,7 +72,7 @@ against the [sources](#sources) at the end. They are checked again at each FLUX 
 
 ## The comparison
 
-As published on 27 November 2026 (the FLUX row on 21 December 2026), from each project's own documentation and, for
+As published on 27 November 2026 (the FLUX row on 23 December 2026), from each project's own documentation and, for
 commercial products, the vendor's. **Yes** means documented, **partly** means documented for some cases only, **no**
 means documented as absent, **unverified** means no fetched source says either way, and **n/a** means the question
 does not apply. In the "Needs real records" column, every cell starts with yes, partly or no, and "no" is the good
@@ -84,7 +85,7 @@ behind each cell.
 
 | Tool | Kind | Approach | Licence | Needs real records? | Reproducible | Formal privacy (DP) | Multi-table | Time and sequence | Audit evidence | Runs offline |
 |---|---|---|---|---|---|---|---|---|---|---|
-| **FLUX** 0.19.0 | declared rules and aggregates | Declared rules and published aggregates | Apache-2.0 | no (never to generate) | yes | via profile | yes, with association tables | yes | yes | yes |
+| **FLUX** 0.20.0 | declared rules and aggregates | Declared rules and published aggregates | Apache-2.0 | no (never to generate) | yes | via profile | yes, with association tables | yes | yes | yes |
 | **SDV** 2.2.0 | trained model | Copula, GAN and deep models | BUSL-1.1 | yes (to train) | resampling | no | yes | yes | quality score | yes |
 | **synthcity** 0.2.12 | trained model, privacy-first | GANs, VAEs, flows, diffusion | Apache-2.0 | yes (to train) | unverified | some models | not stated | yes | metrics | yes |
 | **MOSTLY AI SDK** 6.2.1 | trained model, privacy-first | Deep model (TabularARGN) | Apache-2.0 | yes (to train) | unverified | option | yes | yes | reports | local mode |
@@ -113,13 +114,13 @@ behind each cell.
 <details>
 <summary>Notes behind each cell</summary>
 
-- **FLUX** (flux-sim-engine 0.19.0)
+- **FLUX** (flux-sim-engine 0.20.0)
   - Approach: Declared rules and statistics from a contract and an aggregate profile. Joint patterns come from a DP profile's noisy multi-column marginals through a junction tree. Number and timestamp columns are drawn together through a Gaussian copula of published rank correlations.
-  - Needs real records: Generation reads only the bundle or an aggregate profile; fitting on records is ruled out (ADR 0003). An optional check, `--committed-slice`, reads a file of records you pass; ADR 0003 moves it into the profiler.
+  - Needs real records: Generation reads only the bundle or an aggregate profile; fitting on records is ruled out (ADR 0003). An optional check, `--committed-slice`, reads a file of records you pass; ADR 0003 moves it into the profiler. `--boundary-state` runs the same check from the owner's state document, without the records.
   - Reproducible: Every run is fingerprinted, and `replay` refuses a run that does not reach the digest you give it. A generator plugin declares its own reproducibility, and a plugin run that cannot be generated again is refused. A plugin runs in a sandboxed worker of its own.
   - Formal privacy (DP): Grade P3 only when the profile states one DP release, declares its public structure and holds only noisy statistics, with a few more conditions (ADR 0020); anything else grades P1. A noisy history, a noisy `nullCount/2` and noisy query rates (profile format 1-5-0) do not stop a profile from P3 (ADR 0019). The profiler adds the noise, and its unit of privacy, such as a customer, can cover that unit's child rows too. FLUX checks the stated budget.
   - Multi-table: Keys, links, counted children whose number can follow a parent column, and association tables that pair two counted sides (ADR 0039); a child reads its parent's values through links and conditions. Patterns across tables come only from what the profile publishes or the bundle declares.
-  - Time and sequence: Lifetimes, rates, versions, as-of reads, snapshots and events, and a history continued past its end on a clock as a living clone.
+  - Time and sequence: Lifetimes, rates, versions, as-of reads, snapshots and events, and a history continued past its end on a clock as a living clone, whose population can gain entities at a declared rate.
   - Audit evidence: EVIDENCE.md with "What Was Not Proven", two unsigned in-toto statements, a privacy grade, and the privacy ledger. `plan` writes a privacy receipt for a run on a release with an account, and `verify` checks a signed privacy statement offline.
   - Runs offline: Network is used only for destinations you configure, such as a Kafka sink ([stream a simulation into Kafka](../how-to/stream-a-simulation-into-kafka.md)). CI blocks sockets in tests, runs a journey with no network, and scans the source.
 - **SDV** (2.2.0; CTGAN 0.13.0 is the latest)
@@ -276,11 +277,14 @@ time, so that at one job the chain bundle takes about half the time at scale 30 
 a child reads its parent's lifetimes from the parent's own emit when that emit was made whole. A run with workers
 makes each history row once per process and works a random pick's parent column out once, where each worker made them
 again; the changelog counts that work, and the history world takes the same time to within 2%. A run also does less
-work before its first row. The rest is still open, and the version counts
+work before its first row. 0.20.0 hands the lifetimes of a parent's rows to the workers as files, where each worker
+made those parent rows itself: the chain bundle at 16 jobs takes 0.76 s against 0.95 s, with the same bytes. It also
+holds a stored table of conditional weights as an array, which takes about 9 bytes a cell to load where it took 188.
+The rest is still open, and the version counts
 0.14.0 fits to a large history's rooms can take about three times as long as counts dealt by rank. The target is about
 8 times faster at 16 jobs, with every run still byte for byte what it was. It is a target with no date, not a
-commitment. 0.16.0, 0.16.1 and 0.17.0 shipped no performance work, so the list below is as 0.15.0, 0.17.1, 0.18.0
-and 0.19.0 left it.
+commitment. 0.16.0, 0.16.1 and 0.17.0 shipped no performance work, so the list below is as 0.15.0, 0.17.1, 0.18.0,
+0.19.0 and 0.20.0 left it.
 
 - **Shrink the serial phases.** Start-up, load, simulate and digest take about 0.6 seconds on one process whatever the
   job count, and generation itself stops gaining past 8 to 12 workers. 0.19.0 does less work before and around a run's
@@ -360,7 +364,8 @@ A run that declares a zone outside its `allowedZones` is blocked or audited, as 
 
 Status: deterministic runs ship today, and so does the clock, for the history continuations a clone accepts in 0.15.0
 (`fluxsim clone`, [ADR 0043](../adr/0043-a-living-clone-runs-a-world-forward-on-a-clock.md)), with checkpoints,
-`verify`, `export` and `fork`, a terminal view and an MCP server. A clone sends its ticks to Kafka, to brokers you
+`verify`, `export` and `fork`, a terminal view and an MCP server. Since 0.20.0 a history can gain new entities at a declared
+rate. A clone sends its ticks to Kafka, to brokers you
 name or to one that `clone up --local` starts in Docker for the run. Scenarios on a running clone are not built. The
 model-assisted mode is partly built and in no release
 ([ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md)). The core has the gate with its token
@@ -417,13 +422,13 @@ Status: designed and deferred; the build is not yet scheduled
 
 ## Sources
 
-Fetched on 23 November 2026; FLUX and the tool rows re-checked on 27 November 2026, and FLUX again on 21 December
+Fetched on 23 November 2026; FLUX and the tool rows re-checked on 27 November 2026, and FLUX again on 23 December
 2026.
 
 The sources of the engine's own methods and standards are on the [references](../research/references.md) page, and
 [prior art](../research/prior-art.md) says what the engine took from the nearest projects.
 
-- FLUX, at release 0.19.0: the README, the explanation pages ([determinism](./determinism-and-the-seed-tree.md), [the evidence pack](./the-evidence-pack.md), [offline](./offline.md)), ADRs [0003](../adr/0003-sdv-bsl-and-aggregate-only-rule.md), [0010](../adr/0010-faster-generation-through-a-second-kernel.md), [0014](../adr/0014-init-reads-every-statistic-a-profile-publishes.md), [0019](../adr/0019-one-privacy-budget-per-profile-release.md), [0020](../adr/0020-privacy-grades.md), [0021](../adr/0021-clique-marginals-are-drawn-through-a-junction-tree.md), [0022](../adr/0022-rows-read-their-linked-rows.md), [0032](../adr/0032-a-generator-plugin-is-declared-graded-and-stored.md), [0035](../adr/0035-number-columns-are-drawn-through-a-gaussian-copula-of-published-rank-correlations.md), [0036](../adr/0036-binned-number-columns-join-clique-marginals.md), [0037](../adr/0037-child-columns-and-child-counts-follow-their-parent-and-a-unit-can-follow-its-children.md), [0038](../adr/0038-a-kafka-sink-keys-records-by-entity-delivers-each-stream-exactly-once-and-sends-only-what-its-audience-may-see.md), [0039](../adr/0039-an-association-table-pairs-two-counted-sides.md), the [profile specification](../spec/PROFILE-SPEC.md), the [profile request specification](../spec/PROFILE-REQUEST-SPEC.md), the [`replay`](../reference/cli/replay.md), [`apply`](../reference/cli/apply.md) and [`validate`](../reference/cli/validate.md) references, and the changelog
+- FLUX, at release 0.20.0: the README, the explanation pages ([determinism](./determinism-and-the-seed-tree.md), [the evidence pack](./the-evidence-pack.md), [offline](./offline.md)), ADRs [0003](../adr/0003-sdv-bsl-and-aggregate-only-rule.md), [0010](../adr/0010-faster-generation-through-a-second-kernel.md), [0014](../adr/0014-init-reads-every-statistic-a-profile-publishes.md), [0019](../adr/0019-one-privacy-budget-per-profile-release.md), [0020](../adr/0020-privacy-grades.md), [0021](../adr/0021-clique-marginals-are-drawn-through-a-junction-tree.md), [0022](../adr/0022-rows-read-their-linked-rows.md), [0032](../adr/0032-a-generator-plugin-is-declared-graded-and-stored.md), [0035](../adr/0035-number-columns-are-drawn-through-a-gaussian-copula-of-published-rank-correlations.md), [0036](../adr/0036-binned-number-columns-join-clique-marginals.md), [0037](../adr/0037-child-columns-and-child-counts-follow-their-parent-and-a-unit-can-follow-its-children.md), [0038](../adr/0038-a-kafka-sink-keys-records-by-entity-delivers-each-stream-exactly-once-and-sends-only-what-its-audience-may-see.md), [0039](../adr/0039-an-association-table-pairs-two-counted-sides.md), the [profile specification](../spec/PROFILE-SPEC.md), the [profile request specification](../spec/PROFILE-REQUEST-SPEC.md), the [`replay`](../reference/cli/replay.md), [`apply`](../reference/cli/apply.md) and [`validate`](../reference/cli/validate.md) references, and the changelog
 - [SDV sampling](https://docs.sdv.dev/sdv/single-table-data/sampling/sample-realistic-data), [SDV DP bundle](https://docs.sdv.dev/sdv/explore/sdv-bundles/differential-privacy), [github.com/sdv-dev/SDV](https://github.com/sdv-dev/SDV), [pypi sdv](https://pypi.org/pypi/sdv/json), [pypi ctgan](https://pypi.org/pypi/ctgan/json)
 - [github.com/vanderschaarlab/synthcity](https://github.com/vanderschaarlab/synthcity)
 - [github.com/mostly-ai/mostlyai](https://github.com/mostly-ai/mostlyai), [pypi mostlyai](https://pypi.org/pypi/mostlyai/json)
@@ -446,7 +451,7 @@ The sources of the engine's own methods and standards are on the [references](..
 - NVIDIA: [NeMo data synthesis](https://docs.nvidia.com/nemo-platform/documentation/synthesize-safe-data/about/data-synthesis), [Data Designer docs](https://docs.nvidia.com/nemo/datadesigner/getting-started/welcome)
 - [github.com/google-deepmind/concordia](https://github.com/google-deepmind/concordia), [pypi gdm-concordia](https://pypi.org/pypi/gdm-concordia/json)
 - [github.com/microsoft/TinyTroupe](https://github.com/microsoft/TinyTroupe), [Temporal event history](https://docs.temporal.io/encyclopedia/event-history/event-history-python), [Defeating Nondeterminism in LLM Inference](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/) (Thinking Machines, 10 Sep 2025)
-- FLUX: [ADR 0004](../adr/0004-concordia-tinytroupe-adapt-the-pattern.md), at release 0.19.0
+- FLUX: [ADR 0004](../adr/0004-concordia-tinytroupe-adapt-the-pattern.md), at release 0.20.0
 - [github.com/mesa/mesa](https://github.com/mesa/mesa), [SimPy time and scheduling](https://simpy.readthedocs.io/en/latest/topical_guides/time_and_scheduling.html)
 - [github.com/AgentTorch/AgentTorch](https://github.com/AgentTorch/AgentTorch), [github.com/tsinghua-fib-lab/AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety), [github.com/joonspk-research/generative_agents](https://github.com/joonspk-research/generative_agents)
 

@@ -1,8 +1,0 @@
-### Changed
-
-- `fluxsim verify`, `fluxsim ship` and `fluxsim run` open a `--committed-slice` the way `fluxsim boundary commit` opens it. The slice must be a regular file: a link, a pipe, a device and a directory are refused with `FLX-5035`, a pipe without waiting on it. At most `--max-slice-bytes` is read (64 MiB unless raised), and a larger file is refused. A line that names a key twice, or holds `NaN` or `Infinity`, is refused instead of being read, and so is a URL that holds a space, a `?` or a `#` (write a space in a name as `%20`). A slice that was a link before now needs the path of the file itself, a `file:` URL with a path that is not absolute is refused, and lines are split on line feeds only, so a file that ends its lines with a carriage return alone is no longer read. A refusal now names the table the slice was given for. The new `--max-slice-bytes` takes a whole number of at least 1, and any other value is a usage error (exit 2) on all four commands; `boundary commit` refused such a value with `FLX-5035` and exit 1 before. The Python API's `verify`, `ship` and `run` take the bound as `max_slice_bytes`. The slice is read in pieces, so a large bound reserves no memory the file does not fill, and `ship` reads the slice only the strict way, also where it checks that the slice is not packed.
-- `read_ocel_log` reads an event log in pieces, as every read under a byte bound now does, so an `OcelLimits.max_bytes` too large to reserve reads the log instead of being refused with `FLX-5043`.
-
-### Fixed
-
-- When `fluxsim ship` refuses with `FLX-8003` because it would pack a committed slice or a copy of one, the message prints that file's path in printable form, so a control character in the path cannot change what the terminal shows.
