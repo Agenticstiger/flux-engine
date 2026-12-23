@@ -117,7 +117,7 @@ from flux_engine.clone.events import (
 )
 from flux_engine.clone.keys import Reach, check_reach, continued_key
 from flux_engine.clone.leaf import StreamTick
-from flux_engine.clone.plan_lines import CheckedStream, check_continuation
+from flux_engine.clone.plan_lines import CheckedStream, check_continuation, check_version_keys
 from flux_engine.clone.proposals import JudgingBook, TickKernel, cut_unbound
 from flux_engine.clone.refusals import refuse, refuse_steps
 from flux_engine.clone.scratch import scratch_directory
@@ -1885,6 +1885,9 @@ def start_clone(
         zone=zone,
         tick_ms=tick_ms,
     )
+    for stream in world.streams:
+        # A clone is refused here, and not at its export, for a key its versions could not take.
+        check_version_keys(stream.cont.entry, stream.history_outcome, stream.entry, stream.names)
     world.driver = agentic
     target = _target(world, 0, ticks, to)
     _require_a_stop(world, target, parsed)

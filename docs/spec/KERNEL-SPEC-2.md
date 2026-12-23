@@ -1232,7 +1232,8 @@ is continued), or one INT column with neither a declared range nor bins, whose k
 from 1, so row `N + p` takes `N + p + 1`. Every other primary key is `FLX-3403`, a key spread over a declared range
 among them. A row past an identifier's space, or past the INT ceiling `2^63 - 1`, is refused. Every other column of an
 events emit's continued row is drawn on the generator's cell path at row `N + p`, as a genesis row's is. On the history's own emit
-`N + p` is only the place its surrogate key takes: no cell is read there, and the cell rows from `N` on are the candidates'
+`N + p` is only the place its keys take, the surrogate key and every other column the contract keeps unique, each by the
+rule above for its own layout: no cell is read there, and the cell rows from `N` on are the candidates'
 `N + m` for new entities, whose cells later versions carry. A column whose draw reads
 `N` is refused where the rules are compiled, which `plan` runs (`FLX-3403`, naming the emit and the column): a column under
 `allocation: exact`, a column a generator plugin makes, and a rule that holds a window over siblings.
@@ -1263,7 +1264,11 @@ what `plan` accepts a clone runs. A rate outside section 5.4's bounds is
 through `before` or `after` to, the history's validity start, its validity end or its primary key (its surrogate
 key), since such a column has no value until the version closes and a step of the continuation gives no version that
 has closed; and a plain `when`, which reads row values that the continuation does not draw before it keeps an event
-(`on` is read as before).
+(`on` is read as before). `plan` and the start of a clone also refuse (`FLX-3403`, naming the emit and the column) another
+unique column of the history that the **Keys** paragraph gives no value past row `N`, and an events emit that reads one it
+does. A unique column the history sets itself is laid out by no key and is not refused: its validity start and end, its
+natural key and the columns of a relationship, which every version of an entity shares. A clone that is resumed is not held
+to this, and its export is.
 
 **The clone's stream.** A continued stream's NDJSON carries no tombstone after a `d`: the row of a `d` is the
 event, and a sink that needs a tombstone adds it. A column of an events emit that has no `before`, `after`, `op`,

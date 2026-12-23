@@ -781,3 +781,24 @@ says of them.
   Addressing each draw by the event it is for follows Klein et al. (arXiv 2409.02086). Ciw 3.2.6 and Starsim 4.0.6 draw a number of arrivals for each
   interval or step, which would make an arrival depend on how time is cut, so this departs from them.
 - **Not changed.** A clone with no `arrivals`: no draw, row, leaf, head, checkpoint or plan digest moves. No new error code.
+
+## Amendment of 2026-12-23: every unique key of an exported version
+
+- **What was missing.** An export gave each version the clone added a surrogate key of its own and copied every other
+  column from the version before. A history whose contract declares a `unique` entity beside its primary one repeated
+  that key: in one export, 200 of 249 were unique.
+- **The rule.** Every column the contract keeps unique on all rows of the history goes on as the surrogate key does: the
+  version at place `p` among the rows the history gains takes the value the column's layout gives row `N + p`. So it is
+  a STRING or UUID identifier, or an INT with no range and no bins.
+- **What is refused.** Any other unique key (`FLX-3403`, naming the emit and the column): one spread over a declared
+  range, which a DATE or a DECIMAL key always is, and one that follows an identifier format. So is an events emit that
+  reads such a key, since a version's place is not known when its event is written. `plan` and `clone start` make the
+  check, so nobody meets it first at the export. The room of a short identifier is not checked there, since it depends
+  on how long the clone runs: an export whose versions run past it is refused, as for the surrogate key. A clone started
+  before the check is not held to it when it is resumed or checked; its export is refused by name, where it used to be
+  written with the key repeated.
+- **What is left alone.** A unique column the history sets itself: its validity start and end, its natural key and the
+  columns of a relationship, which every version of an entity shares. Generation lays no key of the versions out there,
+  and a recorded run repeats it as well.
+- **Not changed.** No tick, leaf, head or plan digest. An export of a history with no other unique key has the bytes it
+  had.

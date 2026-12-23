@@ -2,11 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The surrogate keys of an exported history: each version a clone added has its own (KERNEL-SPEC-2 section 8.8).
+"""The keys of an exported history: each version a clone added has its own (KERNEL-SPEC-2 section 8.8).
 
 The rows a continued history gains are its inserts. They go by start, entity, then version, and the one
 at place ``p`` takes the key of row ``N + p``, ``N`` the recorded rows. The place counts every insert
-the clone makes, so a version keeps its key in every later export and in the export of a fork.
+the clone makes, so a version keeps its key in every later export and in the export of a fork. Every
+other column the contract keeps unique goes on in the same way, and one that cannot is refused.
 """
 
 from __future__ import annotations
@@ -18,13 +19,15 @@ import pytest
 
 from flux_engine.clone import continued_key, export_clone, fork_clone, start_clone, step_clone
 from flux_engine.clone import export as export_mod
-from flux_engine.clone.plan_lines import key_rule_of
+from flux_engine.clone.keys import key_rule
+from flux_engine.clone.plan_lines import _key_column, _repeated_by_history, key_rule_of
+from flux_engine.core.errors import FluxError
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.verify import verify
-from tests.clone._recorded import Recorded, build, key_type, tracked_model
+from tests.clone._recorded import EVENTS, Recorded, build, key_type, prepare, tracked_model
 from tests.clone.test_run import _world_of
 from tests.clone.test_verify import VARIANTS
-from tests.stages._fleet import HISTORY, rows
+from tests.stages._fleet import HISTORY, NAMESPACE, rows
 
 pytestmark = pytest.mark.integration
 
@@ -139,8 +142,10 @@ def test_an_export_whose_added_versions_repeat_a_key_fails_verify(
     made = export_mod.inserted_keys
 
     def repeated(pair: Any) -> Any:
-        column, keys = made(pair)
-        return column, dict.fromkeys(keys, next(iter(keys.values())))
+        return {
+            column: dict.fromkeys(keys, next(iter(keys.values())))
+            for column, keys in made(pair).items()
+        }
 
     monkeypatch.setattr(export_mod, "inserted_keys", repeated)
     report = export_clone(clone, to=tmp_path / "out")
@@ -150,3 +155,118 @@ def test_an_export_whose_added_versions_repeat_a_key_fails_verify(
     result = verify(held.bundle, run_id=report.run_id, state_dir=tmp_path / "out")
     assert result.exit_code == 1
     assert f"{HISTORY} key ({KEY}): unique {distinct} of {len(table)}" in result.stderr
+
+
+# -- the other unique keys ---------------------------------------------------------------------------
+
+SECOND = "row_ref"
+
+
+def _unique(column: str, kind: str = "", *, read_by_events: bool = False) -> Dict[str, Any]:
+    """The tracked history with *column* a unique key too, added as *kind* when it is not there."""
+
+    def contract(document: Dict[str, Any]) -> None:
+        for item in document["exposes"]:
+            here = item["exposeId"] == HISTORY
+            if kind and (here or (read_by_events and item["exposeId"] == EVENTS)):
+                added = {"name": column, "type": kind, "required": here}
+                item["contract"]["schema"].append(added)
+            if here:
+                entity = {"name": "second", "type": "unique", "expr": column}
+                item["semantics"]["entities"].append(entity)
+
+    return {**tracked_model(), "contract": contract}
+
+
+@pytest.mark.parametrize("kind", ["INT", "STRING", "UUID"])
+def test_each_added_version_takes_its_own_value_of_every_unique_key(
+    kind: str, tmp_path: Path
+) -> None:
+    held, clone = _started(tmp_path, **_unique(SECOND, kind))
+    report = export_clone(clone, to=tmp_path / "out")
+    table = rows(RunLayout.for_state_dir(tmp_path / "out", report.run_id), HISTORY)
+    old, added = _split(held, table)
+    assert len(added) > 10
+    for column in (KEY, SECOND):
+        values = [row[column] for row in table]
+        assert len(set(values)) == len(values), column
+        assert sorted(row[column] for row in old) == sorted(r[column] for r in _recorded(held))
+    early = _exported(clone, tmp_path / "early", through=TICKS // 2)
+    late = {(row["vehicle_id"], row["valid_from"]): row[SECOND] for row in table}
+    assert len(old) < len(early) < len(table)
+    assert all(late[row["vehicle_id"], row["valid_from"]] == row[SECOND] for row in early)
+    plan = _world_of(held).streams[0].history_plan
+    assert plan.relations is not None
+    rule = key_rule(
+        HISTORY,
+        (SECOND,),
+        {SECOND: _key_column(plan.column_plan(SECOND))},
+        genesis_rows=len(old),
+        identifier=None if kind == "INT" else plan.relations.driver(SECOND),  # type: ignore[arg-type]
+    )
+    added.sort(key=lambda row: (row["valid_from"], row["vehicle_id"]))
+    assert [(row[SECOND],) for row in added] == [continued_key(rule, p) for p in range(len(added))]
+    result = verify(held.bundle, run_id=report.run_id, state_dir=tmp_path / "out")
+    assert result.exit_code == 0, result.stderr
+
+
+def test_a_unique_key_with_no_room_is_refused_by_plan_at_the_start_and_at_an_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``commissioned_on`` is spread over a declared range. A clone from before the check still steps on."""
+    from flux_engine.clone import plan_lines
+    from flux_engine.clone import run as run_mod
+    from flux_engine.stages.plan import plan
+
+    options = _unique("commissioned_on")
+    target = prepare(tmp_path, name="planned", **options)
+    refused = plan(target, state_dir=tmp_path / "planned-state")
+    assert refused.exit_code == 1 and "FLX-3403" in refused.stderr
+    assert f"continuation ({HISTORY}).commissioned_on" in refused.stderr
+    assert "take the unique entity off the column" in refused.stderr
+    with monkeypatch.context() as earlier:
+        earlier.setattr(plan_lines, "check_new_clone", lambda _checked: None)
+        held = build(tmp_path, **options)
+    where: Dict[str, Any] = {"run_id": held.run_id, "state_dir": held.state}
+    with pytest.raises(FluxError, match="commissioned_on") as at_start:
+        start_clone(held.bundle, **where, clone_dir=tmp_path / "refused", ticks=1)
+    assert at_start.value.code.code == "FLX-3403" and not (tmp_path / "refused").exists()
+    with monkeypatch.context() as earlier:
+        earlier.setattr(run_mod, "check_version_keys", lambda *_: ())
+        start_clone(held.bundle, **where, clone_dir=tmp_path / "clone", ticks=4)
+    assert step_clone(tmp_path / "clone", ticks=2).tick == 6
+    with pytest.raises(FluxError, match="commissioned_on") as at_export:
+        export_clone(tmp_path / "clone", to=tmp_path / "out")
+    assert at_export.value.code.code == "FLX-3403" and not (tmp_path / "out" / "runs").exists()
+
+
+def test_an_events_emit_that_reads_a_unique_key_of_the_history_is_refused(tmp_path: Path) -> None:
+    from flux_engine.stages.plan import plan
+
+    def simulation(document: Dict[str, Any]) -> None:
+        columns = document["extensions"][NAMESPACE]["emits"][EVENTS]["fidelity"]["columns"]
+        columns[SECOND] = {"range": {"min": "1", "max": "1000000"}}
+
+    options = _unique(SECOND, "INT", read_by_events=True)
+    target = prepare(tmp_path, simulation=simulation, **options)
+    refused = plan(target, state_dir=tmp_path / "state")
+    assert refused.exit_code == 1 and "FLX-3403" in refused.stderr
+    assert f"continuation ({EVENTS}).{SECOND}" in refused.stderr
+
+
+@pytest.mark.parametrize("column", ["valid_from", "vehicle_id"])
+def test_a_unique_column_the_history_sets_is_no_key_to_go_on_with(
+    column: str, tmp_path: Path
+) -> None:
+    """Two vehicles may change on one day, and every version of a vehicle has its id, before ``G`` or after it.
+
+    The events emit carries the id, as it has to.
+    """
+    held, clone = _started(tmp_path, **_unique(column))
+    stream = _world_of(held).streams[0]
+    shared = _repeated_by_history(stream.cont.entry, stream.history_outcome)
+    # So is the reference to a depot, which every version of a vehicle has too.
+    assert shared == {"valid_from", "valid_to", "vehicle_id", "depot_id"}
+    table = _exported(clone, tmp_path / "out")
+    assert len(table) > len(_recorded(held))
+    assert len({row[KEY] for row in table}) == len(table)
