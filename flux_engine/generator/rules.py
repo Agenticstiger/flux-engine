@@ -891,6 +891,11 @@ class RulePlan:
         object.__setattr__(self, "_cache", {})
 
     @property
+    def only_dates(self) -> bool:
+        """Whether the plan holds the emit's as-of entries and nothing else: the emit has no rule of its own."""
+        return bool(self.asof) and not (self.rules or self.links or self.pick_copies)
+
+    @property
     def determined(self) -> FrozenSet[str]:
         """The columns a rule sets."""
         return frozenset(self.order)
@@ -3203,11 +3208,12 @@ def plan_rules(
     asof: Sequence[AsOfEntry] = (),
     history_emits: Collection[str] = (),
     history_targets: bool = False,
+    linked_rows: bool = True,
 ) -> Optional[RulePlan]:
     """Read the rules of one emitted expose and decide what they generate, or refuse.
 
-    Returns ``None`` when the expose declares no rule, or when the emit takes
-    its rows from the run (no ``fidelity`` block) and no rule determines a
+    Returns ``None`` when the expose declares no rule and has no as-of entry, or when the emit
+    takes its rows from the run (no ``fidelity`` block) and no rule determines a
     column. The emit's FLUX-side rules (*flux_rules*, EXPR-SPEC-2 §1) are read with the
     contract's and set in one order. Raises ``FLX-6201`` for ids, the ``FLX-61nn`` codes of a text that
     does not check, ``FLX-3105`` for a FLUX setting that names no invariant,
@@ -3249,7 +3255,9 @@ def plan_rules(
     refuses them (``FLX-3105``), and a ``date`` that a rule reading through the same link sets is
     ``FLX-6208``. *history_emits* is the exposes the Simulation declares a history for, which a path
     may cross: what it reads there is checked when the plans are related. *history_targets* lets a
-    rule set a column the emit's history sets, for a recorded plan that does.
+    rule set a column the emit's history sets, for a recorded plan that does. *linked_rows* is
+    false for a recorded plan that read no as-of entry of an emit with no rule: the emit then has
+    no plan, as when it has no entry.
     """
     prefix = f"{where}: " if where else ""
     target = nfc(expose_id)
@@ -3268,7 +3276,8 @@ def plan_rules(
     shared_declared = (
         counter_based and copies and has_fidelity and entry is not None and _declares_copies(entry)
     )
-    if _no_source(invariants, entries, shared_declared, links, duration, within):
+    dates = asof if linked_rows else ()
+    if _no_source(invariants, entries, shared_declared, links, duration, within, dates):
         return None
     model = model_from_contract(
         contract_document,
@@ -3292,7 +3301,8 @@ def plan_rules(
             reader, contract_document, entry, model, target, related
         )
     planned_links = _plan_links(model, target, links, f"{prefix}emit {target!r}")
-    if _no_source(invariants, entries, copy_rules or pick_copies, planned_links, duration, within):
+    copied = copy_rules or pick_copies
+    if _no_source(invariants, entries, copied, planned_links, duration, within, dates):
         return None  # every declared copy is one a copy cannot set: the emit has no rule
     rules = _with_sentinels(rules + copy_rules, links, model, target, f"{prefix}emit {target!r}")
     if period is not None:
@@ -3414,9 +3424,14 @@ def _no_source(
     links: Sequence[Any],
     duration: Optional[Duration],
     within: Sequence[WithinLevel],
+    dates: Sequence[AsOfEntry],
 ) -> bool:
-    """Whether an emit has nothing that makes a rule: no invariant, FLUX-side rule, copy, link, duration or within entry."""
-    return not (invariants or entries or copies or links or duration is not None or within)
+    """Whether an emit has nothing to plan: no invariant, FLUX-side rule, copy, link, duration, within or as-of entry.
+
+    An as-of entry makes no rule. It dates what other emits read through the link, so an emit that
+    has nothing else keeps it in a plan of its own (:attr:`RulePlan.only_dates`).
+    """
+    return not (invariants or entries or copies or links or duration is not None or within or dates)
 
 
 def _date_fact(rule: PlannedRule) -> Optional[Union[WithinLevel, Duration]]:

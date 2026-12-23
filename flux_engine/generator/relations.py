@@ -3159,7 +3159,7 @@ def relate_plans(
     shapes = _paired_shapes(shapes, keys, associations, (hooked, histories))
     related = _with_drivers(plans, _Resolver(shapes))
     _check_asof_reads(related, keys)
-    linked = _link_givens(related, keys)
+    linked = _link_givens(_without_unread_dates(related, keys), keys)
     if histories and asof_links is not None:
         from flux_engine.generator.version_reads import (
             refuse_unnamed_versions,
@@ -3413,6 +3413,36 @@ def _hop_source(expose_id: str, path: Sequence[str], keys: ContractKeys) -> str:
             break
         source = hop.target
     return source
+
+
+def _without_unread_dates(
+    related: Dict[str, "_rows.GeneratorPlan"], keys: ContractKeys
+) -> Dict[str, "_rows.GeneratorPlan"]:
+    """*related*, the as-of entries of an emit with no rule kept only where a rule reads through one.
+
+    Such an entry dates what a rule of another emit reads (ADR 0017 section 8). One that no rule reads
+    through changes no row, so the emit has no rule plan, and keeps the ``generatorDigest`` it had.
+    """
+    dated = [
+        name for name, plan in related.items() if plan.rules is not None and plan.rules.only_dates
+    ]
+    if not dated:
+        return related
+    crossed = {
+        (_hop_source(expose_id, path[: hop + 1], keys), name)
+        for expose_id, plan in related.items()
+        if plan.rules is not None
+        for rule in plan.rules.rules
+        for path in rule.paths
+        for hop, name in enumerate(path)
+    }
+    kept = dict(related)
+    for expose_id in dated:
+        rules = related[expose_id].rules
+        assert rules is not None
+        if not any((expose_id, entry.relationship) in crossed for entry in rules.asof):
+            kept[expose_id] = replace(related[expose_id], rules=None)
+    return kept
 
 
 def _check_asof_reads(related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys) -> None:

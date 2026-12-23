@@ -112,6 +112,7 @@ from flux_engine.stages._consumer_check import consumers_unchecked, unchecked_li
 from flux_engine.stages._grades import GRADE_KEY
 from flux_engine.stages._identifier_era import identifier_format_entries
 from flux_engine.stages._text_era import text_entries
+from flux_engine.stages._link_era import linked_row_entries
 from flux_engine.stages.errors import (
     ColumnProvenanceMoved,
     KernelNotImplemented,
@@ -655,6 +656,7 @@ def build_plan_document(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
         **_lineage_name_entries(result),
         **identifier_format_entries(_emit_plans(result)),
         **text_entries(_emit_plans(result)),
+        **linked_row_entries(_emit_plans(result)),
         **(
             {
                 REFERENCES_PLAN_KEY: {

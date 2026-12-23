@@ -84,6 +84,7 @@ from flux_engine.stages._grades import (
 )
 from flux_engine.stages._identifier_era import require_known_formats
 from flux_engine.stages._text_era import require_known_text, require_planned_faker
+from flux_engine.stages._link_era import LINKED_ROWS_NAMED, LINKED_ROWS_PLAN_KEY
 from flux_engine.stages.deliver import open_sink
 from flux_engine.stages.errors import (
     FLX_2101,
@@ -151,6 +152,7 @@ __all__ = [
     "plan_projected_givens",
     "plan_override_givens",
     "plan_projected_reads",
+    "plan_linked_rows",
     "plan_lineage_names",
     "plan_kernel",
     "require_plan_shortfalls",
@@ -292,6 +294,7 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     plan_version_counts(document)
     plan_projected_givens(document)
     plan_projected_reads(document)
+    plan_linked_rows(document)
     plan_lineage_names(document)
     require_known_formats(document)
     require_known_text(document)
@@ -507,6 +510,22 @@ def plan_projected_reads(plan_document: Mapping[str, Any]) -> bool:
     )
 
 
+def plan_linked_rows(plan_document: Mapping[str, Any]) -> bool:
+    """Whether the ``asOf`` entry of a recorded plan's emit with no rule dates a read, or the refusal (``FLX-2102``).
+
+    A plan with ``linkedRows`` says ``"named"`` (ADR 0017, the amendment of 2026-12-23). A plan
+    without it has no rule that reads through such an entry, or was made by an engine that read the
+    version the key picked there; it is run that way, so it keeps its bytes. Any other value is
+    refused as ``historyEndShare`` is.
+    """
+    return _marker_named(
+        plan_document,
+        LINKED_ROWS_PLAN_KEY,
+        LINKED_ROWS_NAMED,
+        "reads the version the key picked through the entry of an emit with no rule",
+    )
+
+
 def plan_lineage_names(plan_document: Mapping[str, Any]) -> bool:
     """Whether a recorded plan names its datasets without their credentials, or the refusal (``FLX-2102``).
 
@@ -552,6 +571,7 @@ def _recorded_era(plan_document: Mapping[str, Any]) -> "_pipeline.PlanEra":
         history_targets=True,
         emptied_keys=True,
         unnamed_versions=True,
+        linked_rows=plan_linked_rows(plan_document),
     )
 
 
