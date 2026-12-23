@@ -141,12 +141,14 @@ def plan_relationship_settings(
     keys: Optional[ContractKeys],
     written: FrozenSet[str],
     held: Optional[Mapping[str, Any]] = None,
+    laid_out: Optional[Mapping[str, Mapping[str, str]]] = None,
 ) -> RelationshipSettings:
     """The settings the joined-row statistics of *profile* give the rules of *contract*.
 
     *written* are the exposes the bundle writes a generator emit for, and *held* the ``invariants``
-    blocks the bundle already has, by expose id: a setting there is kept. Nothing is planned
-    unless the document names ``joinedRows`` in ``withoutNoise``.
+    blocks the bundle already has, by expose id: a setting there is kept. *laid_out* is the columns
+    each written history sets, by expose id, with the role of each: no rule may generate one. Nothing is
+    planned unless the document names ``joinedRows`` in ``withoutNoise``.
     """
     plan = RelationshipSettings()
     chosen = profile.get("withoutNoise")
@@ -176,6 +178,7 @@ def plan_relationship_settings(
             already,
             claimed,
             exposes.get(parent) or {},
+            (laid_out or {}).get(str(child), {}),
         )
         # Expressions first: a check generates only once a setting names its column, and a
         # target is for a rule that generates.
@@ -204,6 +207,8 @@ class _Context:
     claimed: Set[Tuple[str, str]]
     #: The relationship's parent expose, whose column types the draw's form reads.
     parent: Mapping[str, Any] = field(default_factory=dict)
+    #: The columns the child's written history sets, each with its role there.
+    laid_out: Mapping[str, str] = field(default_factory=dict)
 
     def holds(self, rule: str, key: str) -> bool:
         block = self.held.get(self.expose_id)
@@ -401,6 +406,11 @@ def _expression_draw(
     tokens: Tuple[str, ...],
 ) -> Optional[str]:
     """Write ``generates`` and ``distribution``; the reason they were not, or ``None``."""
+    if column in context.laid_out:
+        return (
+            f"the history of the child expose sets column {column!r} itself, as its "
+            f"{context.laid_out[column]}, so no rule draws it"
+        )
     relationship = context.relationship.name
     rules = _bounding_rules(context.expose, column, relationship, parent)
     if not rules:

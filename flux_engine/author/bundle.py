@@ -217,7 +217,7 @@ from flux_engine.seam.copula import COPULA_KEY
 from flux_engine.seam.counts import COUNTS_KEY, count_entries_of
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.dates import LIFETIMES_KEY, RATES_KEY, WITHIN_KEY
-from flux_engine.seam.history import HISTORY_KEY, history_entries_of
+from flux_engine.seam.history import HISTORY_KEY, columns_set, history_entries_of
 from flux_engine.seam.identifiers import IDENTIFIERS_KEY
 from flux_engine.seam.keys import ContractKeys, ExposeKeys, compile_keys, window_ends
 from flux_engine.seam.mean_reach import check_restated_means
@@ -3680,6 +3680,7 @@ def _histories(
             rounding_base=rounding_base,
             set_by_rules=frozenset(expose.derives) | frozenset(expose.copies) | expose.dependents,
             dependents=frozenset(expose.dependents - set(expose.derives) - set(expose.copies)),
+            partly_ruled=frozenset(expose.guarded) | frozenset(expose.aggregated),
             parents=reads.candidates(expose.expose_id, held),
             catalogues=reads.catalogues(held),
             orders=_orders_of_versions(exposes, keys, contract, tables, expose),
@@ -4164,6 +4165,7 @@ def _lifecycle_of_declared(
         minimum_cell=0,
         fractional_bits=0,
         set_by_rules=frozenset(expose.derives) | frozenset(expose.copies) | expose.dependents,
+        partly_ruled=frozenset(expose.guarded) | frozenset(expose.aggregated),
     )
     members, notes = declared_lifecycle_members(source, entry)
     entry.update(members)
@@ -6322,6 +6324,26 @@ def _identifiers_of(
     )
 
 
+def _set_by_histories(
+    planned: _Planned, entries: Sequence[Mapping[str, Any]]
+) -> Dict[str, Dict[str, str]]:
+    """The columns each history of *entries* sets, by its emit, with the role of each."""
+    if planned.keys is None:
+        return {}
+    index = {expose.expose_id: expose.index for expose in planned.authored}
+    found: Dict[str, Dict[str, str]] = {}
+    for entry in entries:
+        emit = str(entry["emit"])
+        ends = window_ends(planned.contract["exposes"][index[emit]].get("semantics"))
+        found[emit] = columns_set(
+            _natural_of(planned.keys, emit),
+            ends.get("start"),
+            ends.get("end"),
+            entry.get("activation"),
+        )
+    return found
+
+
 def _draft_documents(
     planned: _Planned, inputs: AuthorInputs, layers: _Layers, team: str
 ) -> _Drafted:
@@ -6359,6 +6381,7 @@ def _draft_documents(
             if expose.skipped is None and not expose.reference
         ),
         {name: block.get("invariants") for name, block in emits.items()},
+        _set_by_histories(planned, namespace.get(HISTORY_KEY, ())),
     )
     children = (
         _spread_used(spread) + histories.used + dated.used + joined.used,

@@ -72,6 +72,7 @@ __all__ = [
     "HistoryTracked",
     "bound_into_h",
     "check_history",
+    "columns_set",
     "check_history_dates",
     "check_history_sources",
     "history_entries_of",
@@ -1391,17 +1392,29 @@ def _check_parent_lifetime(
         )
 
 
-def _history_sets(entry: HistoryEntry, target: HistoryTarget) -> Dict[str, str]:
-    """The columns a history sets (NFC-normalized), each with the role it sets it in."""
+def columns_set(
+    natural: Sequence[str], start: Optional[str], end: Optional[str], activation: Optional[str]
+) -> Dict[str, str]:
+    """The columns a history sets by its layout (NFC-normalized), each with the role it sets it in.
+
+    The one list of them: the entity's own columns (*natural*), the two of the validity window and
+    the entry's *activation*. What the entry draws, its tracked and end columns, is not in it.
+    """
     sets: Dict[str, str] = {}
     for column, role in (
-        (target.start, "validity start"),
-        (target.end, "validity end"),
-        (entry.activation, "activation column"),
+        *((name, "natural entity") for name in natural),
+        (start, "validity start"),
+        (end, "validity end"),
+        (activation, "activation column"),
     ):
         if column is not None:
             sets.setdefault(nfc(column), role)
     return sets
+
+
+def _history_sets(entry: HistoryEntry, target: HistoryTarget) -> Dict[str, str]:
+    """The dates a history sets, each with its role: what a ``lifetimes`` or ``within`` may not set."""
+    return columns_set((), target.start, target.end, entry.activation)
 
 
 def _check_lifetime_sources(

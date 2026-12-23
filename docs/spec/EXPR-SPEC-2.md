@@ -653,12 +653,20 @@ statistic (ADR 0023 section 5).
     2026-11-18: "One-way only for now."); a dependency whose band has a lower bound above zero (decided by the
     maintainers, 2026-11-18: "Refuse until violations land.", refined below); a `to` column that
     is a primary or unique key column or any other column of a declared key; a `to` column that is part of a
-    composite foreign key, or of a one-to-one one (`distinct`); a `to` column that is drawn `given` another column
+    composite foreign key, or of a one-to-one one (`distinct`); a `to` column that the emit's history sets
+    (see "A column a history sets" below); a `to` column that is drawn `given` another column
     or that another column is drawn `given`; a `to` column that is an identifier or declares no draw and is not a
     foreign key; and an emit with no `fidelity` block. A `to` column that a contract `derive`, a FLUX-side rule, a
     `generates`, a scenario mapping or another dependency also determines is `FLX-6203`, and rules and dependencies
     that determine columns in a cycle are `FLX-6208` (§10). A `when` on a dependency, a `from` or `to` that is empty
     or names a column that does not exist, and a column on both sides are refused as the RFC refuses them.
+  - **A column a history sets.** A rule of any form (a dependency, a contract or FLUX-side `derive`, a check with
+    `generates`, a copy the run makes) that determines a column the emit's history sets is `FLX-6210`: the natural entity, the start
+    and the end of the validity window, and the entry's `activation` column. The history lays these out itself, so
+    the rule is a second source for them, which could give two entities one key or end a version before it starts. A rule
+    that this section or §10 refuses for another reason keeps that code. A check that generates nothing
+    states something about such a column and is read and counted as on any other. A recorded plan that holds such a
+    rule is run as it was made, and on an emit with no history the columns are judged as any other.
   - **Both ways** (a later step, since `bothWays` is refused above). Two keys never share a `to` value: the `from`
     column must have values the plan can list (its declared levels, or the ordinals the identifier scheme gives it),
     and the i-th of them, in canonical order or by ordinal, takes the i-th value of a keyed permutation of the `to`
