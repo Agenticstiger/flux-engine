@@ -42,6 +42,7 @@ from typing import (
 )
 
 from flux_engine.concordance.date_facts import date_shares
+from flux_engine.concordance.formats import FORMAT_FORM, FormatCheck, format_checks, format_share
 from flux_engine.concordance.integrity import (
     CHECK_WORDING,
     KeyColumns,
@@ -82,6 +83,7 @@ from flux_engine.seam.dates import lifetime_entries_of, within_entries_of
 from flux_engine.seam.emit import frame_rows
 from flux_engine.seam.facts import Fact, contract_rule_ids, rule_ids_of
 from flux_engine.seam.history import HistoryEntry, history_entries_of
+from flux_engine.seam.identifiers import IDENTIFIERS_KEY
 from flux_engine.seam.keys import Relationship, compile_keys, declared_exposes
 from flux_engine.seam.links import link_entries_of
 from flux_engine.stages.layout import RunLayout
@@ -215,7 +217,7 @@ class ModuleChecks:
         from flux_engine.concordance.module_scores import module_rows
 
         return module_rows(
-            [share for share in self.rules if share.form != REFERENCE_FORM],
+            [share for share in self.rules if share.form not in (REFERENCE_FORM, FORMAT_FORM)],
             self.links,
             self.facts,
             profile,
@@ -311,11 +313,13 @@ class RuleJob:
 
 @dataclass(frozen=True)
 class ModuleJob:
-    """One emit's share of the module checks: its rules, and the key columns other emits are joined on."""
+    """One emit's share of the module checks: its rules, its formats, and the keys other emits are joined on."""
 
     expose_id: str
     rules: Optional[RuleJob] = None
     keys: Tuple[Tuple[str, ...], ...] = ()
+    #: The columns whose contract declares an identifier format (ADR 0030 section 4).
+    formats: Tuple[FormatCheck, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -693,6 +697,7 @@ def plan_module_checks(
     scored_dates, not_scored = _plan_date_lines(resolved, facts)
     rule_jobs: Dict[str, RuleJob] = {}
     key_columns_of: Dict[str, List[Tuple[str, ...]]] = {}
+    formats_of: Dict[str, Tuple[FormatCheck, ...]] = {}
     notes: List[str] = []
     links: List[PlannedLink] = []
     reference_rules: List[RuleShare] = []
@@ -734,13 +739,16 @@ def plan_module_checks(
                 lifetimes,
             )
         _plan_links(emit, emitted, notes, links, key_columns_of)
+        if counter_based:
+            _plan_formats(emit, emitted, layout, notes, formats_of)
     jobs = {
         expose_id: ModuleJob(
             expose_id,
             rule_jobs.get(expose_id),
             tuple(dict.fromkeys(key_columns_of.get(expose_id, ()))),
+            formats_of.get(expose_id, ()),
         )
-        for expose_id in sorted(set(rule_jobs) | set(key_columns_of))
+        for expose_id in sorted({*rule_jobs, *key_columns_of, *formats_of})
     }
     return ModulePlan(
         jobs=jobs,
@@ -751,6 +759,48 @@ def plan_module_checks(
         reference_rules=tuple(reference_rules),
         counts=tuple(entries),
     )
+
+
+def _plan_formats(
+    emit: Any,
+    emitted: Mapping[str, Any],
+    layout: RunLayout,
+    notes: List[str],
+    formats_of: Dict[str, Tuple[FormatCheck, ...]],
+) -> None:
+    """Add the emit's columns that declare an identifier format to *formats_of*, or a note saying why not.
+
+    A reference expose's rows are held to the published ones instead.
+    """
+    from flux_engine.seam.resolve import FLX_3105
+
+    expose_id = emit.expose_id
+    if emit.is_reference:
+        return
+    listed = frozenset((emit.extension or {}).get(IDENTIFIERS_KEY) or ())
+    checks, unread = format_checks(emit.expose, listed, where=expose_id, code=FLX_3105)
+    notes.extend(unread)
+    if not checks:
+        return
+    if expose_id not in emitted or not is_regular_file(layout.emit_path(expose_id)):
+        notes.append(f"{expose_id}: the run holds no rows to check its identifier formats on")
+        return
+    formats_of[expose_id] = checks
+
+
+def _format_shares(
+    reader: Any, expose_id: str, checks: Sequence[FormatCheck]
+) -> Tuple[Tuple[RuleShare, ...], Tuple[str, ...]]:
+    """The share of each column of *checks*, or a note when the emit's rows cannot be read."""
+    if not checks:
+        return (), ()
+    table, problem = reader.table(expose_id)
+    if problem is not None:
+        return (), (
+            f"{expose_id}: its rows cannot be read, so its identifier formats are not checked",
+        )
+    cells = getattr(table, "cells", None) or (lambda name: [row[name] for row in table])
+    return tuple(format_share(expose_id, check, cells(check.column)) for check in checks), ()
 
 
 def _types_of(layout: RunLayout, expose_id: str) -> Dict[str, str]:
@@ -819,7 +869,8 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
             keys[columns] = (
                 key_columns(table, columns, types) if problem is None and types else None
             )
-    return EmitModule(found, keys, tuple(notes))
+    shares, unread = _format_shares(reader, expose_id, job.formats)
+    return EmitModule(found + shares, keys, (*notes, *unread))
 
 
 def finish_module_checks(

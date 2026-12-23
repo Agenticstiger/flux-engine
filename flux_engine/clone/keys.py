@@ -132,8 +132,9 @@ def key_rule(
             raise refuse(
                 emit,
                 column.name,
-                "a STRING key is continued from the layout genesis laid it out with, and none "
-                "was given",
+                "a STRING key is continued only where genesis laid it out as hex digits or a UUID, "
+                "whose space has room for another row; a key that follows an identifier format is "
+                "not, because its format's values are dealt over the rows genesis has",
             )
         if not identifier.counter_based:
             raise refuse(

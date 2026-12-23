@@ -1,0 +1,77 @@
+{
+  "history-projections@0.2.0": {
+    "emits": {
+      "customer": "sha256:0b8b9d3dfb37bedc3fa941fda913603c97c3dc4682e0fa46c4274eb65cdecfc4",
+      "invoice": "sha256:d08a22d2b734fef719a1a6627aa53664ee0a0e4b35d6be21f4c898565bb8a604",
+      "subscription_change": "sha256:55aedc1467f822755707b9124c1066863fe53f9c0b3bda4e287ac4f0720f652d",
+      "subscription_current": "sha256:2e5c8878aceb7108350aec8e5148ef9ee561f567402d841ac69cd41c4c813350",
+      "subscription_month": "sha256:8f5ea710052d4acbce765fab3e2497e461e17340a7fe8971fc4154ff2a6d7e2b",
+      "subscription_version": "sha256:87abadc9df230c130a2f64581fe481acb7ace7da9d23e07b676d523d701f701f"
+    },
+    "planDigest": "sha256:1ac4e857a593abaa94cb177a2838fb6bac209c3ad5812a8060084f88b5ea4cbf",
+    "runId": "1ac4e857a593abaa"
+  },
+  "library-formats@0.1.0": {
+    "emits": {
+      "branch": "sha256:68b74ae9075bb251cc8a1572245c90b35045a9cce10864ec332d5c32312e4823",
+      "loan": "sha256:334136ce31ab39682d6f38d0f4c91ca412c38160ad2496f7e2ca3b3e057baed4",
+      "member": "sha256:879191b9fbdc913adba06f5d1ec84a6449eea818e46fa2ca6a6a52c96c821f86"
+    },
+    "planDigest": "sha256:e55c30b0d6b7d1c20e6c39d29bd9de4f3b5fc9047c0eb046248450fab76c80ce",
+    "runId": "e55c30b0d6b7d1c2"
+  },
+  "library-formats@0.2.0": {
+    "emits": {
+      "branch": "sha256:d3b6081f02dae496f1f214802ee5f241fef2cf6f858a9aab4ec5ceb97eda9761",
+      "loan": "sha256:cf04c615ac3bf8a9c41d195880c696dbfa9e559460d336f378a3795b320acdc4",
+      "member": "sha256:91c905e5e29b1d3593914366e6562d64703a42ffe4294286349451fbc149ca45"
+    },
+    "planDigest": "sha256:b785399242a370c3b575f3d6799483a96f6f05ddbae2a736e7d0388b74159f28",
+    "runId": "b785399242a370c3"
+  },
+  "related-star@0.1.0": {
+    "emits": {
+      "customer": "sha256:5fcf45c1b740c782b0b6156a0c8758b9c4820f14629fd06e3212f9b4792d278e",
+      "date_dim": "sha256:ea7b48411358dc48c2ed0eb19ecabfb3ad5faa061cef9188efe635952c62ad5f",
+      "item": "sha256:9473bc7c2ca9b76d1f82868bbb882681564dfb4ec41d507ad51f396c5fbf5870",
+      "store_returns": "sha256:fbc3d6f0aa7b8e4f0d8bac7b097a07ac6b5b10860c0bb366677c9dfc6b571eb5",
+      "store_sales": "sha256:b587db3adc70642ca3fe71196a1b7059f6622ed3b28c104173f1adca4081f921"
+    },
+    "planDigest": "sha256:a2915e3f0f9fdf1d45fa117f5f3a47ab86ec329a842c227c83c8de9000c53bd9",
+    "runId": "a2915e3f0f9fdf1d"
+  },
+  "related-star@0.2.0": {
+    "emits": {
+      "customer": "sha256:b8992a4466d6d101672b8732c0239a21d8fac4dccca66231ed94518bd0f636eb",
+      "date_dim": "sha256:ea7b48411358dc48c2ed0eb19ecabfb3ad5faa061cef9188efe635952c62ad5f",
+      "item": "sha256:fa42f405e8adb1feda01bfd00a0fb6b4466cb6404fe960aa9d410ac8bd2edb27",
+      "store_returns": "sha256:291e48fc1b557d3b73e799d54e3f86e2fb5185de342935d06e5bc7924a9c253d",
+      "store_sales": "sha256:2dd56fa3b70141a7500c1a4a0a0addeebdca66c8572a70d8a09d5eef5f9ae500"
+    },
+    "planDigest": "sha256:e284f57a7df45bedb4b1979f6ec64a37da1708d2527ead530b491bda7815a37f",
+    "runId": "e284f57a7df45bed"
+  },
+  "shared-copies@0.2.0": {
+    "emits": {
+      "account": "sha256:2855c01f38eb357c718a18ef53e1a27aad9ffb06544ad7ccf944cc449e970e1c",
+      "customer": "sha256:8128a6ae2854daa4a2cf02e039f0a4c6a72a18090139351de38fddab1a5a43b2",
+      "invoice": "sha256:820b697eb686f3059247e155747111f1031cc5a49024a903a4046462e087761c"
+    },
+    "planDigest": "sha256:8390ebf68bfba5a09061b964303f41fe1184e76690e36b7f22b670ff4e4bd5b9",
+    "runId": "8390ebf68bfba5a0"
+  },
+  "telco-fidelity-small@0.1.0": {
+    "emits": {
+      "payment_recovery_moment": "sha256:6df957f18e20332f46e53964cf1c43794c5dde50297a4328f5b0afc691b24213"
+    },
+    "planDigest": "sha256:fc8afd5eb54f9fb9a792c7a84f0d195889d3f3f23d74ba2f596e78d73857534f",
+    "runId": "fc8afd5eb54f9fb9"
+  },
+  "telco-fidelity-small@0.2.0": {
+    "emits": {
+      "payment_recovery_moment": "sha256:444121e0c57c2e3c13f5c35489255c24b38bf4d348159554b8ab324197230f77"
+    },
+    "planDigest": "sha256:d2a9efc85478a25464ded995fa5fe75dc3bce85d5db41535e10eb54d1d35db30",
+    "runId": "d2a9efc85478a254"
+  }
+}

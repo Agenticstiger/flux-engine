@@ -280,6 +280,35 @@ loader and `inputDigest` do not read it (see [PARAMETER-REGISTER-SPEC.md](../spe
 
 If the profile is a private release, with noisy counts or a noisy history, or you want to declare a history yourself, [Write a bundle from a private release](./write-a-bundle-from-a-private-release.md) covers it.
 
+### Say how often each identifier pattern occurs
+
+When the contract gives a string identifier an `identifierFormat`, `init` lists the column under
+`identifiers` and the run writes values in that format. A profile does not count the patterns, so
+each gets an equal share. Replace the shares when you know better. They are exact decimals and add
+up to one:
+
+```yaml
+identifiers:
+  towers:
+    tower_id:
+      shares: {MSC99999: "0.6", TWR99999: "0.3", 'LEG\ACY-A9-99AA': "0.1"}
+```
+
+A label is the mask of the whole value: the prefix, then the mask. In a mask, `9` is a digit, `A` a
+letter and `X` either, so a prefix that holds one of the three, or a backslash, has a backslash
+before it. The prefix `LEGACY-` is written `LEG\ACY-`.
+
+| Where | How the label `LEG\ACY-A9-99AA` is written |
+|---|---|
+| YAML, single quotes | `'LEG\ACY-A9-99AA'` |
+| YAML, double quotes | `"LEG\\ACY-A9-99AA"` |
+| JSON | `"LEG\\ACY-A9-99AA"` |
+
+A label that is no pattern of the format is refused, and the message lists the labels to copy.
+
+A format the engine cannot use never stops `init`. The column generates as it does without a format,
+and the report names it and the reason under `assumed`.
+
 ## 5. Run it, check it, ship it
 
 Before the run, check the bundle against the profile it pins. Plain `fluxsim validate` reads no

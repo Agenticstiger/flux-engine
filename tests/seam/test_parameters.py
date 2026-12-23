@@ -729,6 +729,7 @@ def test_every_namespace_key_is_counted_or_named_as_not_counted_in_the_spec() ->
         "within",
         "rates",
         "conditions",
+        "identifiers",
     }
     spec = (REPO_ROOT / "docs" / "spec" / "PARAMETER-REGISTER-SPEC.md").read_text("utf-8")
     start = spec.index("Not counted are the namespace's declarations")

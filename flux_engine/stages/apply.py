@@ -82,6 +82,7 @@ from flux_engine.stages._grades import (
     require_recorded_minimum,
     with_generators,
 )
+from flux_engine.stages._identifier_era import require_known_formats
 from flux_engine.stages.deliver import open_sink
 from flux_engine.stages.errors import (
     FLX_2101,
@@ -291,6 +292,7 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     plan_projected_givens(document)
     plan_projected_reads(document)
     plan_lineage_names(document)
+    require_known_formats(document)
     require_plan_shortfalls(document)
     return document
 

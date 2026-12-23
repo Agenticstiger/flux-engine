@@ -6,7 +6,7 @@ title: "ADR 0030: identifiers, text cells and profile overlays"
 
 ## Status
 
-Accepted. Sections 7 and 8, the profile overlays, shipped in 0.10.0; sections 1 to 6, the identifiers and the text cells, were accepted 2026-12-17 and are not built yet. Proposed 2026-11-22. Kernel 0.2.0 only. Every part is opt-in: a bundle that declares
+Accepted. Sections 7 and 8, the profile overlays, shipped in 0.10.0; sections 1 to 6, the identifiers and the text cells, were accepted 2026-12-17 and are being built in parts (**Built** below). Proposed 2026-11-22. Kernel 0.2.0 only. Every part is opt-in: a bundle that declares
 none of the new keys `identifiers`, `text` and `overlay` keeps every byte and every digest it had,
 under both kernels. Sections 1 to 6, the identifiers and the text cells, change the generator, so
 they are built once the release's other changes to the generator (temporal integrity, exact counts
@@ -19,7 +19,33 @@ stay Proposed.
 
 **Amended 2026-12-17:** the maintainers accepted sections 1 to 6, and the status says what is built and what is not.
 
-**Built:** sections 7 and 8, the profile overlays, shipped in 0.10.0. **Not built:** sections 1 to 6, the identifier formats under `identifiers` and the text cells drawn from a pinned Faker under `text`.
+**Amended 2026-12-22**, with the first part of sections 1 to 6:
+
+- **The permutation keys are 32 bytes.** Section 2 cut each key to its first 16 bytes. `permute/2`
+  takes a 32-byte key and no other (KERNEL-SPEC-2 section 7), so a key is the whole sha256.
+- **A label is a mask.** Section 1's rule escapes each `9`, `A`, `X` and backslash of a prefix, and
+  its examples left the `A` of `LEGACY-` as it was. The examples were wrong: the label is
+  `LEG\ACY-A9-99AA`. A label is then itself a valid mask, for exactly the pattern's values. No
+  release read these labels, so nothing written before moves.
+- **`G` leaves `identifiers` and `text` out.** They decide rows and no committed statistic, so
+  they are bound into `H` alone, as links and the overlay are.
+- **A history's natural key** is laid out over its entities, not its rows, as it is without a
+  format, and a clone goes on with those keys. A clone makes no new value of a format, whose
+  counts are dealt over genesis's rows: a stream with a column of its own that follows one, its
+  key or another, is refused.
+- **A history's column that is no key is refused.** Section 1 lets a Simulation list any identifier
+  column. A history draws such a column once for each entity and repeats it on every version, so
+  its values would not be unique and its shares would not hold.
+- **What `validate` refuses.** Section 1 leaves every refusal to `validate`. It makes each one that
+  needs no row count. In a bundle where an emit's rows follow from the run, a listed column that
+  a rule or a several-column key sets, and a pattern with too little room, are refused by `plan`.
+- **`init`'s equal shares** give a pattern no more than its mask has room for. A format never
+  stops `init`: a column whose format the engine cannot use, or whose patterns together hold fewer
+  values than its rows, is not listed and generates as it did.
+- **Format numbers.** Profile 1-3-0, request 1-1-0 and scorecard 1-4-0 shipped without shapes.
+  Section 4's statistic takes the next number of each when it is built.
+
+**Built:** sections 7 and 8, the profile overlays, shipped in 0.10.0; sections 1 and 2, the identifiers under `shares`, with section 4's check that every value of a listed column matches its format and `init`'s equal shares. **Not built:** section 3, a prefix that follows the linked row; section 4's `shapeHistogram/1`; and sections 5 and 6, the text cells drawn from a pinned Faker under `text`.
 
 ## Context
 
@@ -83,7 +109,7 @@ extensions:
     identifiers:
       towers:
         tower_id:
-          shares: {"MSC99999": "0.6", "TWR99999": "0.3", "LEGACY-A9-99AA": "0.1"}
+          shares: {"MSC99999": "0.6", "TWR99999": "0.3", "LEG\\ACY-A9-99AA": "0.1"}
       antennas:
         antenna_id:
           prefixFrom: tower.region_code
@@ -105,7 +131,7 @@ extensions:
 
 **Pattern labels.** Each alternative expands to one pattern per prefix. A pattern's label is its
 prefix written in mask syntax (a backslash before each `9`, `A`, `X` and backslash of the prefix),
-then its mask: `MSC99999`, `LEGACY-A9-99AA`, and `\A1999` for the prefix `A1` before the mask `999`.
+then its mask: `MSC99999`, `LEG\ACY-A9-99AA`, and `\A1999` for the prefix `A1` before the mask `999`.
 Two patterns of one format never share a label, because two that did would overlap, which FLUID
 refuses; `plan` checks the RFC's overlap rule again.
 
@@ -127,7 +153,7 @@ For an expose of `n` rows (after `--scale`; each `--shard` takes its own rows of
 Both maps are permutations, so no two rows share a value. `plan` refuses, with a new code of the
 generator's family, a pattern whose count exceeds its `D`, and a pattern whose `D` exceeds `2^256`,
 the domain `permute/2` holds. The keys follow section 6.1's derivation, `sha256(b"flux-gen/2" + NUL +
-H_bytes + NUL + key_label(path))[0:16]`, on the rule stream's shape `("sim", sim_id, "gen",
+H_bytes + NUL + key_label(path))`, whole, on the rule stream's shape `("sim", sim_id, "gen",
 exposeId, "row", rowIndex, "rule", R)`, with `R` the canonical JSON of `["format", <column>,
 "rows"]` for `K_rows` and of `["format", <column>, "pattern", <label>]` for `K_g`. No contract or
 bundle rule's `R` starts with `"format"`, so the addresses are new. They read `H` and never the seed:

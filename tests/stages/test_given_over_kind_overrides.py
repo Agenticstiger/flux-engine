@@ -31,19 +31,22 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import pytest
 import yaml
 
-from flux_engine.core.digest import build_plan_digest
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V2
 from flux_engine.generator import columns
 from flux_engine.stages import pipeline
 from flux_engine.stages.apply import load_recorded_plan
-from flux_engine.stages.layout import RunLayout, run_id_for
+from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.replay import replay
 from flux_engine.stages.verify import verify
 from tests.generator.test_columns import _both
 
 from . import _fleet
-from ._same_run import assert_same_run_at_one_and_four_jobs, assert_shares_join_to_the_run
+from ._same_run import (
+    assert_same_run_at_one_and_four_jobs,
+    assert_shares_join_to_the_run,
+    plan_naming,
+)
 from .test_declared_range_replay import recorded_digest, run_as_before
 from .test_given_after_projection import (
     LEVELS,
@@ -493,10 +496,6 @@ def test_a_plan_with_a_value_this_engine_does_not_know_names_both_it_knows(
 ) -> None:
     state = tmp_path / "state"
     layout = _fleet.run_bundle(kinds_bundle(tmp_path, TWO), state)
-    forged = {**load_recorded_plan(layout), KEY: "afterKinds"}
-    forged["planDigest"] = build_plan_digest(forged).ref.value
-    moved = RunLayout.for_state_dir(state, run_id_for(forged["planDigest"]))
-    moved.run_dir.mkdir(parents=True)
-    moved.plan_path.write_text(json.dumps(forged, indent=2, sort_keys=True), "utf-8")
+    moved = plan_naming(state, layout, KEY, "afterKinds")
     with pytest.raises(FluxError, match=f"FLX-2102.*{KEY}.*afterProjection.*{OVERRIDES}"):
         load_recorded_plan(moved)

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import bisect
 import hashlib
+import json
 import math
 import struct
 from dataclasses import dataclass
@@ -46,6 +47,7 @@ from flux_engine.generator.paths import (
     ASSOCIATE_PATH_SHAPE,
     COUNT_PATH_SHAPE,
     GENERATOR_PATH_SHAPE,
+    GENERATOR_RULE_PATH_SHAPE,
     matches_generator_shape,
 )
 from flux_engine.generator.rows import _variant_nibble
@@ -178,6 +180,8 @@ def _matches_names(path: Sequence[Any], shape: PathShape) -> bool:
 def _shape(path: Sequence[Any]) -> PathShape:
     if matches_generator_shape(path):
         return GENERATOR_PATH_SHAPE
+    if len(path) == 8 and path[6] == "rule" and matches_generator_shape(tuple(path[:7])):
+        return GENERATOR_RULE_PATH_SHAPE
     for extra in (COUNT_PATH_SHAPE, ALLOCATE_PATH_SHAPE, ASSOCIATE_PATH_SHAPE):
         if _matches_names(path, extra):
             return extra
@@ -429,6 +433,58 @@ def permute(key: bytes, domain: int, index: int) -> int:
         value = (left << right_bits) | right
         if value < domain:
             return value
+
+
+# ---------------------------------------------------------------------------
+# Identifiers that follow a format (KERNEL-SPEC-2 section 6.4)
+# ---------------------------------------------------------------------------
+
+
+def format_key(seam: bytes, sim_id: str, expose_id: str, *parts: str) -> bytes:
+    """The ``permute/2`` key at ``("rule", R)``, ``R`` the canonical JSON of ``["format", *parts]``."""
+    text = json.dumps(["format", *parts], ensure_ascii=False, separators=(",", ":"))
+    label, _ordinals = split_path(("sim", sim_id, "gen", expose_id, "row", 0, "rule", text))
+    return hashlib.sha256(IDENTIFIER_LABEL + NUL + seam + NUL + label).digest()
+
+
+def mask_alphabets(label: str) -> List[str]:
+    """The characters each place of a pattern may hold, read off its label: a label is a mask."""
+    digits, letters = "0123456789", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    found, literal = [], False
+    for character in label:
+        if literal or character not in "9AX\\":
+            found.append(character)
+            literal = False
+        elif character == "\\":
+            literal = True
+        else:
+            found.append({"9": digits, "A": letters, "X": digits + letters}[character])
+    return found
+
+
+def decode(label: str, value: int) -> str:
+    """The *value*-th string of the pattern *label*, its last symbol least significant."""
+    text = ""
+    for alphabet in reversed(mask_alphabets(label)):
+        text = alphabet[value % len(alphabet)] + text
+        value //= len(alphabet)
+    return text
+
+
+def formatted_identifier(
+    seam: bytes, cell: Tuple[str, str, str], shares: Sequence[Tuple[str, str]], rows: int, row: int
+) -> str:
+    """Row *row* of *rows* of the column ``(simId, exposeId, column)`` whose patterns take *shares*."""
+    sim_id, expose_id, column = cell
+    counts = _lrm(rows, [Fraction(share) for _label, share in shares])
+    rank = permute(format_key(seam, sim_id, expose_id, column, "rows"), rows, row)
+    for (label, _share), count in zip(shares, counts, strict=True):
+        if rank < count:
+            space = math.prod(len(alphabet) for alphabet in mask_alphabets(label))
+            key = format_key(seam, sim_id, expose_id, column, "pattern", label)
+            return decode(label, permute(key, space, rank))
+        rank -= count
+    raise AssertionError("the counts add up to the rows")
 
 
 # ---------------------------------------------------------------------------

@@ -124,8 +124,11 @@ _NOT_ON_A_PLAIN_RUN = (
 #: One more, 237, for ``stages.progress``: the progress events' sink is read by every span, so a
 #: run that asks for none still loads the module that holds the lookup. One more, 238, for the module
 #: of the `fluxsim mcp` command, imported by every CLI start like each command's; the server is in
-#: `flux_engine.mcp`, which the command imports only when it runs.
-_MOST_ENGINE_MODULES_ON_A_RUN = 238
+#: `flux_engine.mcp`, which the command imports only when it runs. Three more, 241, for the identifiers
+#: that follow a format: ``seam.identifiers`` reads the namespace's key as each key's module does,
+#: ``generator.identifier_formats`` holds the layout every key's reader tells from the plain one, and
+#: ``stages._identifier_era`` the plan key that every recorded plan is checked for.
+_MOST_ENGINE_MODULES_ON_A_RUN = 241
 
 _RUN_PROBE = """
 import json, sys

@@ -16,9 +16,12 @@ from __future__ import annotations
 import json
 import struct
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Sequence, Tuple
 
+import numpy as np
 import pytest
 
 from flux_engine.core import kernel2, rng
@@ -36,6 +39,11 @@ from flux_engine.core.seedtree import (
     match_shape,
     path_key,
 )
+from flux_engine.generator.identifier_formats import (
+    ColumnFormat,
+    FormattedKey,
+    formatted_layout,
+)
 from flux_engine.generator.paths import GENERATOR_PATH_SHAPE, CellStreams, matches_generator_shape
 from flux_engine.generator.relations import (
     ForeignKey,
@@ -45,6 +53,8 @@ from flux_engine.generator.relations import (
     layout_key,
 )
 from flux_engine.generator.rows import identifier_value
+from flux_engine.seam.identifiers import IdentifierEntry, patterns_of
+from flux_engine.seam.resolve import FLX_3105
 
 VECTORS = Path(__file__).resolve().parents[1] / "vectors"
 STREAMS: Dict[str, Any] = json.loads(
@@ -205,6 +215,31 @@ def test_generated_identifiers(case: Dict[str, Any]) -> None:
         SEAM_DIGEST, **common, length=case["length"], as_uuid=case["asUuid"], counter_based=True
     )
     assert value == case["value"]
+
+
+def _format_layout(case: Dict[str, Any]) -> FormattedKey:
+    """The engine's layout of a vector's column; a label is a mask, so it declares its own pattern."""
+    labels = [label for label, _share in case["shares"]]
+    patterns = patterns_of([{"mask": label} for label in labels], where="case", code=FLX_3105)
+    entry = IdentifierEntry(
+        case["column"], patterns, tuple(Fraction(share) for _label, share in case["shares"])
+    )
+    plan: Any = SimpleNamespace(
+        sim_id=case["simId"],
+        seam_digest=SEAM_DIGEST,
+        expose=SimpleNamespace(expose_id=case["exposeId"]),
+    )
+    return formatted_layout(plan, case["column"], ColumnFormat(entry), case["rows"])
+
+
+@pytest.mark.parametrize("case", STREAMS["formattedIdentifiers"], ids=lambda case: case["name"])
+def test_identifiers_that_follow_a_format(case: Dict[str, Any]) -> None:
+    layout = _format_layout(case)
+    assert layout.key.hex() == case["rowsKey"]
+    assert [run.key.hex() for run in layout.runs] == case["patternKeys"]
+    rows = range(len(case["values"]))
+    assert [layout.value_at(row) for row in rows] == case["values"]
+    assert layout.values_at(np.arange(len(rows), dtype=np.int64)) == case["values"]
 
 
 @pytest.mark.parametrize("case", STREAMS["seedTreeIdentifiers"], ids=lambda case: str(case["path"]))

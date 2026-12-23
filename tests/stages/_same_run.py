@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
+import json
 from importlib import import_module
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 from flux_engine.stages import pipeline
-from flux_engine.stages.layout import RunLayout
+from flux_engine.stages.layout import RunLayout, run_id_for
 from flux_engine.stages.plan import build_plan_document
 
 from .test_hidden_columns_run import _loop
@@ -66,6 +67,16 @@ def assert_the_run_repeats(
     first = run(bundle, tmp_path / "a")
     second = run(bundle, tmp_path / "b")
     assert first.emit_path(expose_id).read_bytes() == second.emit_path(expose_id).read_bytes()
+
+
+def plan_naming(state: Path, layout: RunLayout, key: str, value: Any) -> RunLayout:
+    """The recorded plan of *layout* with *key* naming *value*, recorded as a run of its own in *state*."""
+    forged = {**apply_module.load_recorded_plan(layout), key: value}
+    forged["planDigest"] = plan_module.build_plan_digest(forged).ref.value
+    moved = RunLayout.for_state_dir(state, run_id_for(forged["planDigest"]))
+    moved.run_dir.mkdir(parents=True)
+    moved.plan_path.write_text(json.dumps(forged, indent=2, sort_keys=True), "utf-8")
+    return moved
 
 
 def assert_shares_join_to_the_run(

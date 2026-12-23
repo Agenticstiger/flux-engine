@@ -286,6 +286,42 @@ def _identifier_vectors() -> List[Dict[str, Any]]:
     return vectors
 
 
+#: Every symbol of a mask, an escaped literal, a prefix that needs escaping, a space past 2^63, one
+#: past 2^128 and a pattern that takes no row.
+_FORMATS: Tuple[Tuple[str, int, Tuple[Tuple[str, str], ...]], ...] = (
+    ("one pattern at its capacity", 10, (("N-9", "1"),)),
+    ("three patterns", 40, (("MSC99999", "0.6"), ("TWR99999", "0.3"), ("LEG\\ACY-A9-99AA", "0.1"))),
+    ("a tie goes to the earlier pattern", 3, (("P99", "0.5"), ("Q99", "0.5"))),
+    ("a pattern with no share", 5, (("\\A1999", "0"), ("B\\999X", "1"))),
+    ("a space past 2^63", 4, (("X" * 14, "1"),)),
+    ("a space past 2^128", 4, (("Z" + "X" * 30, "1"),)),
+)
+
+
+def _format_vectors() -> List[Dict[str, Any]]:
+    cell = ("s", "towers", "tower_id")
+    return [
+        {
+            "name": name,
+            "simId": cell[0],
+            "exposeId": cell[1],
+            "column": cell[2],
+            "rows": rows,
+            "shares": [list(share) for share in shares],
+            "rowsKey": k2.format_key(SEAM, cell[0], cell[1], cell[2], "rows").hex(),
+            "patternKeys": [
+                k2.format_key(SEAM, cell[0], cell[1], cell[2], "pattern", label).hex()
+                for label, _share in shares
+            ],
+            "values": [
+                k2.formatted_identifier(SEAM, cell, shares, rows, row)
+                for row in range(min(rows, 12))
+            ],
+        }
+        for name, rows, shares in _FORMATS
+    ]
+
+
 def _relation_pick_vectors() -> List[Dict[str, Any]]:
     """A ``uniform`` foreign-key pick, with and without a null draw before it."""
     vectors = []
@@ -612,6 +648,7 @@ def streams_vectors() -> Dict[str, Any]:
         "poisson": _poisson_vectors(),
         "permute": _permute_vectors(),
         "identifiers": _identifier_vectors(),
+        "formattedIdentifiers": _format_vectors(),
         "seedTreeIdentifiers": _seed_tree_identifier_vectors(),
         "pluginSeeds": _plugin_seed_vectors(),
         "relationPicks": _relation_pick_vectors(),

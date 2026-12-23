@@ -312,6 +312,8 @@ def _vectorized(
         else None
     )
     if column_plan.column_type is ColumnType.IDENTIFIER:
+        if column_plan.format_layout is not None:
+            return list(column_plan.format_layout.values_at(rows))
         length = statistics.identifier_length or _rows.IDENTIFIER_DEFAULT_LENGTH
         as_uuid = column.declared_type.strip().lower() in _rows._UUID_TYPES
         _rows._require_identifier_shape(length, as_uuid)

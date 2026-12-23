@@ -1,0 +1,457 @@
+{
+  "_producer": "https://github.com/Agenticstiger/forge-cli/tree/main/fluid_build/profiler",
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/profile/1-0-0/FluxProfile.json",
+  "disclosureRules": {
+    "acro-default": {
+      "dominance": {
+        "k": "0.90",
+        "n": 2
+      },
+      "minimumCell": 10,
+      "pRatio": "0.10",
+      "roundingBase": 5,
+      "zerosDisclosive": true
+    }
+  },
+  "encoding": {
+    "fractionalBits": 16,
+    "rounding": "floor"
+  },
+  "tables": {
+    "branch": {
+      "columns": {
+        "branch_id": {
+          "domain": "category",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": 40
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": 40
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "A"
+            }
+          }
+        },
+        "city": {
+          "domain": "category",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": 40
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": 5
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "A"
+            }
+          }
+        },
+        "desks": {
+          "domain": "number",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": 40
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": 20
+            },
+            "max": {
+              "definition": "max/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": "60"
+            },
+            "min": {
+              "definition": "min/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "F",
+              "value": "4"
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 42,
+                "min": 38
+              },
+              "status": "A"
+            }
+          }
+        }
+      },
+      "rowCount": 40
+    },
+    "loan": {
+      "columns": {
+        "days": {
+          "domain": "number",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": 1200
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": 20
+            },
+            "max": {
+              "definition": "max/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": "28"
+            },
+            "min": {
+              "definition": "min/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": "1"
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "A"
+            }
+          }
+        },
+        "loan_id": {
+          "domain": "number",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": 1200
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": 1200
+            },
+            "max": {
+              "definition": "max/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": "1200"
+            },
+            "min": {
+              "definition": "min/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": "1"
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "A"
+            }
+          }
+        },
+        "member_id": {
+          "domain": "category",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": 1200
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "F",
+              "value": 450
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 1202,
+                "min": 1198
+              },
+              "status": "A"
+            }
+          }
+        }
+      },
+      "rowCount": 1200
+    },
+    "member": {
+      "columns": {
+        "branch_id": {
+          "domain": "category",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 500
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 40
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "A"
+            }
+          }
+        },
+        "card_code": {
+          "domain": "category",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 500
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 500
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "A"
+            }
+          }
+        },
+        "joined_on": {
+          "domain": "timestamp",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 500
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 150
+            },
+            "max": {
+              "definition": "max/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": "1782777600000"
+            },
+            "min": {
+              "definition": "min/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": "1767225600000"
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "A"
+            }
+          }
+        },
+        "member_id": {
+          "domain": "category",
+          "metrics": {
+            "count": {
+              "definition": "count/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 500
+            },
+            "distinctCount": {
+              "definition": "distinctCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "F",
+              "value": 500
+            },
+            "nullCount": {
+              "definition": "nullCount/1",
+              "disclosure": "acro-default",
+              "sampleSize": {
+                "max": 502,
+                "min": 498
+              },
+              "status": "A"
+            }
+          }
+        }
+      },
+      "rowCount": 500
+    }
+  }
+}

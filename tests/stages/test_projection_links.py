@@ -13,22 +13,24 @@ run is the same at one job and at four.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
 import yaml
 
-from flux_engine.core.digest import build_plan_digest
 from flux_engine.core.errors import FluxError
 from flux_engine.stages import pipeline
 from flux_engine.stages.apply import load_recorded_plan
-from flux_engine.stages.layout import RunLayout, run_id_for
+from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.replay import replay
 
 from . import _fleet
-from ._same_run import assert_same_run_at_one_and_four_jobs, assert_shares_join_to_the_run
+from ._same_run import (
+    assert_same_run_at_one_and_four_jobs,
+    assert_shares_join_to_the_run,
+    plan_naming,
+)
 from .test_declared_range_replay import recorded_digest, run_as_before
 
 pytestmark = pytest.mark.integration
@@ -228,10 +230,6 @@ def test_a_plan_with_no_link_read_into_a_projection_writes_no_key(tmp_path: Path
 def test_a_plan_with_a_value_this_engine_does_not_know_is_refused(tmp_path: Path) -> None:
     state = tmp_path / "state"
     layout = _fleet.run_bundle(linked_bundle(tmp_path), state)
-    forged = {**load_recorded_plan(layout), KEY: "drawn"}
-    forged["planDigest"] = build_plan_digest(forged).ref.value
-    moved = RunLayout.for_state_dir(state, run_id_for(forged["planDigest"]))
-    moved.run_dir.mkdir(parents=True)
-    moved.plan_path.write_text(json.dumps(forged, indent=2, sort_keys=True), "utf-8")
+    moved = plan_naming(state, layout, KEY, "drawn")
     with pytest.raises(FluxError, match=f"FLX-2102.*{KEY}"):
         load_recorded_plan(moved)

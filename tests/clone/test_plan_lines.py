@@ -447,7 +447,9 @@ def test_the_driver_and_plan_call_one_check() -> None:
 
 def _plan_stub(**held: Any) -> Any:
     column = SimpleNamespace(
-        column=SimpleNamespace(name="c"), statistics=SimpleNamespace(allocation=None)
+        column=SimpleNamespace(name="c"),
+        statistics=SimpleNamespace(allocation=None),
+        format=None,
     )
     return SimpleNamespace(columns=[column], rules=None, plugin=None, **held)
 

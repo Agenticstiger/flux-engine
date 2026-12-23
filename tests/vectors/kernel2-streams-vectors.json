@@ -2323,6 +2323,180 @@
       "value": "adab016e-d73e-8681-9187-26f887757ab8"
     }
   ],
+  "formattedIdentifiers": [
+    {
+      "name": "one pattern at its capacity",
+      "simId": "s",
+      "exposeId": "towers",
+      "column": "tower_id",
+      "rows": 10,
+      "shares": [
+        [
+          "N-9",
+          "1"
+        ]
+      ],
+      "rowsKey": "2edca7e2b9f80e896f06889c0345cb73aaee846052c7ff011bc5e19ca75cc157",
+      "patternKeys": [
+        "dad4ccfa82cd0cb551abce534cc92094b81b63aa5b31d1e41131eab88e4858f1"
+      ],
+      "values": [
+        "N-2",
+        "N-1",
+        "N-4",
+        "N-6",
+        "N-0",
+        "N-3",
+        "N-8",
+        "N-9",
+        "N-5",
+        "N-7"
+      ]
+    },
+    {
+      "name": "three patterns",
+      "simId": "s",
+      "exposeId": "towers",
+      "column": "tower_id",
+      "rows": 40,
+      "shares": [
+        [
+          "MSC99999",
+          "0.6"
+        ],
+        [
+          "TWR99999",
+          "0.3"
+        ],
+        [
+          "LEG\\ACY-A9-99AA",
+          "0.1"
+        ]
+      ],
+      "rowsKey": "2edca7e2b9f80e896f06889c0345cb73aaee846052c7ff011bc5e19ca75cc157",
+      "patternKeys": [
+        "6fc2fc26793c024e608f098cee41c41ef4f5deed6ae4aae2d4a42d2d3dcc5179",
+        "388c4f9c87fa79d5212c633b24b54f896696631c6b0ba0b2cf3caa5ad8778460",
+        "deab5e9bd7291634693f3d072aa6b3ee62fad6d01dca0b662171795cb9de4df3"
+      ],
+      "values": [
+        "MSC32544",
+        "TWR58409",
+        "TWR80472",
+        "MSC16320",
+        "MSC01651",
+        "LEGACY-H3-96TC",
+        "MSC01029",
+        "TWR85137",
+        "MSC18160",
+        "MSC96740",
+        "TWR84459",
+        "MSC53661"
+      ]
+    },
+    {
+      "name": "a tie goes to the earlier pattern",
+      "simId": "s",
+      "exposeId": "towers",
+      "column": "tower_id",
+      "rows": 3,
+      "shares": [
+        [
+          "P99",
+          "0.5"
+        ],
+        [
+          "Q99",
+          "0.5"
+        ]
+      ],
+      "rowsKey": "2edca7e2b9f80e896f06889c0345cb73aaee846052c7ff011bc5e19ca75cc157",
+      "patternKeys": [
+        "77d8969e75c7261d4929ba469e6c55294cef68fa9ff0b201360011f75f208fbe",
+        "b196a85ff221092f38f578621113eacc93ed6e1362960152612da8f3be5e9b84"
+      ],
+      "values": [
+        "P10",
+        "Q80",
+        "P93"
+      ]
+    },
+    {
+      "name": "a pattern with no share",
+      "simId": "s",
+      "exposeId": "towers",
+      "column": "tower_id",
+      "rows": 5,
+      "shares": [
+        [
+          "\\A1999",
+          "0"
+        ],
+        [
+          "B\\999X",
+          "1"
+        ]
+      ],
+      "rowsKey": "2edca7e2b9f80e896f06889c0345cb73aaee846052c7ff011bc5e19ca75cc157",
+      "patternKeys": [
+        "f5ef120f58bce780833a0e2559ad7b479754446b7e73bb7c256c5469e81042d4",
+        "0ef60e4cfb3a9c631bdaeb3a72c7e9d66833b12be499744a0e3e6f39cf21854c"
+      ],
+      "values": [
+        "B926A",
+        "B960M",
+        "B945A",
+        "B940V",
+        "B903U"
+      ]
+    },
+    {
+      "name": "a space past 2^63",
+      "simId": "s",
+      "exposeId": "towers",
+      "column": "tower_id",
+      "rows": 4,
+      "shares": [
+        [
+          "XXXXXXXXXXXXXX",
+          "1"
+        ]
+      ],
+      "rowsKey": "2edca7e2b9f80e896f06889c0345cb73aaee846052c7ff011bc5e19ca75cc157",
+      "patternKeys": [
+        "71bfa589cc1db88772fa3f17196c26c37c6144780b6bfabb0ea36fc107b23e57"
+      ],
+      "values": [
+        "8QJNLGVTRL8Y0L",
+        "ODDDYNS9ZFGERY",
+        "6OTJE3QFVUVBMJ",
+        "8OZBBNAJER46NU"
+      ]
+    },
+    {
+      "name": "a space past 2^128",
+      "simId": "s",
+      "exposeId": "towers",
+      "column": "tower_id",
+      "rows": 4,
+      "shares": [
+        [
+          "ZXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+          "1"
+        ]
+      ],
+      "rowsKey": "2edca7e2b9f80e896f06889c0345cb73aaee846052c7ff011bc5e19ca75cc157",
+      "patternKeys": [
+        "622ca618368f386cfa74682b5f54a20fdb626c7bfee67e8b4912b1ecd4549b09"
+      ],
+      "values": [
+        "ZU6Y0266XR302DC5HBHUDC935H819IR",
+        "Z2NEO7I5VLVFK7BX2WO02CZZLOSFXUC",
+        "ZTNRX1HS4SEAJBSSDQP8W4AMW9A3MDW",
+        "ZA6JFY64L4QA76GKBC1EPEEPXP7R76E"
+      ]
+    }
+  ],
   "seedTreeIdentifiers": [
     {
       "path": [

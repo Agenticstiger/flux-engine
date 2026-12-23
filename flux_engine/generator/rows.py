@@ -140,6 +140,7 @@ from flux_engine.seam.contract import CompiledColumn, CompiledExpose, LogicalKin
 if TYPE_CHECKING:
     from flux_engine.generator.conditions import ConditionPlan
     from flux_engine.generator.dates import DatesTally
+    from flux_engine.generator.identifier_formats import ColumnFormat, FormattedKey
     from flux_engine.generator.plugin import PluginExpose
     from flux_engine.generator.rules import RulePlan
 
@@ -414,10 +415,16 @@ class ColumnPlan:
     #: amendment of 2026-11-25), for the note ``plan`` prints. The statistics the plan holds are the
     #: cut ones, so the plan's document has them and nothing else of this.
     range_cut: Optional[RangeCut] = None
+    #: The identifier format the Simulation lists the column under (ADR 0030 section 2), or ``None``;
+    #: the column's document then has no ``format`` entry.
+    format: Optional["ColumnFormat"] = None
+    #: The layout of a formatted column no key or relationship of the contract decides, over the
+    #: expose's rows. Like ``allocated_rows`` it is read from the plan, so it is not in the document.
+    format_layout: Optional["FormattedKey"] = None
 
     def as_document(self) -> Dict[str, Any]:
         """The plan for this column, as canonical-ready JSON."""
-        return {
+        document: Dict[str, Any] = {
             "name": self.column.name,
             "type": self.column.type_name,
             "required": self.column.required,
@@ -425,6 +432,9 @@ class ColumnPlan:
             "family": None if self.family is None else self.family.value,
             "statistics": self.statistics.as_document(),
         }
+        if self.format is not None:
+            document["format"] = self.format.as_document()
+        return document
 
 
 @dataclass(frozen=True)
@@ -1963,6 +1973,8 @@ def _cell_in_context(
     the cell's path.
     """
     if plan.column_type is ColumnType.IDENTIFIER:
+        if plan.format_layout is not None:
+            return plan.format_layout.value_at(row_index)
         return _identifier_cell(plan, source, sim_id, expose_id, row_index, h)
     if plan.family is None:
         # A column that a derive without `when` sets on every row, and that declares
