@@ -47,6 +47,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Set, Tuple, Union
 
@@ -140,10 +141,19 @@ _UNPRINTED = frozenset({"Cc", "Cf", "Zl", "Zp"})
 #: into an ``int`` and a refusal here reads better than the interpreter's.
 _MAX_INTEGER_DIGITS = 4300
 
+#: The longest run of combining marks a key or a text may hold: the limit of Unicode's
+#: Stream-Safe Text Format (UAX #15). A text within it takes time in proportion to its length to
+#: normalise, whatever the version of Python; a longer run is refused before it is normalised.
+_MAX_COMBINING_MARKS = 30
+
 
 @dataclass(frozen=True)
 class StateDocumentLimits:
-    """What a read of a state document accepts, as bounds on the file before it is built."""
+    """What a read of a state document accepts, as bounds on the file before it is built.
+
+    Every key and text is held to *max_string_chars*, and to at most 30 combining marks in a row,
+    which no caller changes, before any of it is normalised.
+    """
 
     max_bytes: int = 32 * 1024 * 1024
     max_containers: int = 2_000_000
@@ -461,35 +471,64 @@ def shown_text(text: str) -> str:
 
 
 def _walk(document: Any, limits: StateDocumentLimits, where: str) -> None:
-    """Refuse a document nested deeper, or holding a longer string, than the bounds."""
-    longest = limits.max_string_chars
+    """Refuse a document nested deeper than the bounds, or holding a text that is not within them.
+
+    The keys were checked as they were read (:func:`_unique_keys`).
+    """
     stack: List[Tuple[Any, int]] = [(document, 1)]
     while stack:
         node, depth = stack.pop()
-        if isinstance(node, dict):
-            for key in node:
-                if len(key) > longest:
-                    _refuse(where, f"holds a string longer than max_string_chars ({longest})")
-                _encodable(key, where)
-            children: Any = node.values()
-        else:
-            children = node
-        for child in children:
+        for child in node.values() if isinstance(node, dict) else node:
             if isinstance(child, (dict, list)):
                 if depth + 1 > limits.max_depth:
                     _refuse(where, f"is nested deeper than max_depth ({limits.max_depth})")
                 if child:
                     stack.append((child, depth + 1))
             elif isinstance(child, str):
-                if len(child) > longest:
-                    _refuse(where, f"holds a string longer than max_string_chars ({longest})")
-                _encodable(child, where)
+                _within_bounds(child, limits, where)
+
+
+def _within_bounds(text: str, limits: StateDocumentLimits, where: str) -> None:
+    """Refuse a key or a text that is too long, not Unicode, or holds too long a run of marks.
+
+    Called before the text is first normalised, which the digest, the signed payload and the
+    comparison of keys all do.
+    """
+    if len(text) > limits.max_string_chars:
+        _refuse(where, f"holds a string longer than max_string_chars ({limits.max_string_chars})")
+    if text.isascii():
+        return
+    _encodable(text, where)
+    if _has_long_run_of_marks(text):
+        _refuse(where, f"holds more than {_MAX_COMBINING_MARKS} combining marks in a row")
+
+
+@lru_cache(maxsize=4096)
+def _marks(character: str) -> Tuple[bool, ...]:
+    """For each character *character* decomposes to, whether it is a combining mark.
+
+    Some characters are several marks in one, and a few of those are not marks by their own class
+    (U+0F73), so a run is counted over the decomposition.
+    """
+    return tuple(unicodedata.combining(c) != 0 for c in unicodedata.normalize("NFD", character))
+
+
+def _has_long_run_of_marks(text: str) -> bool:
+    """Whether *text* holds more than :data:`_MAX_COMBINING_MARKS` combining marks in a row."""
+    # Without a character that starts with a mark, a run is no longer than one character's own.
+    if not any(_marks(character)[0] for character in set(text)):
+        return False
+    run = 0
+    for character in text:
+        for mark in _marks(character):
+            run = run + 1 if mark else 0
+            if run > _MAX_COMBINING_MARKS:
+                return True
+    return False
 
 
 def _encodable(text: str, where: str) -> None:
     """Refuse text that is not Unicode (a lone surrogate): it cannot be written out as UTF-8."""
-    if text.isascii():
-        return
     failure: Optional[str] = None
     try:
         text.encode("utf-8")
@@ -499,17 +538,21 @@ def _encodable(text: str, where: str) -> None:
         _refuse(where, failure)
 
 
-def _unique_keys(pairs: List[Tuple[str, Any]], where: str) -> Dict[str, Any]:
+def _unique_keys(
+    pairs: List[Tuple[str, Any]], limits: StateDocumentLimits, where: str
+) -> Dict[str, Any]:
     """The object of *pairs*, refusing a key given twice, or two keys that are one in normal form C.
 
     Keys are compared in normal form C as well: the signature and the digest are taken over that
     form (:func:`~flux_engine.core.canonical.canonical_bytes`), where two such keys would be one.
+    A key is held to the bounds first, since the comparison normalises it.
     """
     seen: Dict[str, Any] = {}
     normal: Set[str] = set()
     for key, value in pairs:
         if key in seen:
             _refuse(where, "holds an object with a duplicate key")
+        _within_bounds(key, limits, where)
         spelled = key if key.isascii() else unicodedata.normalize("NFC", key)
         if spelled in normal:
             _refuse(where, "holds an object with two keys that are one in Unicode normal form C")
@@ -559,7 +602,7 @@ def _parse(data: bytes, limits: StateDocumentLimits, where: str) -> Dict[str, An
             parse_constant=no_constant,
             parse_float=no_float,
             parse_int=whole_number,
-            object_pairs_hook=lambda pairs: _unique_keys(pairs, where),
+            object_pairs_hook=lambda pairs: _unique_keys(pairs, limits, where),
         )
     except json.JSONDecodeError as exc:
         failure = f"is not JSON: {exc.msg} (line {exc.lineno})"

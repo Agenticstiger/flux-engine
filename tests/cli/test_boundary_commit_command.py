@@ -508,6 +508,26 @@ def test_a_level_the_bundle_does_not_declare_is_refused_and_nothing_is_written_o
     assert not (tmp_path / "state").exists()
 
 
+@pytest.mark.parametrize("marks, code", [(30, 0), (31, 1)])
+def test_a_level_with_more_combining_marks_than_a_reader_takes_is_refused_and_not_written(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], marks: int, code: int
+) -> None:
+    level = "DE" + "\u0301" * marks
+    declared = bundle / "simulation.flux.yml"
+    text = declared.read_text(encoding="utf-8")
+    assert text.count('"DE"') == 1
+    declared.write_text(text.replace('"DE"', json.dumps(level)), encoding="utf-8")
+    rows = [dict(row, market=level if row["market"] == "DE" else row["market"]) for row in ROWS]
+    got, out, err = _commit(capsys, bundle, "--json", *_args(tmp_path, _slice(tmp_path, rows)))
+    assert got == code, err
+    assert (tmp_path / "state.json").exists() is (code == 0)
+    if code == 0:
+        assert read_state_document(tmp_path / "state.json").record_count == len(rows)
+        return
+    assert json.loads(out)["error"]["code"] == "FLX-5044"
+    assert "more than 30 combining marks in a row" in err and "\u0301" not in err
+
+
 def _seed_file(tmp_path: Path, seed: bytes = OWNER_SEED, *, raw: bool = False) -> Path:
     path = tmp_path / "owner.seed"
     if raw:

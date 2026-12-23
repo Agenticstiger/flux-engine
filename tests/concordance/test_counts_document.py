@@ -433,6 +433,15 @@ def test_nesting_and_long_strings_past_the_bounds_are_refused(tmp_path: Path) ->
     )
 
 
+def test_a_name_with_more_than_30_combining_marks_in_a_row_is_refused_as_in_a_state_document(
+    tmp_path: Path,
+) -> None:
+    document = _good_document()
+    document["counts"]["directlyFollows"][0]["objectType"] = "a" + "\u0301" * 31
+    error = _refused(lambda: read_counts_document(_file(tmp_path, document)))
+    assert "more than 30 combining marks in a row" in str(error)
+
+
 def test_the_bounds_must_be_whole_numbers_and_of_the_right_kind() -> None:
     _refused(lambda: CountsDocumentLimits(max_bytes=-1))
     _refused(lambda: CountsDocumentLimits(max_depth=1.5))  # type: ignore[arg-type]
