@@ -1,0 +1,15 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the `flux-engine-agentic` job installs that uv.lock does not record: the
+# `model-signing` extra of packages/flux-engine-agentic/pyproject.toml. The root lock
+# never holds that library, so it is pinned here. Where uv.lock records a package too,
+# the job takes the lock's version, so resolve against the lock. Regenerate with, naming
+# the day a week ago so a release has had time to be pulled:
+#   uv export --locked --no-emit-workspace --all-extras --all-groups --no-hashes -o /tmp/lock.txt
+#   uv pip compile .github/ci/agentic.in -c /tmp/lock.txt --universal --python-version 3.11 \
+#     --exclude-newer YYYY-MM-DD --no-header --no-annotate -o .github/ci/agentic.txt
+model-signing>=1.1.1,<2
+certifi
+pyopenssl

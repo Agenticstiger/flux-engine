@@ -32,14 +32,19 @@ on:
     types: [checks_requested]
   schedule:  # the only schedule in this file, now that the pin-drift alert is gone
     # Mondays 04:17 UTC. This is what wakes the seven-cell whole-suite matrix.
-    # Runtime dependencies are range-pinned (numpy>=1.26,<3, cryptography>=42),
-    # so the resolved set drifts under an unchanged commit and only a schedule
-    # catches that class of regression at all.
+    # Every other run installs what uv.lock records. This one installs the
+    # newest releases the ranges in pyproject.toml allow (FLUX_DEPS below), so a
+    # release that breaks the engine or one of its tools shows here and not on
+    # an unrelated pull request.
     - cron: "17 4 * * 1"
   workflow_dispatch:
     inputs:
       full_matrix:
         description: "Run the whole suite, slow included, on all seven operating-system x Python cells."
+        type: boolean
+        default: false
+      newest:
+        description: "Install the newest releases the ranges allow instead of uv.lock."
         type: boolean
         default: false
   # Exposed so that a release workflow can call this file with full_matrix:
@@ -82,6 +87,9 @@ env:
   # than per job means a pytest job added later cannot reopen that hole by
   # omission.
   FLUX_EXAMPLES_REQUIRED: "1"
+  # What scripts/ci_install.sh installs: the versions uv.lock records, or, on the
+  # weekly schedule and on request, the newest the ranges allow.
+  FLUX_DEPS: ${{ (github.event_name == 'schedule' || inputs.newest) && 'newest' || 'locked' }}
   # Unbuffered output, so a step's log is complete when a job is cancelled or
   # hits its timeout rather than losing the last buffered block.
   PYTHONUNBUFFERED: "1"
@@ -129,11 +137,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: flux-engine
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           # Stated, not inferred. With no requirements.txt in the tree,
           # setup-python silently falls back to hashing **/pyproject.toml, a
           # fallback that lives inside the action, is invisible in this file,
@@ -142,11 +151,11 @@ jobs:
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
 
       # Every check below is a `make` target. That is what keeps
       # `make ci-local` honest: a check CI runs and ci-local does not cannot
@@ -195,6 +204,20 @@ jobs:
 
       - name: fluxsim gate conform (RFC-04 vectors)
         run: make gate-conform
+
+      # Dependabot reads uv.lock, not the pin files under .github/ci, so the weekly
+      # run holds them against the OSV advisories. It never runs on a pull request:
+      # an advisory published today must not turn one red. It runs last, and after a
+      # failed step too, so neither an advisory nor an outage hides another check.
+      # The scanner image is named by digest, because the tag its action runs can
+      # move. Dependabot does not update an image reference, so it moves by hand.
+      - name: Advisories against the CI pin files
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.newest) }}
+        uses: docker://ghcr.io/google/osv-scanner-action@sha256:3fa25659351c9a5527b30d73b6f3c2ee0bcac106d6220948211d87379d08f243 # v2.7.1
+        with:
+          args: >-
+            --lockfile=requirements.txt:flux-engine/.github/ci/agentic.txt
+            --lockfile=requirements.txt:flux-engine/.github/ci/stats-alone.txt
 
   # ----------------------------------------------------------- durations
   # The per-test durations every shard of the run splits by. pytest-split uses
@@ -405,15 +428,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.py }}
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
 
       # The durations this run splits by, the same file in every job of the run.
       - name: The durations this run splits by
@@ -436,7 +459,7 @@ jobs:
       # the range, which is the point -- it is the first engine build that would
       # run against that specification.
       - name: Install flux_spec from the sibling FLUX checkout
-        run: pip install --no-deps ../FLUX
+        run: bash scripts/ci_install.sh checkout ../FLUX
 
       # Fail in two seconds on a checkout misconfiguration, naming the path,
       # rather than in five minutes as a wall of test failures.
@@ -606,15 +629,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
 
       # The file the shards of this run split by.
       - name: The durations this run splits by
@@ -624,7 +647,7 @@ jobs:
           path: flux-engine/tests
 
       - name: Install flux_spec from the sibling FLUX checkout
-        run: pip install --no-deps ../FLUX
+        run: bash scripts/ci_install.sh checkout ../FLUX
 
       - name: The sibling FLUX example bundle is on disk
         run: |
@@ -666,15 +689,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -775,19 +798,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
 
       # The same spec install as the `test` job, for the same reason.
       - name: Install flux_spec from the sibling FLUX checkout
-        run: pip install --no-deps ../FLUX
+        run: bash scripts/ci_install.sh checkout ../FLUX
 
       - name: The sibling FLUX example bundle is on disk
         run: |
@@ -832,10 +855,23 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          # None on a tag: the release smoke test installs the newest releases there.
+          cache: ${{ env.FLUX_DEPS != 'newest' && !startsWith(github.ref, 'refs/tags/v') && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
+
+      # A person installing a release gets the newest dependencies, not uv.lock.
+      # So a tag smoke-tests the built wheel that way first, before the step below
+      # holds the rest of the job to the lock.
+      - name: On a release, smoke-test with the newest dependencies
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: make packaging-smoke
+
+      - name: Hold the fresh environments to uv.lock
+        run: bash scripts/ci_install.sh constraints
 
       - name: Build both distributions and smoke-test each from a clean interpreter
         run: make packaging-smoke
@@ -864,8 +900,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.10"
-          cache: pip
-          cache-dependency-path: flux-engine/packages/flux-stats/pyproject.toml
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
+          cache-dependency-path: |
+            flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/.github/ci/stats-alone.txt
+
+      # uv.lock starts at Python 3.11, so this job has a file of its own.
+      - name: Hold the fresh environments to the pinned versions
+        run: bash scripts/ci_install.sh constraints --only .github/ci/stats-alone.txt
 
       - name: flux-stats tests, without the engine
         run: make test-stats-alone
@@ -897,11 +939,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
             flux-engine/packages/flux-engine-agentic/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/ci/agentic.txt
+            flux-engine/.github/release/build-tools.txt
+
+      # uv.lock never holds the model-signing library, so a file of its own pins it.
+      - name: Hold the fresh environments to uv.lock and the model-signing pins
+        run: bash scripts/ci_install.sh constraints --with .github/ci/agentic.txt
 
       - name: flux-engine-agentic tests, against installed wheels
         run: make test-agentic
@@ -957,15 +1006,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev and lineage extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev,lineage]"
+        run: bash scripts/ci_install.sh project --extra dev --extra lineage
 
       - name: Types and the real-client tests (make lineage-extra)
         run: make lineage-extra
@@ -1014,15 +1063,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
 
       # The file this run splits by, the same one the test shards use.
       - name: The durations this run splits by
@@ -1032,7 +1081,7 @@ jobs:
           path: flux-engine/tests
 
       - name: Install flux_spec from the sibling FLUX checkout
-        run: pip install --no-deps ../FLUX
+        run: bash scripts/ci_install.sh checkout ../FLUX
 
       - name: The generation suites with every memo hit built again (make test-memo-check-shard)
         run: make test-memo-check-shard SHARD=${{ matrix.shard }}
@@ -1059,15 +1108,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev and publish extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev,publish]" "sqlalchemy>=2.0.18,<3"
+        run: bash scripts/ci_install.sh project --extra dev --extra publish --group publish-test
 
       - name: The real-library sink tests, none skipped (make publish-extra)
         run: make publish-extra
@@ -1096,15 +1145,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev and kafka extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev,kafka]"
+        run: bash scripts/ci_install.sh project --extra dev --extra kafka
 
       - name: The Kafka sink's types and tests, none skipped (make kafka-extra)
         run: make kafka-extra
@@ -1134,15 +1183,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev and kafka extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev,kafka]"
+        run: bash scripts/ci_install.sh project --extra dev --extra kafka
 
       - name: The Kafka sink against real brokers, a few tests (make kafka-smoke)
         run: make kafka-smoke
@@ -1169,16 +1218,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       # Installed with the network still on; everything after this runs without it.
       - name: Install flux_engine and flux-stats (sql extra)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[sql]"
+        run: bash scripts/ci_install.sh project --extra sql
 
       - name: init, plan, run --verify --ship, story and a consumer-query check, with no network interface
         run: |
@@ -1205,6 +1254,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/kafka-integration.yml
+    with:
+      newest: ${{ inputs.newest || false }}
 
   # ------------------------------------------------------------- ci-gate
   # The one required status check on main.

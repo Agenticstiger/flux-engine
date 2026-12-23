@@ -70,15 +70,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats
         run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+          bash scripts/ci_install.sh project --extra dev
           mkdir -p out
           # perfbench returns 2 (a byte changed against the base) before 1 (bytes differ across job
           # counts) and 5 (a measurement not taken), so a run that exits 2 or 4 is read again here:
