@@ -911,7 +911,8 @@ def test_a_clone_that_does_not_hold_is_not_exported(
     where = tmp_path / "c"
     record(recorded, where)
     if damage == "blob":
-        next((where / "outcomes/blobs/sha256").iterdir()).write_bytes(b"{}")
+        first = OutcomeStore.open(where, writer=False).outcomes()[0]
+        (where / "outcomes/blobs/sha256" / first.descriptor.hex).write_bytes(b"{}")
     else:
         lines = (where / damage).read_bytes().splitlines(keepends=True)
         (where / damage).write_bytes(b"".join(lines[1:]))
