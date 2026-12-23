@@ -207,8 +207,10 @@ clone from its first `at` ticks; `clone_gc(paths, *, dry_run=False)` removes the
 returns a `StageResult` named `"clone-export"`, `"clone-fork"` or `"clone-gc"` whose `artifacts` is the report's
 document, the one `fluxsim clone <verb> --json` prints. The documents of an export and a fork hold
 `statisticalAlarms`, one entry (`line`, `stream`, `window`, `detail`) for each statistical line of the clone's verify that
-fails, and `[]` when none does; an alarm warns and refuses nothing. A clone that does not hold, a target that exists or a link
-in the way is exit code 1; a bad argument is exit code 2.
+fails, and `[]` when none does; an alarm warns and refuses nothing. The document of an export also holds `eventsLeftOut`,
+one entry (`stream`, `events`, `written`, `waitsOn`, `reason`) for each stream with events the export does not hold, since
+one or more of the streams in `waitsOn`, which read the same history, have not recorded those changes yet. A clone that does not
+hold, a target that exists or a link in the way is exit code 1; a bad argument is exit code 2.
 `clone_entry_add(clone_dir, *, parameter, group=None, value, bundle_dir=None, state_dir=None)` gives a clone no process
 runs an entry from its next tick (`"clone-entry-add"`): its `artifacts` hold the kernel's `status` (`accepted`,
 `pulledBack` or `refused`), its `reason`, the `entry` as written and the tick it takes effect `from`. A refused entry

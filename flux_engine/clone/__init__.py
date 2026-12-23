@@ -74,7 +74,7 @@ from flux_engine.clone.events import (
     record_times,
     start_events,
 )
-from flux_engine.clone.export import CloneExportError, ExportReport, export_clone
+from flux_engine.clone.export import CloneExportError, EventsLeftOut, ExportReport, export_clone
 from flux_engine.clone.fork import ForkReport, fork_clone
 from flux_engine.clone.gc import GcEntry, GcReport, collect
 from flux_engine.clone.keys import (
@@ -190,6 +190,7 @@ __all__ = [
     "VerifyReport",
     "verify_clone",
     "CloneExportError",
+    "EventsLeftOut",
     "ExportReport",
     "export_clone",
     "ForkReport",

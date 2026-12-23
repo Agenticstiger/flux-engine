@@ -407,7 +407,8 @@ are in no leaf, manifest, checkpoint or receipt.
   clone as of tick `N` (default the committed tick) as a run, `DIR/runs/<run id>/`, that `fluxsim verify` takes as it
   takes any run. The clone is verified through `N` first, as `clone verify` checks it, and one that does not hold is
   refused, naming the line that fails (exit 1). The recorded run's files are copied as they are, except the ones the
-  clone changed: each events emit is the recorded emit followed by the clone's stored ticks 1 to `N`; each continued
+  clone changed: each events emit is the recorded emit followed by the clone's stored ticks 1 to `N` (less the events that
+  the amendment of 2026-12-23 on several streams leaves out); each continued
   history's emit is its versions table as of tick `N`, built by replaying the clone's closes and opens on the
   recorded rows. Two checks run before anything is written: the unchanged rows render to the recorded history emit
   byte for byte, and the rendered table decodes to the versions table the verification used. The seam attestations
@@ -802,3 +803,29 @@ says of them.
   and a recorded run repeats it as well.
 - **Not changed.** No tick, leaf, head or plan digest. An export of a history with no other unique key has the bytes it
   had.
+
+## Amendment of 2026-12-23: an export of several streams of one history
+
+- **What was missing.** An export compared the versions tables of the events emits that read one history and refused
+  when they differed. Each events emit draws its own lag, and a stream takes a change in when its own event of it is
+  recorded. So with a lag on either, two sound streams stand at different places on one chain at almost any tick, and
+  such a clone could not be exported at all.
+- **The rule.** An export holds the last state every stream of a history knows. For each entity that is the changes all
+  of them have recorded, which are the first ones of its chain, since every stream takes the same steps in the same
+  order. The history's emit holds the versions these give. An event about a later change is left out of its emit. With
+  one stream nothing changes: a version was already exported only once its event was recorded.
+- **What the stored ticks say.** They stay the full record of what the clone delivered. An export is a state, so where
+  events are left out its events emit is no longer every stored tick in full, as the amendment of 2026-12-03 has it. The
+  other lines are the stored ones, in their order, each with the key it was delivered with.
+- **Never silently.** The report, as text and as `eventsLeftOut` in the JSON document, gives for each stream how many of
+  the events the clone wrote are left out, and the streams that have not recorded those changes. An export of a later
+  tick holds the events once these have. The run that is written holds no such count, so the report is the only record
+  of it. A stream whose lag is longer than the clone has run records none of its events. If its entry lists every op,
+  the history is then exported as it was recorded; a change whose op the entry does not list makes no event there, and
+  is taken in at its own instant.
+- **Why not otherwise.** With the versions some stream has recorded, or with all events kept, `event:matches_transition`
+  fails, since a version has no event in one of the emits or an event has no version. `verify` is not told that an event
+  may be missing: it could not tell one that waits from one that is lost.
+- **What is still refused.** Streams whose steps are not of one chain, or that made other versions of the same steps.
+- **Not changed.** No tick, leaf, head or plan digest, and no key: the place of a version counts every version that
+  starts before it, those that wait included. A clone with one events emit for each history exports the same bytes.

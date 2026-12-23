@@ -754,8 +754,10 @@ async def clone_export(
 
     The clone is checked first, and one that does not hold is refused (exit code 1). The run is
     ``<to>/runs/<run id>`` and ``fluxsim verify`` takes it. ``artifacts`` is the export report's
-    document: ``runId``, ``runDir``, the digests, ``rows``, ``leftOut`` and ``statisticalAlarms``, the
-    statistical lines of the clone's verify that fail, which warn and refuse nothing.
+    document: ``runId``, ``runDir``, the digests, ``rows``, ``leftOut``, ``eventsLeftOut``, the events of
+    each stream about changes another stream of the history has not recorded yet, and
+    ``statisticalAlarms``, the statistical lines of the clone's verify that fail, which warn and
+    refuse nothing.
     """
     return await _clone_call(
         "export_stage",
