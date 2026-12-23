@@ -90,7 +90,7 @@ from flux_engine.expr2.check import PREDICATE, VALUE, Checked, Read, check
 from flux_engine.expr2.errors import Expr2Error
 from flux_engine.expr2.evaluate import decoder, key_value
 from flux_engine.expr2.parser import Side, parse
-from flux_engine.expr2.rows import Rows
+from flux_engine.expr2.rows import MemoryRow, Rows
 from flux_engine.expr2.rules import aggregate_tree, check_flux_side_rule
 from flux_engine.expr2.scope import Model
 from flux_engine.expr2.types import ColumnType, Kind
@@ -500,15 +500,18 @@ def _sentinel_path(
 
 
 def _condition_share(entry: LinkEntry, rows: Rows, expose_id: str, model: Model) -> Holds:
-    """A conditional link: of the rows whose link reaches a row, the share on which its condition is TRUE.
+    """A conditional link: of the rows whose key names a row, the share on which its condition is TRUE.
 
-    A row that holds a link where the condition is not TRUE violates it (ADR 0022 section 9).
+    A row that holds a link where the condition is not TRUE violates it (ADR 0022 section 9). The key
+    decides whether a row holds one, and an ``asOf`` entry does not: the run clears the key by the
+    condition alone, so a row that reaches no version on its date holds a link all the same.
     """
     assert entry.when is not None
     condition = _predicate(entry.when, model, expose_id)
     covered = satisfied = 0
-    for view in rows.rows(expose_id):
-        if not _reaches(view, (entry.relationship,)):
+    for index in range(len(rows.tables[expose_id])):
+        view = MemoryRow(rows, expose_id, index)
+        if view.follow(entry.relationship) is None:
             continue
         covered += 1
         if condition.evaluate(view) is True:

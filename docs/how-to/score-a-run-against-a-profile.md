@@ -320,7 +320,8 @@ A column a relationship's `sharedColumns` or a `sharedAttribute` copies, in a Si
 declares `copies: true` under its `com.agentics.flux/1` namespace (kernel 0.2.0), is scored as a rule of
 origin `shared`, named `<relationship>.<column>` or by its attribute: its covered rows are those whose
 link reaches a row (a row with no link holds NULL or its sentinel and is not the copy's to decide), and
-each holds when the column equals the source. A run that made the copy
+each holds when the column equals the source. Over a link with an `asOf` entry, a copy with no sentinel also
+covers the rows that reach no version, which have to hold NULL. A run that made the copy
 enforces it; a copy the run did not make (a key column) is reported with
 `(not enforced)` and fails nothing. A Simulation that does not declare `copies: true` has no copy
 to score or to report: its `sharedColumns` and `sharedAttribute` are listed as declared and not generated.
@@ -328,7 +329,8 @@ to score or to report: its `sharedColumns` and `sharedAttribute` are listed as d
 A Simulation's `counts` entries are scored the same way: `counts:<relationship>.minChildren` is the share of eligible parents with at least the minimum number of children, and `counts:<relationship>.parentWhen` the share of parents outside the condition with no child. Both are enforced. A relationship the profile describes with a histogram of children per parent also gets a `childrenPerParent` row under `crossTable`, within when the total variation distance is at most the entry's `tolerance`. See [Give every parent its children](./give-every-parent-its-children.md).
 
 A Simulation's `links` entries are scored the same way, with the origin `bundle`. A conditional link is the
-line `link:<relationship>`: of the rows whose link reaches a row, the share on which its condition holds. A
+line `link:<relationship>`: of the rows whose key names a row of the target, the share on which its condition holds.
+An `asOf` entry does not decide it: a row that holds the key and finds no version on its date is counted. A
 sentinel is `sentinel:<relationship>.<column>`: of the rows whose path reaches no row, the share whose column is
 the sentinel. Both are enforced, so one violating row fails the run.
 A bridge is the line `bridge:<a>,<b>`: of every row, the share whose pair of parent keys occurs once. It is

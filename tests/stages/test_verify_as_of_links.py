@@ -219,6 +219,8 @@ def test_a_run_whose_dates_lie_in_the_first_version_and_not_in_the_valid_one_fai
     assert not any(read.inside(read.valid) for read in reads)
     assert counted == (0, ROWS, False)
     assert code == 1
+    if target is None:
+        return  # ship refuses this run for the start that leaves its declared range, whatever the date
     slices: List[str] = []
     for emit in EMITS:
         path = tmp_path / f"{emit}.ndjson"
@@ -227,9 +229,7 @@ def test_a_run_whose_dates_lie_in_the_first_version_and_not_in_the_valid_one_fai
     out = tmp_path / "out"
     state = ["--state-dir", str(tmp_path / "state"), "--run-id", layout.run_id]
     shipped = flux("ship", str(bundle), *state, *slices, "-o", str(out), cwd=bundle)
-    assert shipped.returncode == 1
-    if target is not None:  # with none, the start that leaves its declared range is refused first
-        assert "within:subscription.paid_on" in shipped.stderr
+    assert shipped.returncode == 1 and "within:subscription.paid_on" in shipped.stderr
     assert not list(out.glob("*.tgz"))
 
 
@@ -519,6 +519,65 @@ def test_a_copy_holds_null_or_its_sentinel_where_its_link_reaches_no_version(
         return
     assert counted(["basic", "pro", None], entries) == (3, 3, True)
     assert counted(["basic", "pro", "team"], entries) == (2, 3, False)
+
+
+# --- a conditional link that is read as of a date -----------------------------------------------
+
+
+def _links_held(when: str, keys: List[Optional[int]]) -> Tuple[int, int, Any]:
+    """What the line of a link conditioned on *when* counts for invoices that hold *keys*, in order.
+
+    The subscription starts in 2024 and the third invoice is dated in 2023, so no version is valid on it.
+    """
+    contract = yaml.safe_load((FIXTURE / "subscriptions.fluid.yml").read_text("utf-8"))
+    simulation = yaml.safe_load((FIXTURE / "simulation.flux.yml").read_text("utf-8"))
+    (history,) = simulation["extensions"][NAMESPACE]["history"]
+    del history["emit"]
+    model = model_from_contract(contract, open_to=frozenset({"subscription_version"}))
+    dates = ["2024-02-01", "2025-02-01", "2023-02-01", "2025-02-01"]
+    names = ["subscription_sk", "subscription_id", "valid_from", "valid_to", "plan"]
+    versions = [
+        [1, 7, "2024-01-01", "2024-06-01", "basic"],
+        [2, 7, "2024-06-01", None, "pro"],
+    ]
+    invoices = [
+        [number, key, on] for number, (key, on) in enumerate(zip(keys, dates, strict=True), 1)
+    ]
+    tables = {
+        "subscription_version": stored_rows(model, "subscription_version", names, versions),
+        "invoice": stored_rows(
+            model, "invoice", ["invoice_id", "subscription_id", "invoice_date"], invoices
+        ),
+    }
+    source = RuleSource(
+        extension={"links": [{"relationship": "subscription", "when": when}]},
+        asof=(AsOfEntry("invoice", "subscription", "invoice_date"),),
+        histories=history_entries_of({"history": history}, "subscription_version"),
+    )
+    shares = rule_shares(contract, "invoice", tables, source)
+    (found,) = [share for share in shares if share.rule_id == "link:subscription"]
+    return found.holds.satisfied, found.holds.total, found.met
+
+
+@pytest.mark.parametrize(
+    ("when", "keys", "counted"),
+    [
+        pytest.param(
+            "invoice_id <> 3", [7, 7, 7, 7], (3, 4, False), id="a-key-left-with-no-version"
+        ),
+        pytest.param(
+            "invoice_id <> 2", [7, 7, 7, 7], (3, 4, False), id="a-key-left-with-a-version"
+        ),
+        pytest.param("invoice_id <> 3", [7, 7, None, 7], (3, 3, True), id="the-key-cleared"),
+        pytest.param("invoice_id < 4", [7, 7, 7, None], (3, 3, True), id="a-right-key-no-version"),
+        pytest.param("invoice_id < 4", [7, 7, 9, None], (2, 2, True), id="a-key-no-row-holds"),
+    ],
+)
+def test_a_conditional_link_covers_each_row_that_holds_its_key(
+    when: str, keys: List[Optional[int]], counted: Tuple[int, int, bool]
+) -> None:
+    """The date decides the version a rule reads, and never whether the row holds the link."""
+    assert _links_held(when, keys) == counted
 
 
 # --- runs that hold ---------------------------------------------------------------------------

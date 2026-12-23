@@ -719,8 +719,8 @@ is declared in `columns` under the same dotted name, with its `support` and `max
 levels are the cells of the groups, and a `levelHistogram` counts only those. The relationship is one the contract
 declares for the expose (`FLX-5031` otherwise). `fluxsim verify` forms each group by joining every row of the emit to
 the row of the relationship's target that its `fromColumns` name, by the target's `toColumns`, in the target's emitted
-rows, and reading `<column>` there as the group key. In a history, a `<column>` that is the same on every version of
-each entity is read by the key, whatever the row's date. One that differs is read in the version valid on the row's
+rows, and reading `<column>` there as the group key. Where the target declares a validity window, a `<column>` that is
+the same on every version of each entity is read by the key, whatever the row's date. One that differs is read in the version valid on the row's
 date, where the link has an `asOf` entry (ADR 0017 section 8), and refuses the emit (`FLX-8001`) where it has none,
 since nothing says which version a row reads. A row whose link reaches no row (a null key column, a key no target row
 holds, or no version valid on the date where the date decides) has no group, as a row with a null grouping column has
