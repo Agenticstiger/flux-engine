@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import shutil
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -24,13 +23,13 @@ import pytest
 import yaml
 
 from flux_engine.core.digest import digest_of_contract
-from flux_engine.stages import pipeline
 from flux_engine.stages.apply import apply
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.plan import plan
 from flux_engine.stages.replay import replay
 from flux_engine.stages.validate import validate
 from flux_engine.stages.verify import verify
+from tests.stages.test_rules_into_history_columns import _unrefused
 
 from .conftest import GENERATING_PLUGIN, NAMESPACE, make_distribution
 
@@ -193,14 +192,8 @@ def test_a_recorded_plan_that_holds_the_combination_applies_and_replays_as_it_wa
     dated: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bundle, state = _bundle(tmp_path, VERSIONS, _without_fidelity), tmp_path / "state"
-    execute = pipeline.execute
-
-    def called(*args: Any, **options: Any) -> Any:
-        era = replace(options.get("era", pipeline.PlanEra()), history_targets=True)
-        return execute(*args, **{**options, "era": era})
-
     with monkeypatch.context() as patched:
-        patched.setattr(pipeline, "execute", called)
+        _unrefused(patched)
         made = _planned(bundle, state, dated)
     assert made.success, made.stderr
     run_id = str(made.artifacts["run_id"])
