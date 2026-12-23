@@ -7,8 +7,9 @@
 ADR 0011, amendment of 2026-11-18, decisions 1 and 9. The contract answers a ``relationships``
 entry (its FLUID relationships, its invariants, the parent's columns) through
 :func:`~flux_engine.concordance.relations.relations_from_contract`. The statistics themselves
-need the parent's synthetic rows, so the profile path records each as outside with its reason,
-and the slice path refuses the block (``FLX-5039``). A block that declares none is untouched.
+need the parent's synthetic rows: the profile path refuses each one nobody counted
+(``test_joined_rows.py`` holds the counted ones), and the slice path refuses the block
+(``FLX-5039``). A block that declares none is untouched.
 """
 
 from __future__ import annotations
@@ -23,10 +24,8 @@ from flux_engine.concordance.errors import FLX_5039
 from flux_engine.concordance.relations import ContractRelations, relations_from_contract
 from flux_engine.concordance.verifier import (
     OUTSIDE,
-    RELATIONSHIP_NOT_COMPARED,
     ClearProfile,
     ClearStatistic,
-    relationship_outcomes,
     relationship_statistic_ids,
     slice_refusal,
 )
@@ -164,42 +163,18 @@ def test_a_contract_that_cannot_answer_a_relationship_does_not_raise(
 # ---------------------------------------------------------------------------
 
 
-def test_every_declared_statistic_has_its_own_stable_row(
-    vectors: Mapping[str, Any], document: Mapping[str, Any]
-) -> None:
-    compiled = _compiled(vectors, document)
-    rows = relationship_outcomes(compiled.block)
-    assert [row.property_id for row in rows] == [
-        "relationship:market:rule:amount_is_positive",
-        "relationship:market:rule:amount_is_small",
-        "relationship:market:expression:0",
-        "relationship:market:expression:1",
-    ]
-    assert relationship_statistic_ids(compiled.block) == tuple(row.property_id for row in rows)
-    for row in rows:
-        assert (row.outcome, row.reason, row.margin, row.epsilon) == (
-            OUTSIDE,
-            RELATIONSHIP_NOT_COMPARED,
-            None,
-            None,
-        )
-        assert row.groups == () and not row.within and not row.censored
-        assert dict(row.tolerance) == TOLERANCE
-    assert [row.kind.value for row in rows] == [
-        "levelHistogram",
-        "levelHistogram",
-        "marginalHistogram",
-        "marginalHistogram",
-    ]
-    assert rows[0].described == "relationship market, rule amount_is_positive"
-    assert rows[2].described == "relationship market, ratio of amount and base_amount"
-    assert rows[3].columns == ("aborted_at", "opened_at")
+IDS = (
+    "relationship:market:rule:amount_is_positive",
+    "relationship:market:rule:amount_is_small",
+    "relationship:market:expression:0",
+    "relationship:market:expression:1",
+)
 
 
 def test_a_block_without_relationships_has_no_such_row(
     compiled: CompiledFidelity, committed_rows: List[Dict[str, Any]]
 ) -> None:
-    assert relationship_outcomes(compiled.block) == ()
+    assert relationship_statistic_ids(compiled.block) == ()
     assert slice_refusal(compiled.block) is None
     evaluation = ClearProfile(
         compiled=compiled,
@@ -210,7 +185,7 @@ def test_a_block_without_relationships_has_no_such_row(
     assert evaluation.within
 
 
-def test_the_profile_path_fails_the_run_as_any_property_outside_does(
+def test_a_statistic_nobody_counted_is_its_own_row_and_refused(
     vectors: Mapping[str, Any],
     document: Mapping[str, Any],
     committed_rows: List[Dict[str, Any]],
@@ -220,15 +195,30 @@ def test_the_profile_path_fails_the_run_as_any_property_outside_does(
     evaluation = ClearProfile(
         compiled=compiled, profile=profile, synthetic_rows=committed_rows
     ).evaluate()
-    declared = [outcome.property_id for outcome in evaluation.outcomes[: len(compiled.properties)]]
-    assert all(outcome.within for outcome in evaluation.outcomes[: len(compiled.properties)])
-    assert declared == [entry.property_id for entry in compiled.properties]
-    assert [outcome.property_id for outcome in evaluation.outside] == list(
-        relationship_statistic_ids(compiled.block)
-    )
+    columns = evaluation.outcomes[: len(compiled.properties)]
+    assert [outcome.property_id for outcome in columns] == [
+        entry.property_id for entry in compiled.properties
+    ]
+    assert all(outcome.within for outcome in columns)
+    rows = evaluation.outcomes[len(compiled.properties) :]
+    assert tuple(row.property_id for row in rows) == IDS
+    assert relationship_statistic_ids(compiled.block) == IDS
     assert not evaluation.within, "four statistics left uncompared make the run fail"
-    assert evaluation.refusals == (), "outside is a verdict, not a refusal"
-    assert evaluation.censored == ()
+    assert {refusal.property_id: refusal.code for refusal in evaluation.refusals} == dict.fromkeys(
+        IDS, "FLX-8001"
+    )
+    for row in rows:
+        assert row.outcome == OUTSIDE and row.groups == () and not row.censored
+        assert dict(row.tolerance) == TOLERANCE
+    assert [row.kind.value for row in rows] == [
+        "levelHistogram",
+        "levelHistogram",
+        "marginalHistogram",
+        "marginalHistogram",
+    ]
+    assert rows[0].described == "relationship market, rule amount_is_positive"
+    assert rows[2].described == "relationship market, ratio of amount and base_amount"
+    assert rows[3].columns == ("aborted_at", "opened_at")
 
 
 def test_the_slice_path_refuses_the_block_before_it_compares_anything(

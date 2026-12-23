@@ -40,7 +40,7 @@ from flux_engine.evidence.pack import verify_evidence
 from flux_engine.stages.run import run
 from flux_engine.stages.ship import ship
 from flux_engine.stages.verify import verify
-from flux_stats.profile import SCHEMA_URL_1_3_0, LinkGrouping, parse_profile
+from flux_stats.profile import SCHEMA_URL_1_3_0, SCHEMA_URL_1_8_0, LinkGrouping, parse_profile
 from tests.bundles import repin_contract
 from tests.stats.profiles import profile_from_rows
 
@@ -404,6 +404,85 @@ def test_ship_withholds_a_run_whose_groups_moved(world: Dict[str, Any], tmp_path
     assert not shipped.success and shipped.error_code == "FLX-8001"
     assert "i_channel@account.a_region" in shipped.stdout
     assert "outside the declared margin" in shipped.stdout and "refused" not in shipped.stdout
+
+
+_BINS = ["-100", "-50", "0", "30"]
+_JOINED = (
+    "          relationships:\n"
+    "            - relationship: account\n"
+    "              expressions:\n"
+    "                - expression: { difference: { column: i_amount, parent: a_score } }\n"
+    f"                  bins: {json.dumps(_BINS)}\n"
+    "                  tolerance: { type: distance, measure: totalVariation, max: '0.1' }\n"
+)
+
+
+def _with_joined_rows(profile: Dict[str, Any], state: Path, *, reverse: bool) -> Dict[str, Any]:
+    """*profile* with the histogram of amount less score over the account, counted by hand."""
+    (run_dir,) = (state / "runs").iterdir()
+    scores = {row["a_id"]: row["a_score"] for row in _rows(run_dir, "account")}
+    differences = [row["i_amount"] - scores[row["i_account"]] for row in _rows(run_dir, "invoice")]
+    counts = [
+        sum(low <= found < high for found in differences)
+        for low, high in ((-100, -50), (-50, 0), (0, 31))
+    ]
+    assert sum(counts) == len(differences)
+    assert abs(counts[0] - counts[-1]) > 0.1 * len(differences), "reversed, it is out of tolerance"
+    found = copy.deepcopy(profile)
+    found["_schemaURL"] = SCHEMA_URL_1_8_0
+    found["withoutNoise"] = ["joinedRows"]
+    found["tables"]["invoice"]["columns"]["i_amount"] = {"domain": "number"}
+    cells = counts[::-1] if reverse else counts
+    statistic = {
+        "definition": "marginalHistogram/1",
+        "bins": _BINS,
+        "sampleSize": {"min": INVOICES, "max": INVOICES},
+        "disclosure": "none",
+        "groups": [{"group": "", "k": sum(cells), "binCounts": cells, "status": "F"}],
+    }
+    operands = {"column": "i_amount", "parent": "a_score"}
+    found["relationships"] = [
+        {
+            "name": "account",
+            "parent": {"table": "account", "columns": ["a_id"]},
+            "child": {"table": "invoice", "columns": ["i_account"]},
+            "statistics": [],
+            "expressions": [{"expression": {"difference": operands}, "statistics": [statistic]}],
+        }
+    ]
+    return found
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["matches", "another-histogram"])
+def test_a_block_with_a_linked_group_and_a_joined_row_table_compares_both(
+    tmp_path: Path, reverse: bool
+) -> None:
+    """``ship`` needs the grouping for the one and the contract for the other, in one check."""
+    source = _bundle(tmp_path, name="source")
+    simulation = source / _SIMULATION
+    head, budget, tail = simulation.read_text("utf-8").rpartition("          budget:")
+    simulation.write_text(f"{head}{_JOINED}{budget}{tail}", "utf-8")
+    profile = _with_joined_rows(
+        _profile(tmp_path, source), tmp_path / "first-state", reverse=reverse
+    )
+    bundle, path, _ = _pinned_bundle(tmp_path / "pinned", profile, source=source)
+    state = tmp_path / "state"
+    applied = run(bundle, state_dir=state, profile=path)
+    assert applied.success, applied.stderr
+    run_id = applied.artifacts["plan"]["run_id"]
+    verified = verify(bundle, run_id=run_id, state_dir=state, profile=path)
+    leg = verified.artifacts["fidelity"]["invoice"]
+    shipped = ship(bundle, run_id=run_id, out_dir=tmp_path / "out", state_dir=state, profile=path)
+    assert leg["refusals"] == [] and verified.success is shipped.success is not reverse
+    if reverse:
+        assert [entry["propertyId"] for entry in leg["outside"]] == [
+            "relationship:account:expression:0"
+        ]
+        assert "relationship:account:expression:0" in shipped.stdout
+        assert "refused" not in shipped.stdout
+    else:
+        assert "2 of 2 declared properties" in leg["detail"]
+        assert verify_evidence(shipped.artifacts["archive"]) == 0
 
 
 def test_a_relationship_the_contract_does_not_declare_is_refused(tmp_path: Path) -> None:
