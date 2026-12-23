@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 import yaml
@@ -29,9 +29,14 @@ import yaml
 from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V1, KERNEL_V2
+from flux_engine.seam import projections
 from flux_engine.stages import _parallel as parallel
 from flux_engine.stages import pipeline
+from flux_engine.stages.apply import apply
 from flux_engine.stages.layout import RunLayout
+from flux_engine.stages.replay import replay
+from flux_engine.stages.ship import ship
+from flux_engine.stages.validate import validate
 from flux_engine.stages.verify import verify
 from tests.bundles import edit_flux, edit_simulation
 
@@ -358,6 +363,88 @@ def test_an_entry_that_would_empty_the_events_key_is_refused_before_a_row(
     refused = fleet.plan_refused(bundle, tmp_path / "state")
     assert refused.error_code == "FLX-3403"
     assert f"{key} maps {name!r}, the column that holds the natural entity" in refused.stderr
+
+
+def _recorded_with_an_emptied_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, end: Optional[Dict[str, Any]], key: str
+) -> Tuple[Path, RunLayout]:
+    """A run as 0.19.0 recorded it, which took an entry that maps the event's own key column."""
+    bundle = _with_column(_bundle(tmp_path, end=end), "subscription_id", key=True)
+    _declare(bundle, **{key: {"subscription_id": "subscription_id"}})
+    with monkeypatch.context() as patched:
+        patched.setattr(projections, "_entity_pairs", lambda *_: ())  # the plan sees no key column
+        layout = _run(bundle, tmp_path / "state")
+    return bundle, layout
+
+
+def _run_digest(layout: RunLayout) -> str:
+    return str(json.loads(layout.receipt_path.read_text("utf-8"))["runDigest"])
+
+
+def _shipped(bundle: Path, layout: RunLayout, root: Path) -> Any:
+    """``ship`` against slices that are the run's own rows, so only the rules can withhold it."""
+    slices = {}
+    for path in sorted(layout.emit_path(EVENTS).parent.glob("*.ndjson")):
+        held = root / f"slice-{path.name}"
+        held.write_text(
+            "".join(json.dumps(row) + "\n" for row in _rows(layout, path.stem)), "utf-8"
+        )
+        slices[path.stem] = held.as_uri()
+    return ship(
+        bundle,
+        run_id=layout.run_id,
+        out_dir=root / "out",
+        state_dir=root / "state",
+        committed_slice=slices,
+    )
+
+
+@pytest.mark.parametrize("key, op", [("before", "c"), ("after", "d")])
+def test_a_recorded_run_whose_events_lost_their_key_still_fails_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, op: str
+) -> None:
+    """``verify`` scores the rows; it must not read the refusal of a new plan as nothing to check."""
+    bundle, layout = _recorded_with_an_emptied_key(monkeypatch, tmp_path, FINAL, key)
+    lost = [row["op"] for row in _rows(layout, EVENTS) if row["subscription_id"] is None]
+    assert lost and set(lost) == {op}
+    verified = verify(bundle, run_id=layout.run_id, state_dir=tmp_path / "state")
+    assert verified.exit_code == 1
+    assert "event:matches_transition" in verified.stdout + verified.stderr
+    again = replay(
+        bundle,
+        run_id=layout.run_id,
+        assert_digest=_run_digest(layout),
+        state_dir=tmp_path / "state",
+    )
+    assert again.success, again.stderr
+    shipped = _shipped(bundle, layout, tmp_path)
+    assert not shipped.success and "event:matches_transition" in shipped.stdout + shipped.stderr
+    assert not list(tmp_path.glob("out/*.tgz"))
+
+
+def test_a_recorded_run_that_lost_no_key_verifies_replays_and_is_applied_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No entity ends, so no ``d`` occurs and ``after`` empties nothing; a new plan is refused all the same."""
+    bundle, layout = _recorded_with_an_emptied_key(monkeypatch, tmp_path, None, "after")
+    assert all(row["subscription_id"] is not None for row in _rows(layout, EVENTS))
+    state = tmp_path / "state"
+    verified = verify(bundle, run_id=layout.run_id, state_dir=state)
+    assert verified.success, verified.stderr
+    assert "event:matches_transition" in verified.stdout + verified.stderr
+    digest = _run_digest(layout)
+    again = replay(bundle, run_id=layout.run_id, assert_digest=digest, state_dir=state)
+    assert again.success, again.stderr
+    alone = RunLayout.for_state_dir(tmp_path / "alone", layout.run_id)
+    alone.plan_path.parent.mkdir(parents=True)
+    alone.plan_path.write_bytes(layout.plan_path.read_bytes())
+    applied = apply(bundle, run_id=layout.run_id, state_dir=tmp_path / "alone")
+    assert applied.success, applied.stderr
+    assert _run_digest(alone) == digest
+    shipped = _shipped(bundle, layout, tmp_path)
+    assert shipped.success, shipped.stderr
+    assert validate(bundle).error_code == "FLX-3403"
+    assert fleet.plan_refused(bundle, tmp_path / "new").error_code == "FLX-3403"
 
 
 @pytest.mark.parametrize("key, op", [("before", "c"), ("after", "d")])

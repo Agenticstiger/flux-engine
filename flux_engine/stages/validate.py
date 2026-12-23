@@ -185,7 +185,10 @@ def _validate_simulation(
     pack_of_world(cast.world)
     declared_time_bounds(cast.simulation)
     resolved = resolve_all_emits(
-        loaded, simulation_id=simulation_id, counter_based=new_plan_is_counter_based()
+        loaded,
+        simulation_id=simulation_id,
+        counter_based=new_plan_is_counter_based(),
+        new_plan=True,
     )
     strict = strict_coverage_declared(cast.simulation, where=simulation_id)
     check_flux_side_rule_ids(resolved, where=simulation_id)

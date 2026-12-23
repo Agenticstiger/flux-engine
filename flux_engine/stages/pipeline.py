@@ -2080,6 +2080,9 @@ class PlanEra:
     its projection, as it was made.
     *history_targets* is true for every recorded plan: a rule in it may set a column its history
     sets, which a new plan refuses (``FLX-6210``, EXPR-SPEC-2 section 8).
+    *emptied_keys* is true for every recorded plan: an ``events`` entry in it may empty the event's
+    own key, which a new plan refuses (``FLX-3403``, ADR 0027, the amendments of 2026-12-22 and
+    2026-12-23).
     """
 
     end_share: str = END_SHARE_OF_ENTITIES
@@ -2094,6 +2097,7 @@ class PlanEra:
     override_givens: bool = True
     projected_reads: bool = True
     history_targets: bool = False
+    emptied_keys: bool = False
 
 
 def _run_bounds(era: PlanEra) -> RunBounds:
@@ -2330,6 +2334,7 @@ def execute(
             loaded,
             simulation_id=cast.simulation_id,
             counter_based=run_kernel.seed_tree_version == kernel2.SEED_TREE_VERSION,
+            new_plan=not era.emptied_keys,
         )
 
         unscaled_refuses = functools.partial(
@@ -2919,7 +2924,7 @@ def declared_rows_at(
 
     loaded = load_bundle(Path(bundle_directory))
     cast = resolve_cast(loaded.flux_documents, simulation_id=simulation_id)
-    emits = resolve_all_emits(loaded, simulation_id=cast.simulation_id)
+    emits = resolve_all_emits(loaded, simulation_id=cast.simulation_id, new_plan=True)
     size = optional_scale(scale)
     if size != 1:
         emits = scale_emits(emits, size, {})
