@@ -2088,6 +2088,8 @@ class PlanEra:
     *emptied_keys* is true for every recorded plan: an ``events`` entry in it may empty the event's
     own key, which a new plan refuses (``FLX-3403``, ADR 0027, the amendments of 2026-12-22 and
     2026-12-23).
+    *unnamed_versions* is true for every recorded plan: a path in it may cross a history without
+    saying which version it reads, which a new plan refuses (``FLX-6106``, ADR 0017 section 8).
     """
 
     end_share: str = END_SHARE_OF_ENTITIES
@@ -2103,6 +2105,7 @@ class PlanEra:
     projected_reads: bool = True
     history_targets: bool = False
     emptied_keys: bool = False
+    unnamed_versions: bool = False
 
 
 def _run_bounds(era: PlanEra) -> RunBounds:
@@ -4448,6 +4451,11 @@ def _relate_group(
         resolved_emits[indexes[0]].contract_document,
         namespace,
         _histories_of([resolved_emits[index] for index in indexes], era),
+        asof_links=(
+            None
+            if era.unnamed_versions
+            else asof_links_of([resolved_emits[index] for index in indexes])
+        ),
     )
     for index in indexes:
         planned = planned_emits[index]
@@ -4577,6 +4585,15 @@ def _refuse_varying_lifetime(
             f"{'it' if len(named) == 1 else 'them'}: the cells can differ between the versions "
             "of one parent, so the bound would hold an entity to an arbitrary one",
         )
+
+
+def asof_links_of(resolved: Sequence[ResolvedEmit]) -> FrozenSet[Tuple[str, str]]:
+    """The ``(exposeId, relationship)`` of each ``asOf`` entry of *resolved* (ADR 0017 section 8)."""
+    return frozenset(
+        (entry.emit, entry.relationship)
+        for emit in resolved
+        for entry in asof_entries_of(emit.extension, emit.expose_id)
+    )
 
 
 def _bridges_of(resolved: Sequence[ResolvedEmit]) -> Dict[str, Tuple[Tuple[str, str], ...]]:
