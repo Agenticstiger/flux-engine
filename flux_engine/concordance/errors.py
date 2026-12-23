@@ -147,7 +147,9 @@ FLX_5043: ErrorCode = register(
     "wrong shape, an id is repeated or refers to nothing, an object or event has a type the log does not declare, a time is not an RFC 3339 instant "
     "with an offset and at most millisecond precision, or a declaration is malformed or has names that collide in Unicode normal form C. The message "
     "names the file and the place inside it, never a value from it. Fix the log or the "
-    "declaration it was read against, or raise a bound if the log is meant to be that large.",
+    "declaration it was read against, or raise a bound if the log is meant to be that large: "
+    "--max-log-bytes of `fluxsim boundary count` raises the bound on bytes (16777216 when not given), "
+    "and a Python caller of the reader gives any of them.",
 )
 
 FLX_5044: ErrorCode = register(

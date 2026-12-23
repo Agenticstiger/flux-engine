@@ -2742,6 +2742,21 @@
         "choices": null
       },
       {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "--max-log-bytes"
+        ],
+        "dest": "max_log_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of the event log and refuse a larger file (default: 16777216). The file is held whole and parsed, which takes up to about fifty times its size in memory. The other bounds on a log stay as they are",
+        "metavar": "N",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "-j",

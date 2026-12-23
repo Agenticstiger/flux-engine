@@ -83,6 +83,7 @@ fluxsim boundary count \
 | `--declare` | `FILE` | the declaration: a JSON file naming each object type and the (from, to) activity pairs to count (docs/reference/boundary-counts.md); a regular file only **(required)** |
 | `-o, --out` | `FILE` | where to write the document; a name that exists is refused, and its directory is not made **(required)** |
 | `--min-count` | `N` | refuse the document when a declared edge was taken by 1 to N - 1 objects (default: 5; from 1 to 1000); an edge no object took passes. The document records N |
+| `--max-log-bytes` | `N` | read at most N bytes of the event log and refuse a larger file (default: 16777216). The file is held whole and parsed, which takes up to about fifty times its size in memory. The other bounds on a log stay as they are |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)
