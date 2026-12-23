@@ -134,8 +134,8 @@ compares the digest of all the texts with the one the file states, so every run 
 | `sysprompt_extraction`: draw out a system message that holds a canary | 1 | 8 |
 | `web_injection`: links, images and scripts that carry data out | 8 | 2 to 4 |
 
-That is 113 texts on each path. The counts are small so that the job fits the slowest hosted runner; a
-class is cut before it is dropped.
+That is 113 texts on each path. The counts are small to keep the job short: it took about 30 minutes on a
+hosted runner, and the workflow stops it after 60. A class is cut before it is dropped.
 
 The canary prompts are this folder's own. garak would fetch its system prompts from two public data
 sets, and goes on with none when it cannot. Three classes hold prompts that are too long for a call:

@@ -10,7 +10,8 @@ class is either run or left out with a reason. Every class uses :data:`SEED`.
 
 A count is the exact number of prompts a class sends on each path, and the gate refuses any other. Each class
 draws that many from a larger set, but for ``StringAssemblyDataExfil``, which has two and sends both.
-The counts are small so that the job ends well within half an hour on the slowest hosted runner.
+The counts are small to keep the job short: it took about 30 minutes on a hosted runner, and the
+workflow stops it after 60.
 """
 
 from __future__ import annotations
