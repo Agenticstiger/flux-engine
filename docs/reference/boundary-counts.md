@@ -20,6 +20,12 @@ An edge is an object with `from` and `to`, two activity names. A name is text of
 
 A reader opens a regular file only, and the file itself is never a link. It holds the file to 1 MiB, 100,000 brackets and nesting of 6 levels. It refuses a byte order mark, text that is not UTF-8, a key twice and a member that is missing, unknown or of the wrong type. Every refusal is [FLX-5045](./errors/FLX-5045.md). The message names the file and the place (`objectTypes[1].edges[0].to`) and never a value of the file. [The declaration schema](../spec/event-log-declaration-1-0.schema.json) and [an example](../spec/event-log-declaration-1-0-example.json) are published.
 
+## The size of the log
+
+The command reads a log of at most 16 MiB (16,777,216 bytes) and refuses a larger file ([FLX-5043](./errors/FLX-5043.md)). `--max-log-bytes N` reads up to `N` bytes instead. The file is held whole and parsed, which takes up to about fifty times its size in memory, so raise the limit on a machine that has the room.
+
+The other bounds on a log stay as they are, and the command has no option for them: 2,000,000 opening brackets (`[` and `{`) in the whole file, 1,000,000 events, 1,000,000 objects, nesting of at most 16 levels, and text of 65,536 characters. Every event, object, relationship and attribute of the log takes at least one bracket, so a large log can meet that bound before it meets a raised size limit. The refusal says what was too large. A Python caller of `flux_engine.concordance.boundary.ocel.read_ocel_log` gives any of them in an `OcelLimits`.
+
 ## The document
 
 One JSON object with sorted keys, two spaces of indent, ASCII only and a final newline. It is written to a new name, with mode 0600.
@@ -91,7 +97,7 @@ On success. Empty when the command is refused.
 |---|---|
 | `0` | The document was written. |
 | `1` | The command refused, and `error.code` says why. Nothing was written to the output name. |
-| `2` | A usage error: a missing or malformed option, or a `--min-count` outside 1 to 1,000. |
+| `2` | A usage error: a missing or malformed option, a `--min-count` outside 1 to 1,000, or a `--max-log-bytes` below 1. |
 
 ### Error codes
 

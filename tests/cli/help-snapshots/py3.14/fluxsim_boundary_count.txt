@@ -1,5 +1,5 @@
 usage: fluxsim boundary count [-h] --event-log file://PATH --declare FILE
-                              -o FILE [--min-count N] [-j]
+                              -o FILE [--min-count N] [--max-log-bytes N] [-j]
 
 Run on the owner's side, where the event log is. Read an OCEL 2.0 JSON log and
 write, as one JSON document that names its format (SEAM-FIDELITY-SPEC section
@@ -33,6 +33,11 @@ options:
   --min-count N         refuse the document when a declared edge was taken by
                         1 to N - 1 objects (default: 5; from 1 to 1000); an
                         edge no object took passes. The document records N
+  --max-log-bytes N     read at most N bytes of the event log and refuse a
+                        larger file (default: 16777216). The file is held
+                        whole and parsed, which takes up to about fifty times
+                        its size in memory. The other bounds on a log stay as
+                        they are
   -j, --json            emit machine-readable JSON
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html

@@ -21,6 +21,7 @@ from flux_engine.cli._args import (
     _kv_pairs,
     _read_signing_key,
     _signing_key_type,
+    _slice_bound_type,
 )
 from flux_engine.cli._output import _finish
 from flux_engine.cli._parser import Example
@@ -29,6 +30,9 @@ from flux_engine.cli._parser import Example
 #: A test holds them equal to ``flux_engine.concordance.boundary.counts_document``.
 DEFAULT_MIN_COUNT = 5
 MAX_MIN_COUNT = 1_000
+#: The most bytes of an event log ``count`` reads, spelled here for the same reason. A test holds it
+#: equal to ``flux_engine.concordance.boundary.ocel.OcelLimits``.
+DEFAULT_MAX_LOG_BYTES = 16_777_216
 
 EXAMPLES: Dict[str, Tuple[Example, ...]] = {
     "boundary": (
@@ -200,6 +204,18 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "passes. The document records N"
         ),
     )
+    count_p.add_argument(
+        "--max-log-bytes",
+        type=_slice_bound_type,  # a whole number of at least 1, shared with --max-slice-bytes
+        action=_GivenOnce,
+        default=None,
+        metavar="N",
+        help=(
+            "read at most N bytes of the event log and refuse a larger file "
+            f"(default: {DEFAULT_MAX_LOG_BYTES}). The file is held whole and parsed, which takes "
+            "up to about fifty times its size in memory. The other bounds on a log stay as they are"
+        ),
+    )
     _add_json_flag(count_p)
 
     count_p.set_defaults(stage_name="boundary-count")
@@ -254,6 +270,9 @@ def _cmd_boundary_count(args: argparse.Namespace) -> int:
         declaration=args.declare,
         out=args.out,
         min_count=args.min_count,
+        max_log_bytes=(
+            args.max_log_bytes if args.max_log_bytes is not None else DEFAULT_MAX_LOG_BYTES
+        ),
     )
     return _finish(args, result)
 

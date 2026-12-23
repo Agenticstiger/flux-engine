@@ -144,6 +144,17 @@ more: fluxsim explain FLX-5044  https://agenticstiger.github.io/flux/engine/refe
 
 A declaration that is wrong is refused with [FLX-5045](../reference/errors/FLX-5045.md), and the message names the place in the file. A log that is wrong is refused with [FLX-5043](../reference/errors/FLX-5043.md).
 
+A log over 16 MiB is refused too. Give `--max-log-bytes` the number of bytes to allow, and run it on a machine with memory to spare: a parsed log can take up to about fifty times the size of its file.
+
+```console
+$ fluxsim boundary count --event-log file://$PWD/loans.ocel.json --declare loans.declaration.json -o more.counts.json --max-log-bytes 67108864
+wrote more.counts.json
+3 directly-follows counts over 1 object types, minimum count 5
+declaration sha256:...
+```
+
+[The size of the log](../reference/boundary-counts.md#the-size-of-the-log) lists the bounds that stay.
+
 ## Read next
 
 - [The boundary counts document](../reference/boundary-counts.md): every member, the declaration format, the exit codes and the error codes.

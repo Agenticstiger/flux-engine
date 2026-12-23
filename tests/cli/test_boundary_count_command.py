@@ -566,11 +566,13 @@ def test_a_output_of_the_wrong_kind_is_a_refusal_not_a_type_error(tmp_path: Path
 # ------------------------------------------------------------------------ the options
 
 
-@pytest.mark.parametrize("option", ["--event-log", "--declare", "-o", "--min-count"])
+@pytest.mark.parametrize(
+    "option", ["--event-log", "--declare", "-o", "--min-count", "--max-log-bytes"]
+)
 def test_an_option_given_twice_is_a_usage_error_not_a_dropped_value(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str
 ) -> None:
-    args = _args(tmp_path, "counts.json", "--min-count", "5")
+    args = _args(tmp_path, "counts.json", "--min-count", "5", "--max-log-bytes", "5000")
     at = args.index(option)
     with pytest.raises(SystemExit) as stopped:
         main(["boundary", "count", *args, option, args[at + 1]])
@@ -597,3 +599,85 @@ def test_the_name_in_the_success_line_is_written_out(
     assert code == 0
     assert out.splitlines()[0].startswith("wrote ") and "\\u000a" in out.splitlines()[0]
     assert len(out.splitlines()) == 3
+
+
+# ------------------------------------------------------------------------ the size of the log
+
+
+def test_a_log_past_the_bound_is_refused_and_the_message_names_the_option(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = _args(tmp_path)
+    size = (tmp_path / "loans.ocel.json").stat().st_size
+    code, out, err = _count(capsys, *args, "--max-log-bytes", str(size - 1))
+    assert (code, out) == (1, "")
+    assert "FLX-5043" in err and f"({size - 1} bytes)" in err and "--max-log-bytes" in err
+    assert MARKER not in err and not (tmp_path / "counts.json").exists()
+    assert _count(capsys, *args, "--max-log-bytes", str(size))[0] == 0
+
+
+def test_a_log_over_the_default_bound_is_read_when_the_option_allows_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """White space makes the file large and the log small, so the test needs no large document."""
+    from flux_engine.cli.commands.boundary import DEFAULT_MAX_LOG_BYTES
+
+    args = _args(tmp_path)
+    log_path = tmp_path / "loans.ocel.json"
+    text = log_path.read_bytes()
+    log_path.write_bytes(text + b" " * (DEFAULT_MAX_LOG_BYTES + 1 - len(text)))
+    code, _, err = _count(capsys, *args)
+    assert code == 1 and "(16777216 bytes)" in err and "--max-log-bytes" in err
+    code, out, err = _count(capsys, *args, "--max-log-bytes", str(DEFAULT_MAX_LOG_BYTES + 1))
+    assert (code, err) == (0, "") and "3 directly-follows counts" in out
+
+
+def test_the_default_bound_is_the_readers_and_the_pages_name_it() -> None:
+    from flux_engine.cli.commands.boundary import DEFAULT_MAX_LOG_BYTES as parsed
+    from flux_engine.concordance.boundary.ocel import OcelLimits
+    from flux_engine.stages.boundary_count import DEFAULT_MAX_LOG_BYTES as staged
+
+    limits = OcelLimits()
+    assert parsed == staged == limits.max_bytes
+    page = _page().read_text(encoding="utf-8")
+    section = page[page.index("## The size of the log") : page.index("## The document")]
+    assert "--max-log-bytes" in section
+    # `max_relationships` is not on the page: each one is an object, so the brackets run out first.
+    assert limits.max_relationships > limits.max_containers
+    for bound in (
+        f"{limits.max_bytes:,} bytes",
+        f"{limits.max_containers:,} opening brackets",
+        f"{limits.max_events:,} events",
+        f"{limits.max_objects:,} objects",
+        f"at most {limits.max_depth} levels",
+        f"{limits.max_string_chars:,} characters",
+    ):
+        assert bound in section, bound
+
+
+@pytest.mark.parametrize("bound", ["0", "-1", "five", "5.5", "", " 5", "1_000", "16MiB"])
+def test_a_bound_that_is_no_whole_number_of_bytes_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bound: str
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["boundary", "count", *_args(tmp_path), f"--max-log-bytes={bound}"])
+    assert stopped.value.code == 2
+    assert "argument --max-log-bytes: " in capsys.readouterr().err
+    assert not (tmp_path / "counts.json").exists()
+
+
+def test_a_bound_a_direct_caller_got_wrong_is_refused_before_anything_is_read(
+    tmp_path: Path,
+) -> None:
+    from flux_engine.core.errors import FluxError
+    from flux_engine.stages.boundary_count import boundary_count
+
+    for bad in (0, -1, True, 5.0, "5", None):
+        with pytest.raises(FluxError) as caught:
+            boundary_count(
+                event_log_uri="file:///does/not/exist",
+                declaration=tmp_path / "missing.json",
+                out=tmp_path / "x.json",
+                max_log_bytes=bad,  # type: ignore[arg-type]
+            )
+        assert caught.value.code.code == "FLX-5043", bad

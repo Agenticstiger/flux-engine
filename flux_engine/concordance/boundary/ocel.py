@@ -404,7 +404,11 @@ def _read_log(uri: str, limits: OcelLimits) -> OcelLog:
     where = f"the event log at {_shown(path)}"
     data = _read_bytes(path, limits, where)
     if len(data) > limits.max_bytes:
-        _refuse(where, f"is larger than max_bytes ({limits.max_bytes} bytes)")
+        _refuse(
+            where,
+            f"is larger than max_bytes ({limits.max_bytes} bytes); for a log that is meant to be "
+            "larger, raise it with --max-log-bytes of `fluxsim boundary count`",
+        )
     # Every list or object opens with one of these two bytes, so the count is an
     # upper bound on the containers the parser will build, and it is taken
     # before a single one is built.
