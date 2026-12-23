@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import Any, Dict, List
+from types import SimpleNamespace
+from typing import Any, Dict, List, cast
 
 import pytest
 
+from flux_engine.concordance.module_scores import fact_row
 from flux_engine.concordance.rule_shares import (
+    RuleShare,
     RuleSource,
     rule_shares,
     stored_rows,
@@ -20,6 +23,7 @@ from flux_engine.concordance.rule_shares import (
 )
 from flux_engine.concordance.shares import Holds
 from flux_engine.generator.rules import model_from_contract
+from flux_stats.profile import Profile
 
 pytestmark = pytest.mark.unit
 
@@ -86,6 +90,76 @@ def test_a_derive_holds_where_the_column_is_the_expression() -> None:
     )
     assert (found["dbl"].holds.satisfied, found["dbl"].holds.total) == (2, 3)
     assert found["dbl"].enforced and found["dbl"].met is False
+
+
+#: ``low`` sets ``b`` where ``a`` is under 10, ``mid`` where it is under 20, and ``rest`` elsewhere.
+_ONE_SOURCE = [
+    {"id": "low", "derive": "b", "expr": "1", "when": "a < 10"},
+    {"id": "mid", "derive": "b", "expr": "2", "when": "a < 20"},
+    {"id": "rest", "derive": "b", "expr": "3"},
+]
+
+
+@pytest.mark.parametrize("side", ["contract", "bundle"])
+def test_a_row_is_the_first_derives_that_covers_it(side: str) -> None:
+    rows = [_row(a=a, b=1 if a < 10 else 2 if a < 20 else 3) for a in range(0, 40)]
+    rows.append(_row(a=None, b=3))  # an unknown condition covers nothing
+    if side == "contract":
+        found = _shares(_ONE_SOURCE, rows)
+    else:
+        # A bundle's rule has to use an extension; the day of every row's date is the first.
+        rules = [
+            {**rule, "language": "flux-expr/3", "expr": f"{rule['expr']} * EXTRACT(DAY FROM d)"}
+            for rule in _ONE_SOURCE
+        ]
+        found = _shares([], rows, extension={"rules": rules})
+    assert {name: (share.holds, share.met) for name, share in found.items()} == {
+        "low": (Holds(10, 10), True),
+        "mid": (Holds(10, 10), True),
+        "rest": (Holds(21, 21), True),
+    }
+
+
+def test_the_rows_of_an_earlier_derive_do_not_dilute_a_later_ones_band() -> None:
+    """One in five of the later rule's own rows breaks it; the first rule's rows happen to hold it."""
+    rules = [
+        {"id": "first", "derive": "b", "expr": "3", "when": "a < 80"},
+        {"id": "later", "derive": "b", "expr": "3", "mustBeLessOrEqualTo": 5, "unit": "percent"},
+    ]
+    rows = [_row(a=a, b=9 if a >= 96 else 3) for a in range(100)]
+    later = _shares(rules, rows)["later"]
+    assert later.holds == Holds(16, 20) and later.met is False
+
+
+def test_the_share_a_profile_is_compared_with_counts_each_rule_alone() -> None:
+    """A profile measures a rule over every row its own ``when`` covers, so the scorecard does too."""
+    rows = [_row(a=a, b=1 if a < 10 else 3) for a in range(40)]
+    found = _shares([_ONE_SOURCE[0], _ONE_SOURCE[2]], rows)
+    low, rest = found["low"], found["rest"]
+    assert (low.holds, low.alone) == (Holds(10, 10), None), "no rule comes before it"
+    assert (rest.holds, rest.alone, rest.met) == (Holds(30, 30), Holds(30, 40), True)
+    assert rest.to_document()["total"] == 30, "verify's own line counts the ordered rows"
+
+    def row_against(share: RuleShare, satisfied: int, total: int) -> Any:
+        """The scorecard's row for *share* beside a profile that measured *satisfied* of *total*."""
+        entry = SimpleNamespace(counts=lambda: (satisfied, total))
+        return fact_row(share, cast(Profile, SimpleNamespace(invariant=lambda name: entry)))
+
+    for share, satisfied, total in ((low, 10, 10), (rest, 30, 40)):
+        row = row_against(share, satisfied, total)
+        assert (row.outcome, row.score) == ("within", 1)
+        assert row.document is not None
+        assert row.document["run"] == Holds(satisfied, total).to_document()
+    assert row_against(rest, 30, 30).outcome == "outside", "a share no profiler measures here"
+
+
+def test_a_derive_on_another_column_takes_no_row_away() -> None:
+    rules = [
+        {"id": "of_v", "derive": "v", "expr": "'x'"},
+        {"id": "of_b", "derive": "b", "expr": "3"},
+    ]
+    found = _shares(rules, [_row(a=1, b=3, v="x")] * 2)
+    assert found["of_b"].holds == Holds(2, 2)
 
 
 def test_a_derive_over_a_decimal_and_a_date_reads_the_stored_values() -> None:

@@ -179,6 +179,7 @@ if TYPE_CHECKING:
     from flux_engine.concordance.calendar_lines import CalendarChecks
     from flux_engine.concordance.compiler import CompiledFidelity
     from flux_engine.concordance.exposure_lines import ExposureChecks
+    from flux_engine.concordance.linked import LinkVersions
     from flux_engine.concordance.queries import QueriesDimension
     from flux_engine.concordance.sampling import SampledEvaluation, SampleRequest
     from flux_engine.concordance.scorecard import ContractShape, Scorecard, TableInput
@@ -1376,9 +1377,12 @@ def _profile_check(
         links = link_groupings(
             fidelity_input["contract"], expose_id, compiled.block, expose.column_names
         )
-        if problem is None:
+        if problem is None and links:
             rows = join_linked_columns(
-                rows, links, lambda parent: _table_of(layout, parent, reader)
+                rows,
+                links,
+                lambda parent: _table_of(layout, parent, reader),
+                _link_versions(layout, expose_id, links),
             )
         return rows, links
 
@@ -1462,6 +1466,47 @@ def _declared_check(
     return _checked_emit(layout, expose_id, entry, reader, gather, assess)
 
 
+def _link_versions(
+    layout: RunLayout, expose_id: str, links: Mapping[str, "LinkGrouping"]
+) -> "LinkVersions":
+    """Which version of its linked rows *expose_id* reads, from what the run recorded of each emit.
+
+    Raises ``FLX-8001`` when the emit's record cannot be read. A linked emit's is read only where a
+    version of its rows is needed, and refused then in the same way.
+    """
+    from flux_engine.concordance.compiler import EXTENSION_TRANSPORT_KEY
+    from flux_engine.concordance.errors import FLX_8001
+    from flux_engine.concordance.linked import LinkVersions, linked_parents
+    from flux_engine.seam.asof import asof_entries_of
+    from flux_engine.seam.history import HistoryEntry, history_entries_of
+    from flux_engine.seam.keys import compile_keys
+
+    def recorded(emit: str) -> Mapping[str, Any]:
+        path = layout.fidelity_input_path(emit)
+        try:
+            found = _read_json(path)
+            extension = found["emit"].get(EXTENSION_TRANSPORT_KEY) or {}
+            return {"contract": found["contract"], "extension": dict(extension)}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise FluxError(
+                FLX_8001, f"{path.name} cannot be read ({type(error).__name__})"
+            ) from error
+
+    own = recorded(expose_id)
+    asof = {entry.relationship: entry for entry in asof_entries_of(own["extension"], expose_id)}
+    keys = compile_keys(own["contract"])
+    versioned = frozenset(
+        parent
+        for parent in linked_parents(links)
+        if keys is not None and keys.expose(parent).versioned
+    )
+
+    def history_of(parent: str) -> Tuple[HistoryEntry, ...]:
+        return history_entries_of(recorded(parent)["extension"], parent)
+
+    return LinkVersions(own["contract"], expose_id, asof, history_of, versioned)
+
+
 def evaluate_profile_rows(
     layout: RunLayout,
     compiled: "CompiledFidelity",
@@ -1478,7 +1523,13 @@ def evaluate_profile_rows(
     from flux_engine.stages._scorecard import evaluate_against_profile, refused_evaluation
 
     try:
-        rows = join_linked_columns(rows, links, lambda parent: _synthetic_rows(layout, parent))
+        if links:
+            rows = join_linked_columns(
+                rows,
+                links,
+                lambda parent: _synthetic_rows(layout, parent),
+                _link_versions(layout, compiled.block.expose_id, links),
+            )
     except FluxError as error:
         return refused_evaluation(compiled.block.expose_id, error.code.code, error.detail)
     return evaluate_against_profile(compiled, pinned, rows, links)

@@ -85,14 +85,19 @@ def _holds(holds: Optional[Holds]) -> Optional[Dict[str, Any]]:
 def fact_row(
     share: RuleShare, profile: Optional[Profile], tolerance: Optional[Fraction] = None
 ) -> PropertyScore:
-    """One rule's fact, scored against the share *profile* measured for it."""
+    """One rule's fact, scored against the share *profile* measured for it.
+
+    A profile measures each rule alone, over every row its own ``when`` covers, so the run's side is
+    counted so too, also where an earlier ``derive`` on the column takes some of the rows.
+    """
     measured: Optional[Holds] = None
     entry = profile.invariant(share.name) if profile is not None else None
     counts = entry.counts() if entry is not None else None
     if counts is not None:
         measured = Holds(counts[0], counts[1])
     allowed = tolerance if tolerance is not None else _ZERO
-    run_share = share.holds.share
+    counted = share.alone if share.alone is not None else share.holds
+    run_share = counted.share
     profile_share = measured.share if measured is not None else None
     score: Optional[Fraction] = None
     gap: Optional[Fraction] = None
@@ -109,7 +114,7 @@ def fact_row(
         "outcome": outcome,
         "score": None if score is None else render_exact(score),
         "weight": "1",
-        "run": share.holds.to_document(),
+        "run": counted.to_document(),
         "profile": _holds(measured),
         "tolerance": render_exact(allowed),
         "gap": None if gap is None else render_exact(gap),

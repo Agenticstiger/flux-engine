@@ -814,14 +814,16 @@ requires one, as it does of every column (`FLX-3402`).
   value the copy writes, read as the column's type, on a row whose path reaches no row, in place of NULL (kernel 0.2.0;
   ADR 0022 section 6). A row whose path reaches a row whose value is NULL, and a row whose own value is NULL, keep NULL.
 - `fluxsim verify` reports each copy as a line of the `rules` of its emit: form `derive`, origin `shared`, named by its
-  rule id (`<relationship>.<column>` for `sharedColumns`, the attribute for `sharedAttribute`). It covers the rows
-  whose link, or whole path, reaches a row, so a row with no link, which holds NULL or its sentinel, is not the copy's
-  to decide, and a covered row holds when the column `IS NOT DISTINCT FROM` the source. A copy the run made is enforced: one violating row fails the run. A copy the run did not make is
-  reported with `enforced: false` and fails nothing: a member that is a key or a foreign key, and a `sharedColumns`
-  entry through a relationship of the expose to itself. A Simulation that does not declare `copies: true` has no copy
-  line at all, scored or reported, under either kernel. What the run made
-  is read from its recorded plan, not from the bundle. When the run does not emit the parent expose, `verify` names
-  the copy in its notes as one that cannot be checked and fails nothing.
+  rule id (`<relationship>.<column>` for `sharedColumns`, the attribute for `sharedAttribute`). It covers the rows whose
+  link, or whole path, reaches a row, so a row with no link, which holds NULL or its sentinel, is not the copy's to
+  decide, and a covered row holds when the column `IS NOT DISTINCT FROM` the source. Where the path crosses a link with
+  an `asOf` entry (ADR 0017 section 8), the copy covers the rows that reach no version too, unless a sentinel does, and
+  they hold when the column is NULL. A copy the run made is enforced: one violating row fails the run. A copy the run
+  did not make is reported with `enforced: false` and fails nothing: a member that is a key or a foreign key, and a
+  `sharedColumns` entry through a relationship of the expose to itself. A Simulation that does not declare `copies:
+  true` has no copy line at all, scored or reported, under either kernel. What the run made is read from its recorded
+  plan, not from the bundle. When the run does not emit the parent expose, `verify` names the copy in its notes as one
+  that cannot be checked and fails nothing.
 - `fluxsim verify` reports each conditional link and each sentinel as a line of the `rules` of its emit as well, of
   form `check` and origin `bundle`. A conditional link is `link:<relationship>`: it covers the rows whose link reaches a
   row, and a covered row holds when the link's condition is TRUE on it. A sentinel is
