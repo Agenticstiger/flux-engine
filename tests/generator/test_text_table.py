@@ -25,8 +25,8 @@ import pytest
 
 from flux_engine.core.kernel2 import SEED_TREE_VERSION
 from flux_engine.core.seedtree import derive_root
-from flux_engine.generator.paths import CellStreams
-from flux_engine.generator.text_cells import TABLE_FAKER, text_rule_text, writer_of
+from flux_engine.generator.paths import CellStreams, column_rule_text
+from flux_engine.generator.text_cells import TABLE_FAKER, writer_of
 from flux_engine.generator.text_random import TextRandom
 from flux_engine.seam.text import FORMATTERS, TextColumn, allowed_locales
 from tests.kernel2 import text_reference
@@ -129,7 +129,7 @@ def test_the_file_and_the_engine_name_one_faker_and_one_table() -> None:
 @pytest.mark.unit
 def test_the_stream_is_the_reference_stream() -> None:
     held = VECTORS["stream"]
-    assert held["path"][-1] == text_rule_text(text_reference.COLUMN)
+    assert held["path"][-1] == column_rule_text("text", text_reference.COLUMN)
     label, key = streams().rule_key(held["path"][-1])
     assert label.decode("utf-8") == held["keyLabel"]
     assert [f"{word:016x}" for word in key] == held["key"]
@@ -143,7 +143,7 @@ def test_the_stream_is_the_reference_stream() -> None:
 def test_the_random_source_gives_the_reference_values_call_by_call() -> None:
     held = VECTORS["randomSource"]
     source = TextRandom()
-    source.seat(streams().rule_key(text_rule_text(text_reference.COLUMN))[1], held["row"])
+    source.seat(streams().rule_key(column_rule_text("text", text_reference.COLUMN))[1], held["row"])
     for case in held["calls"]:
         extra = {"k": case["k"]} if "k" in case else {}
         value = getattr(source, case["call"])(*case["args"], **extra)

@@ -44,9 +44,8 @@ def _fresh() -> Iterator[None]:
 
 
 def _refused(match: str) -> None:
-    with pytest.raises(FluxError, match=match) as refused:
+    with pytest.raises(FluxError, match=f"FLX-3423: .*{match}"):
         text_cells.require_faker(PIN)
-    assert refused.value.code.code == "FLX-3423"
 
 
 def test_the_pinned_faker_is_accepted() -> None:
@@ -147,18 +146,17 @@ def test_the_generator_an_embedding_program_uses_keeps_its_own_draws() -> None:
 # --- refusals -------------------------------------------------------------------------------------
 
 
-def _cell_refused(match: str, column: TextColumn = MIXED, length: Any = None) -> None:
-    with pytest.raises(FluxError, match=match) as refused:
-        _written(column, length=length)
-    assert refused.value.code.code == "FLX-3424"
-    assert "'reader'" in str(refused.value) and "'full_name'" in str(refused.value)
+def _cell_refused(row: int, said: str, length: Any = None) -> None:
+    named = f"FLX-3424: .*'reader' column 'full_name' row {row} .*{said}"
+    with pytest.raises(FluxError, match=named):
+        _written(MIXED, length=length)
 
 
 def test_a_value_longer_than_its_column_is_refused_by_row_and_never_cut() -> None:
     values = _written(MIXED)
     longest = max(map(len, values))
     row = next(index for index, value in enumerate(values) if len(value) == longest)
-    _cell_refused(f"row {row} .*{longest} characters.*{longest - 1}", length=longest - 1)
+    _cell_refused(row, f"{longest} characters.*{longest - 1}", length=longest - 1)
     assert _written(MIXED, length=longest) == values
 
 
@@ -176,7 +174,7 @@ def test_a_value_that_is_no_text_is_refused(made: Any, said: str, monkeypatch: A
     from faker.providers.person import Provider
 
     monkeypatch.setattr(Provider, "name", lambda self: made(self.generator))
-    _cell_refused(f"row 0 .*{said}")
+    _cell_refused(0, said)
 
 
 def test_a_value_is_written_in_nfc(monkeypatch: Any) -> None:

@@ -557,14 +557,21 @@ GENERATOR_RULE_PATH_SHAPE = PathShape(
 
 
 @lru_cache(maxsize=1 << 12)
+def column_rule_text(kind: str, column: str) -> str:
+    """``R`` of a rule stream that belongs to one column: the canonical JSON of ``[kind, <column>]``.
+
+    *kind* is ``"dates"`` or ``"text"``: no element a contract or a bundle rule's ``R`` starts with.
+    Kept per column name, since a row's stream asks for it on every row.
+    """
+    return canonical_bytes([kind, _require_name(column, "column")]).decode("utf-8")
+
+
 def dates_rule_text(column: str) -> str:
     """``R`` of a date column that a lifetime's duration or a ``within`` entry sets (ADR 0024 section 6).
 
-    The canonical JSON (KERNEL-SPEC §2) of ``["dates", <column>]``. Its first element is no
-    element a contract or a bundle rule's ``R`` holds. Kept per column name: a row's dates stream
-    asks for it on every row.
+    The canonical JSON (KERNEL-SPEC §2) of ``["dates", <column>]``.
     """
-    return canonical_bytes(["dates", _require_name(column, "column")]).decode("utf-8")
+    return column_rule_text("dates", column)
 
 
 def generator_rule_path(sim_id: str, expose_id: str, row_index: int, rule_text: str) -> SeedPath:

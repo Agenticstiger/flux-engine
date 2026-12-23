@@ -11,6 +11,7 @@ subscriptions fixture, for the shapes it lacks.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
@@ -19,10 +20,8 @@ from typing import Any, Dict, List
 import pytest
 
 from flux_engine.core.errors import FluxError
-from flux_engine.core.kernels import KERNEL_V1, KERNEL_V2
+from flux_engine.core.kernels import KERNEL_V2
 from flux_engine.generator import text_cells
-from flux_engine.seam.emit import seam_digests
-from flux_engine.seam.resolve import load_bundle, resolve_all_emits
 from flux_engine.stages import pipeline
 from flux_engine.stages.apply import load_recorded_plan
 from flux_engine.stages.plan import plan
@@ -38,7 +37,13 @@ from ._same_run import (
 )
 from .test_conditional_links_run import _tables
 from .test_declared_range_replay import recorded_digest
-from .test_identifier_formats_run import PROJECTIONS, Edit, _column, _edited
+from .test_identifier_formats_run import (
+    PROJECTIONS,
+    Edit,
+    _column,
+    _edited,
+    assert_h_moves_and_g_holds,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -164,32 +169,15 @@ def test_a_plan_whose_text_another_table_wrote_is_refused(applied: Any, named: A
         load_recorded_plan(plan_naming(state, layout, "text", named))
 
 
-def _digests(bundle: Path) -> Dict[str, Any]:
-    emits = resolve_all_emits(load_bundle(bundle), simulation_id="sim-library")
-    return {
-        emit.expose_id: seam_digests(
-            emit.contract_document, emit.emit, emit.compile().column_names, emit.extension
-        )
-        for emit in emits
-    }
-
-
 def test_h_moves_with_the_text_of_its_own_emit_and_g_never_does(tmp_path: Path) -> None:
-    listed = _digests(READERS)
-    moved = _digests(
-        _edited(
-            READERS,
-            tmp_path / "moved",
-            simulation=lambda space: space["text"]["columns"]["loan"].update(remark=WORD),
-        )
+    assert_h_moves_and_g_holds(
+        READERS,
+        tmp_path,
+        change=lambda space: space["text"]["columns"]["loan"].update(remark=WORD),
+        remove=lambda space: space.pop("text"),
+        changed={"loan"},
+        listed={"reader", "loan"},
     )
-    unlisted = _digests(
-        _edited(READERS, tmp_path / "none", simulation=lambda space: space.pop("text"))
-    )
-    assert {name for name in listed if listed[name].h != moved[name].h} == {"loan"}
-    assert {name for name in listed if listed[name].h != unlisted[name].h} == {"reader", "loan"}
-    for name in listed:
-        assert listed[name].g == moved[name].g == unlisted[name].g
 
 
 # --- the pin --------------------------------------------------------------------------------------
@@ -323,19 +311,19 @@ def test_validate_refuses_beside_an_emit_whose_rows_follow_from_the_run(tmp_path
     assert "is INT" in checked.stderr
 
 
-def test_kernel_0_1_0_refuses_the_key(tmp_path: Path) -> None:
-    with pytest.raises(FluxError, match="FLX-3105.*declares text, which kernel 0.2.0 generates"):
-        pipeline.execute(READERS, kernel=KERNEL_V1)
-
-
-def test_a_value_too_long_for_its_column_is_refused_by_row_at_plan(tmp_path: Path) -> None:
-    refused = plan(
-        _edited(READERS, tmp_path / "b", _type("varchar(10)")),
-        state_dir=tmp_path / "s",
-        kernel="0.2.0",
-    )
-    assert "FLX-3424" in refused.stderr and "allows 10" in refused.stderr
-    assert "'full_name' row " in refused.stderr
+@pytest.mark.parametrize(
+    ("contract", "kernel", "said"),
+    [
+        (_type("varchar(10)"), "0.2.0", "FLX-3424: .*'full_name' row [0-9]+ .*allows 10"),
+        (None, "0.1.0", "FLX-3105: .*declares text, which kernel 0.2.0 generates"),
+    ],
+    ids=["a value past its column's length", "kernel 0.1.0"],
+)
+def test_plan_alone_refuses(contract: Any, kernel: str, said: str, tmp_path: Path) -> None:
+    bundle = _edited(READERS, tmp_path / "b", contract)
+    assert validate(bundle).success
+    refused = plan(bundle, state_dir=tmp_path / "s", kernel=kernel)
+    assert re.search(said, refused.stderr), refused.stderr
 
 
 def test_locales_take_their_shares(readers: Tables) -> None:

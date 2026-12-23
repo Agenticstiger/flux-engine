@@ -36,12 +36,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 from flux_engine.core import kernel2
-from flux_engine.core.canonical import canonical_bytes, nfc
+from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError, register
 from flux_engine.core.kernel2 import CounterStream, Key
 from flux_engine.core.rng import bernoulli, categorical
 from flux_engine.core.seedtree import FLX_2202, SeedTreeRoot
 from flux_engine.generator.families import is_identifier
+from flux_engine.generator.paths import CellStreams, column_rule_text
 from flux_engine.generator.statistics import ColumnStatistics
 from flux_engine.generator.text_random import TextRandom, TextRefused
 from flux_engine.seam.contract import CompiledColumn, CompiledExpose, LogicalKind
@@ -51,7 +52,6 @@ from flux_engine.seam.text import TEXT_KEY, TextColumn
 if TYPE_CHECKING:
     import numpy as np
 
-    from flux_engine.generator.paths import CellStreams
     from flux_engine.generator.rows import ColumnPlan
 
 __all__ = [
@@ -64,7 +64,6 @@ __all__ = [
     "refuse_text_set_elsewhere",
     "require_faker",
     "text_cell",
-    "text_rule_text",
     "text_values",
     "writer_of",
 ]
@@ -172,12 +171,6 @@ class _Generators(threading.local):
 _GENERATORS = _Generators()
 
 
-@lru_cache(maxsize=1 << 12)
-def text_rule_text(column: str) -> str:
-    """``R`` of a text column: the canonical JSON of ``["text", <column>]``."""
-    return canonical_bytes(["text", nfc(column)]).decode("utf-8")
-
-
 @dataclass(frozen=True)
 class TextWriter:
     """Writes the cells of one text column, each from its row's own stream."""
@@ -225,18 +218,16 @@ class TextWriter:
 
 
 def writer_of(
-    streams: "CellStreams", column: str, text: TextColumn, length: Optional[int]
+    streams: CellStreams, column: str, text: TextColumn, length: Optional[int]
 ) -> TextWriter:
     """The writer of *column*'s cells over a pass's *streams*, its Faker checked."""
     require_faker(text.faker)
-    key = streams.rule_key(text_rule_text(column))[1]
+    key = streams.rule_key(column_rule_text("text", column))[1]
     return TextWriter(streams._expose_id, column, key, text, length)
 
 
-def _streams_of(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str) -> "CellStreams":
+def _streams_of(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str) -> CellStreams:
     """*source* when it is the pass's own streams, or streams over its root, which text needs."""
-    from flux_engine.generator.paths import CellStreams
-
     if isinstance(source, CellStreams):
         return source
     root = getattr(source, "root", None)
@@ -245,7 +236,7 @@ def _streams_of(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str) ->
     return CellStreams(root, sim_id, expose_id)
 
 
-def _writer(plan: "ColumnPlan", streams: "CellStreams") -> TextWriter:
+def _writer(plan: "ColumnPlan", streams: CellStreams) -> TextWriter:
     from flux_engine.generator.plugin import declared_length
 
     assert plan.column.text is not None
@@ -262,7 +253,7 @@ def text_cell(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str, row:
     return _writer(plan, streams).value_at(row)
 
 
-def text_values(plan: "ColumnPlan", streams: "CellStreams", rows: "np.ndarray") -> List[Any]:
+def text_values(plan: "ColumnPlan", streams: CellStreams, rows: "np.ndarray") -> List[Any]:
     """:func:`text_cell` of each of *rows*, the NULL draws as one array."""
     writer = _writer(plan, streams)
     fraction = plan.statistics.null_fraction
@@ -333,5 +324,4 @@ def refuse_text_set_elsewhere(
 def clear_memos() -> None:
     """Forget the checked module and this thread's generators."""
     _checked_module.cache_clear()
-    text_rule_text.cache_clear()
     _GENERATORS.held.clear()

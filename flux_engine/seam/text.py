@@ -37,12 +37,13 @@ import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import ErrorCode, FluxError
 from flux_engine.seam.contract import CompiledExpose
-from flux_engine.seam.identifiers import _named, _share, _share_text
+from flux_engine.seam.identifiers import _named, _share, _share_text, declared_columns
+from flux_engine.seam.scorecard import _normalised
 
 __all__ = [
     "FORMATTERS",
@@ -186,18 +187,6 @@ def _unknown_key(raw: Mapping[Any, Any], known: FrozenSet[str], at: str, code: E
             )
 
 
-def _listed_columns(listed: Any, at: str, code: ErrorCode) -> Dict[str, Any]:
-    if not isinstance(listed, Mapping) or not listed:
-        raise FluxError(code, f"{at} is a mapping of one column or more to their entries")
-    columns: Dict[str, Any] = {}
-    for column, raw in listed.items():
-        name = nfc(str(column))
-        if name in columns:
-            raise FluxError(code, f"{at} lists the column {_named(name)} twice")
-        columns[name] = raw
-    return columns
-
-
 def read_text_block(block: Any, *, emits: FrozenSet[str], where: str, code: ErrorCode) -> TextBlock:
     """A ``text`` block with its emits and columns in NFC, or a refusal (*code*).
 
@@ -215,14 +204,13 @@ def read_text_block(block: Any, *, emits: FrozenSet[str], where: str, code: Erro
     if not isinstance(declared, Mapping) or not declared:
         raise FluxError(code, f"{where}.columns is a mapping of exposeIds to their text columns")
     found: Dict[str, Dict[str, Any]] = {}
-    for emit, listed in declared.items():
-        name = nfc(str(emit))
+    for name, listed in _normalised(declared, f"{where}.columns", code).items():
         at = f"{where}.columns[{_named(name)}]"
         if name not in emits:
             raise FluxError(code, f"{at} names an expose this Simulation does not emit")
-        if name in found:
-            raise FluxError(code, f"{at} is listed twice")
-        found[name] = _listed_columns(listed, at, code)
+        if not isinstance(listed, Mapping) or not listed:
+            raise FluxError(code, f"{at} is a mapping of one column or more to their entries")
+        found[name] = _normalised(listed, at, code)
     return TextBlock(pin, found)
 
 
@@ -259,17 +247,6 @@ def _entry(raw: Any, pin: str, at: str, code: ErrorCode) -> TextColumn:
     return TextColumn(pin, formatter, _locales(raw.get("locales"), formatter, at, code))
 
 
-def _declared_columns(expose: Mapping[str, Any]) -> Dict[str, Mapping[str, Any]]:
-    """Each column a contract's *expose* declares, by its name in NFC."""
-    contract = expose.get("contract")
-    schema = contract.get("schema") if isinstance(contract, Mapping) else None
-    return {
-        nfc(str(column.get("name"))): column
-        for column in (schema if isinstance(schema, Sequence) else ())
-        if isinstance(column, Mapping)
-    }
-
-
 def _refuse_rules(declared: Mapping[str, Any], at: str, code: ErrorCode) -> None:
     """Refuse a column whose contract holds its values to a rule no text cell is checked against."""
     rules = declared.get("validationRules")
@@ -300,7 +277,7 @@ def text_columns_of(
     listed = {} if block is None else block.columns.get(nfc(expose_id), {})
     if block is None or not listed:
         return {}
-    declared = _declared_columns(expose)
+    declared = declared_columns(expose)
     found: Dict[str, TextColumn] = {}
     for column in sorted(listed):
         at = f"{where}.columns[{_named(nfc(expose_id))}][{_named(column)}]"

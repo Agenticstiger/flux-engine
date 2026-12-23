@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 from decimal import Decimal
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, List
 
 import pytest
 
@@ -94,6 +94,10 @@ def test_an_emit_with_no_listed_column_has_none() -> None:
         (lambda block: block["columns"].update(ghost={"a": NAME}), "does not emit"),
         (lambda block: block["columns"].update(reader={}), "one column or more"),
         (lambda block: block["columns"].update(reader=[]), "one column or more"),
+        (
+            lambda block: block["columns"]["reader"].update({"Zo\u00eb": NAME, "Zoe\u0308": NAME}),
+            "two spellings of one name",
+        ),
     ],
 )
 def test_a_block_that_cannot_be_read_is_refused(change: Any, said: str) -> None:
@@ -136,22 +140,16 @@ def test_a_column_the_contract_lacks_or_holds_to_a_rule_is_refused_by_name() -> 
         _columns(NAME, "shelf")
 
 
-class _Counted(Dict[str, str]):
-    """A mapping that counts the items read from it."""
+class _Unread(Dict[str, str]):
+    """A mapping that cannot be walked."""
 
-    read = 0
-
-    def __iter__(self) -> Iterator[str]:
-        for item in super().__iter__():
-            self.read += 1
-            yield item
+    __iter__ = None  # type: ignore[assignment]
 
 
 def test_a_list_of_too_many_locales_is_refused_by_its_length_alone() -> None:
-    locales = _Counted({f"x{number}": "0" for number in range(5_000)})
+    locales = _Unread({f"x{number}": "0" for number in range(5_000)})
     with pytest.raises(FluxError, match="more than the 110 locales"):
         _columns({"formatter": "name", "locales": locales})
-    assert locales.read == 0
 
 
 # --- the table ------------------------------------------------------------------------------------
