@@ -1329,3 +1329,16 @@ refused the pairs by name until it held those cells at zero; it now reads them.
   states that obligation, as it states a noisy history's, whenever a tracked column holds pairs.
 - **What does not change.** A profile with no `structural` pairs writes the bundle it wrote before, and no recorded
   plan moves: the reading is `init`'s alone.
+
+## Amendment of 2026-12-23: a rule on a column the history sets
+
+Section 2 refuses an `activation`, tracked or end column that a rule sets. The `activation` column (`FLX-6210`) and the
+end column (`FLX-6203`) were held to it, and a tracked column was not: a rule on one was accepted and wrote over the
+drawn changes. In a history of 60 entities and 200 versions, a `derive` or a `dependency` that reads only columns an
+entity keeps left the tracked column the same across all 140 changes.
+
+A rule of any form that sets the natural entity, the start, the end, the `activation` column or a tracked column is now
+`FLX-6210` at plan time, not `FLX-3403` (EXPR-SPEC-2 section 8). A tracked column that is also the end column stays
+`FLX-6203`. A rule may read any of them. `init` tracks no column that a rule sets, with a `when` or without, and writes
+no `generates` onto a column the history tracks or ends on. A recorded plan that holds such a rule is run as it was
+made.

@@ -147,7 +147,7 @@ class HistorySource:
     its type. ``set_by_rules`` is the columns a rule, a dependency or a copy sets, which a history
     never tracks, and ``dependents`` those of them a contract ``dependency`` alone sets.
     ``partly_ruled`` is the columns a ``derive`` with a ``when`` or an ``aggregate`` sets, which are
-    in neither: a history may track one, and may not set one itself.
+    in neither: the column is still drawn on the rows the rule leaves, and a history sets none.
     ``window`` is ``timeBounds`` as RFC 3339 text.
     """
 
@@ -1016,7 +1016,7 @@ def _held_back(
     """
     if name in fixed:
         return "the column is a key, or a validity column, which the history sets"
-    if name in source.set_by_rules:
+    if name in source.set_by_rules | source.partly_ruled:
         return "a rule, a dependency or a copy sets the column, so it is carried"
     if _draws_nulls(plan) if keyed else "nullFraction" in plan.declaration:
         return "the column declares a nullFraction, and a change cannot be NULL, so it is carried"
@@ -2207,7 +2207,7 @@ def _read_lifecycle(
     _activation(source, declared, kind, held | source.partly_ruled, lifecycle)
     if "activation" not in declared:
         _ordered_activation(source, kind, held | source.partly_ruled, ends, lifecycle)
-    _end_marker(source, declared, held, lifecycle)
+    _end_marker(source, declared, held | source.partly_ruled, lifecycle)
     if "currentFlag" in declared:
         lifecycle.decline(
             "currentFlag",
@@ -2262,7 +2262,7 @@ def declared_lifecycle_members(
     entities = entry.get("entities")
     counted = isinstance(entities, int) and not isinstance(entities, bool) and entities >= 1
     if "end" not in entry and counted:
-        _end_marker(source, declared, held | tracked, lifecycle)
+        _end_marker(source, declared, held | tracked | source.partly_ruled, lifecycle)
         closed = (
             _derived_closed(source, entry, None, lifecycle)
             if lifecycle.marker is not None

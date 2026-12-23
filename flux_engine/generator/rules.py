@@ -3250,6 +3250,25 @@ def plan_rules(
     return RulePlan(contract_id, target, model, rules, order, placed, rates, asof, pick_copies)
 
 
+def _set_by_history(
+    entry: HistoryEntry, expose: Mapping[str, Any], keys: Optional[ExposeKeys]
+) -> Dict[str, str]:
+    """The columns *entry* gives their values, by its layout or its changes, each with its role.
+
+    A tracked column that is also the entry's end column is not here: a rule on an end column is
+    ``FLX-6203``, which says what to change (:mod:`flux_engine.generator.relations`).
+    """
+    ends = window_ends(expose.get("semantics"))
+    natural = [e.column for e in keys.entities if e.kind == "natural"] if keys else []
+    laid_out = columns_set(natural, ends.get("start"), ends.get("end"), entry.activation)
+    end = nfc(entry.end.column) if entry.end is not None and entry.end.column is not None else None
+    tracked = {nfc(item.column) for item in entry.tracked} - {end}
+    return {
+        **dict.fromkeys(tracked, "a tracked column"),
+        **{column: f"the {role}" for column, role in laid_out.items()},
+    }
+
+
 def _refuse_history_columns(
     determining: Sequence[PlannedRule],
     history: Sequence[HistoryEntry],
@@ -3259,22 +3278,21 @@ def _refuse_history_columns(
 ) -> None:
     """``FLX-6210`` for a rule that sets a column the emit's history sets (EXPR-SPEC-2 section 8).
 
-    The rule would write over the history's own value: two entities would share a key, or a version
-    would end before it starts. A recorded plan that holds such a rule runs as it was made.
+    The rule would write over the history's own value: two entities would share a key, a version
+    would end before it starts, or a change would change nothing. A recorded plan that holds such a
+    rule runs as it was made.
     """
-    ends = window_ends(expose.get("semantics"))
-    natural = [e.column for e in keys.entities if e.kind == "natural"] if keys else []
     for entry in history:
-        sets = columns_set(natural, ends.get("start"), ends.get("end"), entry.activation)
+        sets = _set_by_history(entry, expose, keys)
         for rule in determining:
-            for column in rule.determines:
-                if column in sets:
-                    raise Expr2Error(
-                        FLX_6210,
-                        f"{where}: rule {rule.id!r} determines {column!r}, the {sets[column]} of "
-                        "the emit's history, which sets the column itself; let the rule read the "
-                        "column and determine one the history does not set",
-                    )
+            column = next((name for name in rule.determines if name in sets), None)
+            if column is not None:
+                raise Expr2Error(
+                    FLX_6210,
+                    f"{where}: rule {rule.id!r} determines {column!r}, {sets[column]} of the "
+                    "emit's history, which sets the column itself; let the rule read the column "
+                    "and determine one the history does not set",
+                )
 
 
 def _held_by_layout(

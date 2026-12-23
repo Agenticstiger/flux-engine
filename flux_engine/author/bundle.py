@@ -3988,13 +3988,7 @@ def _declared_exempt(
         exempt.update(key)
     if isinstance(entry.get("activation"), str):
         exempt.add(str(entry["activation"]))
-    listed = entry.get("tracked")
-    for tracked in listed if isinstance(listed, list) else ():
-        if isinstance(tracked, Mapping) and isinstance(tracked.get("column"), str):
-            exempt.add(str(tracked["column"]))
-    end = entry.get("end")
-    if isinstance(end, Mapping) and isinstance(end.get("column"), str):
-        exempt.add(str(end["column"]))
+    exempt.update(_columns_drawn(entry))
     parent = entry.get("parent")
     if isinstance(parent, Mapping):
         for relationship in held.relationships:
@@ -4003,6 +3997,23 @@ def _declared_exempt(
     return (
         frozenset(exempt) | frozenset(expose.derives) | frozenset(expose.copies) | expose.dependents
     )
+
+
+def _columns_drawn(entry: Mapping[str, Any]) -> Dict[str, str]:
+    """The tracked columns and the end column of a history *entry*, each with its role.
+
+    An entry of ``--history`` is a person's and is not checked yet, so a member of another shape
+    names no column here and is left to the plan's own refusal.
+    """
+    listed, end = entry.get("tracked"), entry.get("end")
+    found = {
+        str(item["column"]): "tracked column"
+        for item in (listed if isinstance(listed, list) else ())
+        if isinstance(item, Mapping) and isinstance(item.get("column"), str)
+    }
+    if isinstance(end, Mapping) and isinstance(end.get("column"), str):
+        found.setdefault(str(end["column"]), "end column")
+    return found
 
 
 def _ended_status(expose: AuthoredExpose, entry: Mapping[str, Any]) -> None:
@@ -6452,7 +6463,11 @@ def _identifiers_of(
 def _set_by_histories(
     planned: _Planned, entries: Sequence[Mapping[str, Any]]
 ) -> Dict[str, Dict[str, str]]:
-    """The columns each history of *entries* sets, by its emit, with the role of each."""
+    """The columns each history of *entries* sets, by its emit, with the role of each.
+
+    A rule on any of them is refused: on what the history lays out or tracks with ``FLX-6210``, on
+    its end column with ``FLX-6203``.
+    """
     if planned.keys is None:
         return {}
     index = {expose.expose_id: expose.index for expose in planned.authored}
@@ -6466,6 +6481,8 @@ def _set_by_histories(
             ends.get("end"),
             entry.get("activation"),
         )
+        for column, role in _columns_drawn(entry).items():
+            found[emit].setdefault(nfc(column), role)
     return found
 
 

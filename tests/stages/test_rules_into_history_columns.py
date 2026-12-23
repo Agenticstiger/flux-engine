@@ -12,6 +12,7 @@ reach it, which make the entity a key that is refused already.
 
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 from dataclasses import replace
@@ -63,6 +64,17 @@ def _flux_derive(column: str) -> Edit:
     return edit
 
 
+def _tracked(edit: Edit) -> Edit:
+    """*edit* on the history with ``firmware`` tracked, each change moving it to the next level."""
+
+    def both(exposes: Exposes, settings: Dict[str, Any]) -> None:
+        rows = {"v1": {"v2": "1"}, "v2": {"v3": "1"}, "v3": {"v1": "1"}}
+        settings["history"][0]["tracked"] = [{"column": "firmware", "transitions": rows}]
+        edit(exposes, settings)
+
+    return both
+
+
 def _generated_end(exposes: Exposes, settings: Dict[str, Any]) -> None:
     rule = {"id": "ruled", "check": "valid_to >= valid_from"}
     exposes["device_version"]["contract"]["invariants"] = [rule]
@@ -111,6 +123,18 @@ def _backwards(state: Path) -> int:
     """How many versions end on the day they start or before it."""
     rows = _rows(state, "device_version")
     return sum(1 for row in rows if row["valid_to"] and row["valid_to"] <= row["valid_from"])
+
+
+def _still(state: Path) -> int:
+    """How many changes between two versions of an entity leave ``firmware`` as it was."""
+    rows = sorted(
+        _rows(state, "device_version"), key=lambda row: (row["device_id"], row["valid_from"])
+    )
+    return sum(
+        1
+        for before, after in itertools.pairwise(rows)
+        if before["device_id"] == after["device_id"] and before["firmware"] == after["firmware"]
+    )
 
 
 def _unrefused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,6 +218,77 @@ def test_a_check_that_only_states_something_of_the_columns_is_counted_as_before(
     assert _rows(tmp_path / "state", "device_version") == _rows(
         tmp_path / "before", "device_version"
     )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        _onto("firmware", "installed_on"),
+        {
+            "id": "ruled",
+            "derive": "firmware",
+            "expr": "CASE WHEN site_id > 25 THEN 'v1' ELSE 'v2' END",
+        },
+        {"id": "ruled", "derive": "firmware", "expr": "'v1'", "when": "site_id > 25"},
+    ],
+    ids=["dependency", "derive", "derive-when"],
+)
+def test_a_rule_on_a_tracked_column_is_refused_and_a_recorded_plan_replays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule: Dict[str, Any]
+) -> None:
+    (tmp_path / "control").mkdir()
+    control = _bundle(tmp_path / "control", _tracked(_nothing))
+    drawn = run(control, state_dir=tmp_path / "drawn", profile=PROFILE)
+    assert drawn.success, drawn.stderr
+    bundle, state = _bundle(tmp_path, _tracked(_contract_rule(rule))), tmp_path / "state"
+    refused = run(bundle, state_dir=tmp_path / "new", profile=PROFILE)
+    assert refused.error_code == validate(bundle).error_code == "FLX-6210"
+    assert "determines 'firmware', a tracked column of the emit's history" in (refused.stderr or "")
+    with monkeypatch.context() as patched:
+        _unrefused(patched)
+        made = run(bundle, state_dir=state, profile=PROFILE)
+    assert made.success, made.stderr
+    assert _still(state) > _still(tmp_path / "drawn"), "what the refusal is for"
+    run_id = made.artifacts["plan"]["run_id"]
+    receipt = json.loads(RunLayout.for_state_dir(state, run_id).receipt_path.read_text())
+    again = replay(bundle, run_id=run_id, assert_digest=receipt["runDigest"], state_dir=state)
+    assert again.success, again.stderr
+
+
+def test_a_rule_on_a_tracked_end_column_keeps_the_refusal_that_names_the_end(
+    tmp_path: Path,
+) -> None:
+    """To stop tracking the column would not help: a rule on the end column is refused as well."""
+
+    def ended(exposes: Exposes, settings: Dict[str, Any]) -> None:
+        settings["history"][0]["tracked"] = [
+            {
+                "column": "firmware",
+                "initial": {"levels": ["v1", "v2"], "levelWeights": ["1", "1"]},
+                "transitions": {"v1": {"v2": "1"}, "v2": {"v1": "1"}},
+            }
+        ]
+        settings["history"][0]["end"] = {
+            "mode": "closeLast",
+            "share": "0.2",
+            "column": "firmware",
+            "value": "v3",
+        }
+        _contract_rule(_onto("firmware", "installed_on"))(exposes, settings)
+
+    refused = run(_bundle(tmp_path, ended), state_dir=tmp_path / "s", profile=PROFILE)
+    assert refused.error_code == "FLX-6203", refused.stderr
+    assert "sets it as its end column" in (refused.stderr or "")
+
+
+def test_a_rule_that_reads_a_tracked_column_is_taken(tmp_path: Path) -> None:
+    rule = {
+        "id": "ruled",
+        "derive": "status",
+        "expr": "CASE WHEN firmware = 'v1' THEN 'active' ELSE 'retired' END",
+    }
+    bundle = _bundle(tmp_path, _tracked(_contract_rule(rule)))
+    assert validate(bundle).success
 
 
 @pytest.mark.parametrize(

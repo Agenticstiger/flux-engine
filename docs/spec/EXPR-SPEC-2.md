@@ -662,7 +662,7 @@ statistic (ADR 0023 section 5).
     or names a column that does not exist, and a column on both sides are refused as the RFC refuses them.
   - **A column a history sets.** A rule of any form (a dependency, a contract or FLUX-side `derive`, a check with
     `generates`, a copy the run makes) that determines a column the emit's history sets is `FLX-6210`: the natural entity, the start
-    and the end of the validity window, and the entry's `activation` column. The history lays these out itself, so
+    and the end of the validity window, the entry's `activation` column and its tracked columns. The history lays these out itself, so
     the rule is a second source for them, which could give two entities one key or end a version before it starts. A rule
     that this section or §10 refuses for another reason keeps that code. A check that generates nothing
     states something about such a column and is read and counted as on any other. A recorded plan that holds such a

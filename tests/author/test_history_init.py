@@ -546,6 +546,19 @@ def test_a_rule_on_a_column_the_history_sets_leaves_that_expose_without_one(
     assert f"a rule of the contract determines {column!r}" in state["note"]
 
 
+def test_a_column_that_a_derive_with_a_when_sets_is_carried_and_not_tracked(
+    tmp_path: Path,
+) -> None:
+    """The plan refuses a rule on a tracked column, so init does not track one."""
+    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    rule = {"id": "ruled", "derive": "tier", "expr": "'pro'", "when": "channel = 'app'"}
+    contract["exposes"][1]["contract"]["invariants"] = [rule]
+    result = _init(tmp_path, _profile(), yaml.safe_dump(contract, sort_keys=False))
+    (entry,) = _entries(tmp_path)
+    assert "tier" not in [item["column"] for item in entry.get("tracked", [])]
+    assert "a rule, a dependency or a copy sets the column" in json.dumps(_states(result))
+
+
 def _with_opening_dates() -> str:
     """The contract with a check that bounds a version's start by the day its account was opened."""
     contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
@@ -593,6 +606,60 @@ def test_a_joined_statistic_never_draws_a_column_the_history_sets(
     state = _states(result)["/relationships/0/expressions/0/statistics/0"]
     assert state["state"] == "unused"
     assert "sets column 'valid_from' itself, as its validity start" in state["note"]
+
+
+def test_a_joined_statistic_never_draws_a_column_the_history_tracks(tmp_path: Path) -> None:
+    """A check that bounds a tracked number of seats by the account's limit is no reason to draw it."""
+    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    account, versions = (contract["exposes"][place]["contract"] for place in (0, 1))
+    account["schema"].append({"name": "seat_limit", "type": "INT", "required": True})
+    versions["schema"].append({"name": "seats", "type": "INT", "required": True})
+    versions["invariants"] = [
+        {
+            "id": "seats_within",
+            "check": "seats >= 1 AND seats <= account.seat_limit",
+            "mustBeLessOrEqualTo": 10,
+            "unit": "percent",
+        }
+    ]
+    profile, seats = _profile(), ["1", "2", "3"]
+    tables = profile["tables"]
+    tables["account"]["columns"]["seat_limit"] = {
+        "domain": "number",
+        "metrics": _metrics("3", "9", 1000),
+    }
+    tables["plan_version"]["columns"]["seats"] = {
+        "domain": "category",
+        "statistics": [_levels(seats, [1000, 600, 250], 1850)],
+    }
+    # A column of numbers has levels to track once another column's statistic is grouped by it.
+    by_seats = _bins(["1", "1000", "1850"], [50, 50], 100)
+    by_seats["groupBy"] = "seats"
+    by_seats["groups"] = [
+        {"group": seat, "k": 100, "binCounts": [50, 50], "status": "F"} for seat in seats
+    ]
+    tables["plan_version"]["columns"]["version_id"]["statistics"] = [by_seats]
+    history = tables["plan_version"]["history"]
+    history["columns"]["seats"] = {
+        "initial": _levels(seats, [500, 350, 150], 1000),
+        "transitions": _transitions(
+            "seats", seats, {"1": [0, 300, 100], "2": [100, 0, 200], "3": [40, 60, 0]}
+        ),
+    }
+    history["reasons"] = _levels(["channel", "seats", "several", "tier"], [0, 300, 50, 500], 850)
+    profile = _with_a_joined_difference(profile)
+    del profile["tables"]["account"]["columns"]["opened_on"]
+    profile["relationships"][0]["expressions"] = [
+        _histogram("seats", "seat_limit", ["-8", "-4", "-1", "0"], [300, 500, 400])
+    ]
+    result = _init(tmp_path, profile, yaml.safe_dump(contract, sort_keys=False))
+    assert result.exit_code == 0, result.stderr
+    (entry,) = _entries(tmp_path)
+    assert {item["column"] for item in entry["tracked"]} >= {"seats", "tier"}
+    assert "invariants" not in _namespace(tmp_path)["emits"]["plan_version"]
+    state = _states(result)["/relationships/0/expressions/0/statistics/0"]
+    assert state["state"] == "unused"
+    assert "sets column 'seats' itself, as its tracked column" in state["note"]
 
 
 def test_the_same_statistic_draws_the_column_where_no_history_sets_it() -> None:
