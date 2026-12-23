@@ -221,3 +221,17 @@ def test_a_bundle_without_the_key_has_no_hidden_emit(tmp_path: Path) -> None:
     plain = pipeline.execute(hidden_bundle(tmp_path, hidden=False), kernel=KERNEL_V2)
     assert plain.hidden_emits == ()
     assert [e.resolved.expose_id for e in plain.emits] == ["customer", "account"]
+
+
+@pytest.mark.integration
+def test_a_run_given_a_state_document_for_a_hidden_table_plans_nothing(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run writes no stream of it, so it is refused as a table the run does not emit."""
+    state = tmp_path / "state"
+    argv = ["run", str(bundle), "--verify", "--state-dir", str(state)]
+    argv += ["--boundary-state", f"customer={tmp_path / 'missing.json'}"]
+    assert main(argv) == 2
+    err = capsys.readouterr().err
+    assert "FLX-2111" in err and "this run emits account" in err
+    assert not state.exists()

@@ -193,10 +193,12 @@ FLX_5046: ErrorCode = register(
     "fluxsim boundary commit); because it answers for another table, or its statistic, its "
     "record count or its column commitments are not those the consumer's own declarations give; "
     "because --trust-owner-key was given and the document is not signed, or its signature does not "
-    "verify against that key; or because this state directory has already seen a later state "
+    "verify against that key; because nothing would be compared with it, since its table declares no "
+    "fidelity block or the run was asked neither to verify nor to ship; "
+    "or because this state directory has already seen a later state "
     "of the same table signed by the same key, or another document for the same state. The "
-    "message names the document and the place, never a value from it. Ask the owner for the "
-    "current document, signed with the key you trust.",
+    "message names the document and the place, never a value from it. When the document itself was "
+    "refused, ask the owner for the current one, signed with the key you trust.",
 )
 
 FLX_8001: ErrorCode = register(

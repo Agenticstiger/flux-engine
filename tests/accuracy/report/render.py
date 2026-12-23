@@ -57,8 +57,8 @@ NOT_TESTED: Tuple[str, ...] = (
     "given a categorical. Nothing here claims joint fidelity beyond the declared links.",
     "**Privacy and re-identification resistance.** S is aggregate by "
     "construction. Its privacy properties are outside this program.",
-    "**The agentic tier and the stochastic sweep executor.** Neither is built; "
-    "the engine refuses both, and the main suite tests those refusals.",
+    "**The agentic tier and the stochastic sweep executor.** The first is "
+    "in no release and the second is not built; the engine refuses both, and the main suite tests those refusals.",
     "**Real data.** Every record set here is synthetic, drawn from stated "
     "parameters (ADR 0003). A fit to an owner's real committed state is "
     "measured only by that owner's own fidelity check.",
