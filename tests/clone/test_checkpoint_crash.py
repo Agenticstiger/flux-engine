@@ -21,8 +21,9 @@ import random
 import signal
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
-from typing import Any, Set
+from typing import Any, List, Set
 
 import pytest
 
@@ -37,6 +38,13 @@ pytestmark = [
     pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs SIGKILL"),
 ]
 
+#: The random kills of one test, and the fsyncs they are drawn from. The child makes START fsyncs
+#: before it writes a tick, then 18 for each of its four ticks with the checkpoint after it, and one
+#: at the end. One kill in nine is drawn from the start and the others from the ticks. ``_reach``
+#: says where they land.
+TRIALS = range(90)
+START, FSYNCS = 46, 118
+
 #: The child: resume the clone four ticks with a checkpoint after each, and die at one point.
 _CHILD = r"""
 import json, os, signal, sys
@@ -45,6 +53,8 @@ from pathlib import Path
 args = json.loads(sys.argv[1])
 point, nth = args["point"], args["nth"]
 seen = [0]
+tick = [0]  # how many ticks the child has begun to write
+places = []  # for each fsync, that number
 
 
 def maybe_die():
@@ -57,10 +67,13 @@ from flux_engine import safeio
 from flux_engine.clone import checkpoint as checkpoint_mod
 from flux_engine.clone import directory as directory_mod
 from flux_engine.clone import resume_clone
+from flux_engine.clone import run as run_mod
 from flux_engine.store import blobs as blobs_mod
 from flux_engine.store.media import NDJSON_GZIP, RECORD_JSON
 
 checkpoint_mod.EVERY_TICKS = 1
+# live.json is not refreshed by the clock, so a slow machine makes the same fsyncs as a fast one.
+run_mod._PUBLISH_SECONDS = float("inf")
 real_write_blob = blobs_mod.write_blob
 real_replace = os.replace
 real_prune = blobs_mod.prune_blobs
@@ -121,19 +134,29 @@ elif point == "fsync":
 
     def fsync(descriptor):
         real_fsync(descriptor)
+        places.append(tick[0])
         maybe_die()
 
     def sync_file(descriptor, *, to_drive=False):
         real_sync(descriptor, to_drive=to_drive)
         if to_drive and safeio._F_FULLFSYNC is not None:
+            places.append(tick[0])
             maybe_die()  # a flush to the drive that did not go through os.fsync
 
+    real_tick = directory_mod.CloneDirectory.write_tick
+
+    def write_tick(self, *args, **kwargs):
+        tick[0] += 1
+        return real_tick(self, *args, **kwargs)
+
+    directory_mod.CloneDirectory.write_tick = write_tick
     os.fsync = fsync
     safeio.sync_file = sync_file
 else:
     raise SystemExit("unknown point " + point)
 
 resume_clone(args["clone"], ticks=4)
+print(json.dumps(places))
 """
 
 
@@ -166,7 +189,8 @@ def _cited(clone: Path) -> Set[str]:
     return cited
 
 
-def _trial(recorded: Recorded, honest: str, where: Path, point: str, nth: int) -> None:
+def _trial(recorded: Recorded, honest: str, where: Path, point: str, nth: int) -> int:
+    """Kill a child at the *nth* visit to *point*, resume, and return the tick it had committed."""
     clone = where / "c"
     start_clone(
         recorded.bundle,
@@ -193,6 +217,47 @@ def _trial(recorded: Recorded, honest: str, where: Path, point: str, nth: int) -
     assert set(os.listdir(clone / "checkpoints" / "blobs" / "sha256")) == _cited(clone)
     with CloneDirectory.open(clone) as reader:
         assert reader.check() == honest
+    return committed
+
+
+def _drawn(seed: int, trial: int) -> int:
+    """The fsync that random kill *trial* lands on: the same one on every run."""
+    draw = random.Random(seed + trial)
+    return draw.randint(1, START) if trial % 9 == 0 else draw.randint(START + 1, FSYNCS)
+
+
+def _unkilled(recorded: Recorded, where: Path, point: str) -> List[int]:
+    """Run the child to its end; for ``fsync``, how many ticks it had begun to write at each one."""
+    clone = where / "c"
+    start_clone(
+        recorded.bundle, run_id=recorded.run_id, state_dir=recorded.state, clone_dir=clone, ticks=3
+    )
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _CHILD,
+            json.dumps({"clone": str(clone), "point": point, "nth": 10_000}),
+        ],
+        capture_output=True,
+        timeout=600,
+        env={**os.environ, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"},
+    )
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-2000:]
+    return list(json.loads(done.stdout.splitlines()[-1]))
+
+
+def _reach(recorded: Recorded, where: Path, seed: int) -> None:
+    """Hold the random kills of *seed* to their aim: 70 of 90 in the ticks, and 10 in each tick.
+
+    A change that adds fsyncs to the start, or takes some from the ticks, moves the kills. When it
+    moves too many out of the ticks this fails, and START and FSYNCS need their new values.
+    """
+    places = _unkilled(recorded, where, "fsync")
+    assert len(places) >= FSYNCS
+    found = Counter(places[_drawn(seed, trial) - 1] for trial in TRIALS)
+    assert sum(found.values()) - found[0] >= 70, found
+    assert all(found[tick] >= 10 for tick in (1, 2, 3, 4)), found
 
 
 @pytest.mark.parametrize(
@@ -217,34 +282,23 @@ def test_a_kill_at_each_write_point_resumes_to_the_uninterrupted_head(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("trial", range(90))
+@pytest.mark.parametrize("trial", TRIALS)
 def test_a_kill_at_a_random_fsync_resumes_to_the_uninterrupted_head(
     recorded: Recorded, honest: str, tmp_path: Path, trial: int
 ) -> None:
     # Seeded: the same trials on every run, with the ten fixed points a hundred kills (ADR 0043's
-    # row C10). Four ticks and four checkpoints sync well over 40 times.
-    nth = random.Random(4300 + trial).randint(1, 40)
-    _trial(recorded, honest, tmp_path, "fsync", nth)
+    # row C10).
+    _trial(recorded, honest, tmp_path, "fsync", _drawn(4300, trial))
+
+
+def test_the_random_kills_reach_every_tick(recorded: Recorded, tmp_path: Path) -> None:
+    _reach(recorded, tmp_path, 4300)
 
 
 def test_the_child_resumes_whole_when_nothing_kills_it(
     recorded: Recorded, honest: str, tmp_path: Path
 ) -> None:
     # The harness itself: a point past every write lets the child finish, so a trial's kill is real.
-    clone = tmp_path / "c"
-    start_clone(
-        recorded.bundle, run_id=recorded.run_id, state_dir=recorded.state, clone_dir=clone, ticks=3
-    )
-    done = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            _CHILD,
-            json.dumps({"clone": str(clone), "point": "body", "nth": 10_000}),
-        ],
-        capture_output=True,
-        timeout=600,
-    )
-    assert done.returncode == 0, done.stderr.decode(errors="replace")[-2000:]
-    report: Any = resume_clone(clone, ticks=5)
+    _unkilled(recorded, tmp_path, "body")
+    report: Any = resume_clone(tmp_path / "c", ticks=5)
     assert report.head == honest and report.resumed_from == 7

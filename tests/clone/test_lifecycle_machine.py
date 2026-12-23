@@ -44,7 +44,7 @@ from hypothesis.stateful import (
 from flux_engine.clone import clone_status, resume_clone, start_clone
 from flux_engine.clone.directory import CloneDirectory
 from tests.clone._recorded import Recorded, build
-from tests.clone.test_checkpoint_crash import _CHILD, _cited
+from tests.clone.test_checkpoint_crash import _CHILD, FSYNCS, START, _cited
 from tests.clone.test_run import FakeClock
 
 pytestmark = [
@@ -161,8 +161,10 @@ class Lifecycle(RuleBasedStateMachine):
         self._kill(*where)
 
     @precondition(lambda self: self.tick + CHILD_TICKS <= LAST)
-    @rule(nth=st.integers(1, 40))
+    @rule(nth=st.integers(START + 1, FSYNCS))
     def kill_at_an_fsync(self, nth: int) -> None:
+        # In a tick or its checkpoint: past the child's start, where the crash test kills too. That
+        # test also holds the two bounds to where the child's ticks are.
         self._kill("fsync", nth)
 
     def _kill(self, point: str, nth: int) -> None:
