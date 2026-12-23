@@ -13,10 +13,11 @@ column is declared in ``fidelity.columns`` under the same ``<relationship>.<colu
 with its ``support``, and the profile publishes the expected statistic as a ``groupByLink``
 (PROFILE-SPEC.md section 3).
 
-A target with a history holds one row for each version of an entity, all with one key. A link with an
-``asOf`` entry reads the version valid on the child row's date, by the join the rules are checked with
-(ADR 0017 section 8), and a row that reaches no version has no group. Without an entry nothing says
-which version is meant, so a column that differs between the versions of an entity is refused.
+A target with a history holds one row for each version of an entity, all with one key. A column that
+is the same on every version of each entity is read by the key alone, whatever the date. One that
+differs is read in the version valid on the child row's date, where the link has an ``asOf`` entry, by
+the join the rules are checked with (ADR 0017 section 8), and a row that reaches no version has no
+group. Without an entry nothing says which version is meant, and such a column is refused.
 
 Nothing here is random and nothing keeps state: the joined column is a function of the two
 emits' rows.
@@ -48,14 +49,15 @@ ParentRows = Callable[[str], Tuple[Any, Optional[Tuple[str, str]]]]
 class LinkVersions:
     """What says which version of a linked row the links of one emit read.
 
-    *asof* are the emit's as-of entries by relationship, *histories* the history of each target that declares one,
-    and *versioned* the targets whose contract declares a validity window.
+    *asof* are the emit's as-of entries by relationship, *history_of* reads the history the run
+    recorded for a target, asked only where a version is needed, and *versioned* is the targets whose
+    contract declares a validity window.
     """
 
     contract: Mapping[str, Any]
     expose_id: str
     asof: Mapping[str, AsOfEntry] = field(default_factory=dict)
-    histories: Tuple[HistoryEntry, ...] = ()
+    history_of: Callable[[str], Sequence[HistoryEntry]] = lambda _parent: ()
     versioned: FrozenSet[str] = frozenset()
 
 
@@ -105,21 +107,25 @@ def _cells(rows: Any, names: Sequence[str]) -> List[Tuple[Any, ...]]:
     return [tuple(row[name] for name in names) for row in rows]
 
 
-def _as_of(
-    name: str,
-    entry: AsOfEntry,
-    grouping: LinkGrouping,
-    versions: LinkVersions,
-    rows: Any,
-    found: Any,
-) -> List[Any]:
-    """The value of *grouping*'s column in the version each row of *rows* reads through *entry*."""
+def _versions_read(
+    name: str, grouping: LinkGrouping, versions: LinkVersions, rows: Any, found: Any
+) -> List[Optional[int]]:
+    """For each row of *rows*, the index in *found* of the version the link of *name* reads."""
     from flux_engine.concordance.history_checks import versions_read
     from flux_engine.concordance.rule_shares import stored_rows_of
     from flux_engine.generator.rules import model_from_contract
 
     parent = grouping.parent_table
-    if not any(history.emit == parent for history in versions.histories):
+    entry = versions.asof.get(name.partition(".")[0])
+    if entry is None:
+        raise FluxError(
+            FLX_8001,
+            f"{parent!r} holds versions, and {grouping.column!r} differs between those of one "
+            f"entity; declare an asOf entry for the link of {name!r}, which says the version a row "
+            "reads",
+        )
+    histories = versions.history_of(parent)
+    if not histories:
         raise FluxError(
             FLX_8001,
             f"the link {name!r} reads {parent!r} as of a date, and the run records no history of it",
@@ -138,25 +144,41 @@ def _as_of(
             f"the rows the link {name!r} joins cannot be read as the contract types them "
             f"({type(error).__name__})",
         ) from error
-    values = _cells(found, (grouping.column,))
-    read = versions_read(model, entry, tables, versions.histories)
-    return [None if index is None else values[index][0] for index in read]
+    return versions_read(model, entry, tables, histories)
 
 
 def _by_key(
-    name: str, grouping: LinkGrouping, varies: bool, keys: Sequence[Any], values: Sequence[Any]
-) -> Dict[Tuple[Any, ...], Any]:
-    """Each key of the target with its value, which must be one where the key *varies* by version."""
+    keys: Sequence[Tuple[Any, ...]], values: Sequence[Tuple[Any, ...]]
+) -> Tuple[Dict[Tuple[Any, ...], Any], bool]:
+    """The first value of each key of the target, and whether some key holds more than one."""
     index: Dict[Tuple[Any, ...], Any] = {}
+    differs = False
     for key, (value,) in zip(keys, values, strict=True):
-        if index.setdefault(key, value) != value and varies:
-            raise FluxError(
-                FLX_8001,
-                f"{grouping.parent_table!r} holds versions, and {grouping.column!r} differs "
-                f"between those of one entity; declare an asOf entry for the link of {name!r}, "
-                "which says the version a row reads",
-            )
-    return index
+        if None not in key and index.setdefault(key, value) != value:
+            differs = True
+    return index, differs
+
+
+def _link_cells(
+    name: str, grouping: LinkGrouping, parents: ParentRows, rows: Any
+) -> Tuple[Any, List[Tuple[Any, ...]], List[Tuple[Any, ...]], List[Tuple[Any, ...]]]:
+    """The target's rows, their keys and their values of the grouping's column, and the keys *rows* hold."""
+    found, problem = parents(grouping.parent_table)
+    if problem is not None:
+        raise FluxError(
+            FLX_8001, f"the rows of {grouping.parent_table!r} cannot be read: {problem[1]}"
+        )
+    try:
+        return (
+            found,
+            _cells(found, grouping.parent_columns),
+            _cells(found, (grouping.column,)),
+            _cells(rows, grouping.child_columns),
+        )
+    except (KeyError, ValueError) as error:
+        raise FluxError(
+            FLX_8001, f"a column of the link {name!r} is not among the emitted columns"
+        ) from error
 
 
 def join_linked_columns(
@@ -175,27 +197,17 @@ def join_linked_columns(
         return rows
     names = sorted(groupings)
     added: List[List[Any]] = []
+    read: Dict[str, List[Optional[int]]] = {}
     for name in names:
         grouping = groupings[name]
-        found, problem = parents(grouping.parent_table)
-        if problem is not None:
-            raise FluxError(
-                FLX_8001, f"the rows of {grouping.parent_table!r} cannot be read: {problem[1]}"
-            )
-        try:
-            keys = _cells(found, grouping.parent_columns)
-            values = _cells(found, (grouping.column,))
-            own = _cells(rows, grouping.child_columns)
-        except (KeyError, ValueError) as error:
-            raise FluxError(
-                FLX_8001, f"a column of the link {name!r} is not among the emitted columns"
-            ) from error
-        entry = None if versions is None else versions.asof.get(name.partition(".")[0])
-        if versions is not None and entry is not None:
-            added.append(_as_of(name, entry, grouping, versions, rows, found))
+        found, keys, values, own = _link_cells(name, grouping, parents, rows)
+        index, versions_differ = _by_key(keys, values)
+        if versions_differ and versions is not None and grouping.parent_table in versions.versioned:
+            link = name.partition(".")[0]
+            if link not in read:
+                read[link] = _versions_read(name, grouping, versions, rows, found)
+            added.append([None if at is None else values[at][0] for at in read[link]])
             continue
-        varies = versions is not None and grouping.parent_table in versions.versioned
-        index = _by_key(name, grouping, varies, keys, values)
         added.append([None if None in key else index.get(key) for key in own])
     extras = list(zip(*added, strict=True))
     if isinstance(rows, DecodedRows):

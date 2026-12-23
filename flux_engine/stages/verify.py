@@ -1471,13 +1471,14 @@ def _link_versions(
 ) -> "LinkVersions":
     """Which version of its linked rows *expose_id* reads, from what the run recorded of each emit.
 
-    Raises ``FLX-8001`` when the record of a linked emit that declares versions cannot be read.
+    Raises ``FLX-8001`` when the emit's record cannot be read. A linked emit's is read only where a
+    version of its rows is needed, and refused then in the same way.
     """
     from flux_engine.concordance.compiler import EXTENSION_TRANSPORT_KEY
     from flux_engine.concordance.errors import FLX_8001
     from flux_engine.concordance.linked import LinkVersions, linked_parents
     from flux_engine.seam.asof import asof_entries_of
-    from flux_engine.seam.history import history_entries_of
+    from flux_engine.seam.history import HistoryEntry, history_entries_of
     from flux_engine.seam.keys import compile_keys
 
     def recorded(emit: str) -> Mapping[str, Any]:
@@ -1494,17 +1495,16 @@ def _link_versions(
     own = recorded(expose_id)
     asof = {entry.relationship: entry for entry in asof_entries_of(own["extension"], expose_id)}
     keys = compile_keys(own["contract"])
-    parents = linked_parents(links)
     versioned = frozenset(
-        parent for parent in parents if keys is not None and keys.expose(parent).versioned
+        parent
+        for parent in linked_parents(links)
+        if keys is not None and keys.expose(parent).versioned
     )
-    read = asof.keys() & {name.partition(".")[0] for name in links}
-    histories = tuple(
-        entry
-        for parent in (sorted(versioned) if read else ())
-        for entry in history_entries_of(recorded(parent)["extension"], parent)
-    )
-    return LinkVersions(own["contract"], expose_id, asof, histories, versioned)
+
+    def history_of(parent: str) -> Tuple[HistoryEntry, ...]:
+        return history_entries_of(recorded(parent)["extension"], parent)
+
+    return LinkVersions(own["contract"], expose_id, asof, history_of, versioned)
 
 
 def evaluate_profile_rows(

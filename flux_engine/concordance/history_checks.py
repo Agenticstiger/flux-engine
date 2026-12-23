@@ -43,6 +43,7 @@ from flux_engine.seam.history import HistoryEntry
 
 __all__ = [
     "AsOfRows",
+    "crosses_as_of",
     "rows_as_of",
     "versions_read",
     "ENDED_IS_LAST",
@@ -518,6 +519,22 @@ def rows_as_of(
     if not dated:
         return Rows(model, held)
     return AsOfRows(model, held, dated, {entry.emit: entry for entry in histories})
+
+
+def crosses_as_of(
+    model: Model, expose_id: str, path: Sequence[str], entries: Sequence[AsOfEntry]
+) -> bool:
+    """Whether *path*, followed from *expose_id*, crosses the link of one of *entries*."""
+    dated = {(entry.emit, entry.relationship) for entry in entries}
+    current = expose_id
+    for step in path:
+        if (current, step) in dated:
+            return True
+        link = model.exposes[current].links.get(step) if current in model.exposes else None
+        if link is None:
+            return False
+        current = link.target
+    return False
 
 
 def versions_read(

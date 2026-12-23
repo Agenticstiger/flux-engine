@@ -43,7 +43,7 @@ from typing import (
 
 from flux_engine.concordance.date_facts import date_shares
 from flux_engine.concordance.formats import FORMAT_FORM, FormatCheck, format_checks, format_share
-from flux_engine.concordance.history_checks import rows_as_of
+from flux_engine.concordance.history_checks import crosses_as_of, rows_as_of
 from flux_engine.concordance.integrity import (
     CHECK_WORDING,
     KeyColumns,
@@ -855,14 +855,8 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
                 ),
             )
             if job.rules.dates:
-                dated = date_shares(
-                    job.rules.dates,
-                    rows_as_of(model, tables, job.rules.asof, job.rules.histories),
-                    generated=job.rules.generated,
-                )
-                empty = _without_a_version(job.rules, dated, bool(tables[expose_id]))
-                not_scored = tuple((share.name, NO_VERSION) for share in empty)
-                found += tuple(share for share in dated if share not in empty)
+                dated, not_scored = _dated(job.rules, model, expose_id, tables)
+                found += dated
         except (FluxError, Expr2Error) as error:
             notes.append(f"{expose_id}: {type(error).__name__} {getattr(error, 'code', '')}")
         except _UNREADABLE as error:
@@ -887,29 +881,32 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
 
 #: Why a date within an as-of link's lifetime is not scored when it covers no row of an emit with rows.
 NO_VERSION = (
-    "it covers no row: an as-of link on its path reaches no version on the date of any row, so "
-    "nothing was compared"
+    "it covers no row: its path crosses an as-of link, and no row has a date and reaches a version "
+    "to compare it with"
 )
 
 
-def _without_a_version(
-    rules: RuleJob, dated: Sequence[RuleShare], has_rows: bool
-) -> Tuple[RuleShare, ...]:
-    """The shares of *dated* that count nothing although the emit has rows, over an as-of link.
+def _dated(
+    rules: RuleJob, model: Any, expose_id: str, tables: Mapping[str, Sequence[Mapping[str, Any]]]
+) -> Tuple[Tuple[RuleShare, ...], Tuple[Tuple[str, str], ...]]:
+    """The shares of the emit's date facts, and each line that is not scored, with its reason.
 
-    A row whose link reaches no version is not covered, which is right for a row and says nothing
-    for a whole line: an enforced fact of no row at all would read as met.
+    A row whose as-of link reaches no version is not covered, which is right for a row and says
+    nothing for a whole line: an enforced fact of no row at all would read as met.
     """
-    links = {(entry.emit, entry.relationship) for entry in rules.asof}
+    rows = rows_as_of(model, tables, rules.asof, rules.histories)
+    shares = date_shares(rules.dates, rows, generated=rules.generated)
+    if not tables[expose_id]:
+        return shares, ()
     crossing = {
         line.rule_id
         for line in rules.dates
-        if any(emit in line.tables and name in line.path for emit, name in links)
+        if crosses_as_of(model, expose_id, line.path, rules.asof)
     }
-    return tuple(
-        share
-        for share in dated
-        if has_rows and share.holds.total == 0 and share.rule_id in crossing
+    empty = [share for share in shares if share.holds.total == 0 and share.rule_id in crossing]
+    return (
+        tuple(share for share in shares if share not in empty),
+        tuple((share.name, NO_VERSION) for share in empty),
     )
 
 

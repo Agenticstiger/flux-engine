@@ -321,8 +321,9 @@ or TIMESTAMP column of `emit`. Anything else is `FLX-3403`.
   through the same link is a cycle, `FLX-6208`.
 
 `fluxsim verify` checks a rule that reads through the link with the same as-of join on the run's rows, wherever on the
-rule's path the link lies, a `within` date over the link too ([ADR 0024](./0024-dates-follow-their-parent-rows-lifetime.md)
-section 8), and a property grouped by a column behind it.
+rule's path the link lies, a `within` date over the link too ([ADR
+0024](./0024-dates-follow-their-parent-rows-lifetime.md) section 8), and a property grouped by a column behind it that
+differs between the versions of an entity.
 
 ### 9. Paths, positions and vectors
 

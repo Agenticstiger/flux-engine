@@ -9,8 +9,8 @@ invoice, so a path from the payment crosses the as-of link of another emit. The 
 lifetime is a copy of its version's window, so it differs from one version to the next.
 
 Every expected count comes from a join the test makes over the written rows, never from the engine.
-The first tests are runs whose dates lie outside the version valid on the invoice's date and inside
-the first one, which ``verify`` has to fail. The others are right runs, which it has to pass.
+A run whose dates lie inside the first version and outside the one valid on the invoice's date has to
+fail, a right run has to pass, and a line with nothing to compare is not scored.
 """
 
 from __future__ import annotations
@@ -24,6 +24,10 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 import pytest
 import yaml
 
+from flux_engine.concordance.rule_shares import RuleSource, rule_shares, stored_rows
+from flux_engine.generator.rules import model_from_contract
+from flux_engine.seam.asof import AsOfEntry
+from flux_engine.seam.history import history_entries_of
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.run import run
 from flux_engine.stages.ship import ship
@@ -248,15 +252,22 @@ def test_a_line_that_covers_no_row_is_not_scored(tmp_path: Path) -> None:
     line = "within:subscription.paid_on"
     assert line not in {item["rule"] for item in found["emits"].get("invoice", [])}
     (listed,) = [item for item in found["notScored"] if item["fact"] == f"invoice.{line}"]
-    assert "no version" in listed["reason"]
+    assert "it covers no row: its path crosses an as-of link" in listed["reason"]
     assert done.returncode == 0
 
 
 # --- a property grouped by a column of the version ---------------------------------------------
 
 
-def _banded(root: Path, *, dated: bool = True) -> Path:
-    """The fixture with a band on the invoice that follows the plan valid on its date, and its histogram by plan."""
+GROUPS = {"plan": ["basic", "pro", "team"], "status": ["active", "cancelled"]}
+
+
+def _banded(root: Path, *, by: str = "plan", dated: bool = True, ruled: bool = True) -> Path:
+    """The fixture with a band on the invoice and the band's histogram by the subscription's column *by*.
+
+    When *ruled*, the band follows the plan valid on the invoice's date. Else it is drawn by itself, and
+    every invoice is dated in 2023, before any subscription starts. *dated* keeps the asOf entry.
+    """
     bundle = root / "source"
     shutil.copytree(FIXTURE, bundle)
     contract, simulation = bundle / "subscriptions.fluid.yml", bundle / "simulation.flux.yml"
@@ -265,7 +276,7 @@ def _banded(root: Path, *, dated: bool = True) -> Path:
     invoice["schema"].append(_column("band", "STRING", True))
     band = "CASE WHEN subscription.plan = 'team' THEN 'high' ELSE 'low' END"
     invoice["invariants"].append({"id": "band_of_plan", "derive": "band", "expr": band})
-    if not dated:
+    if not ruled:
         del invoice["invariants"]
     contract.write_text(yaml.safe_dump(declared, sort_keys=False), "utf-8")
     repin_contract(contract, simulation, "billing.subscriptions")
@@ -274,6 +285,12 @@ def _banded(root: Path, *, dated: bool = True) -> Path:
     if not dated:
         del namespace["asOf"]
     fidelity = namespace["emits"]["invoice"]["fidelity"]
+    if not ruled:
+        namespace["history"][0]["start"] = {
+            "bins": ["2024-01-01", "2025-07-01"],
+            "binWeights": ["1"],
+        }
+        fidelity["columns"]["invoice_date"] = {"range": {"min": "2023-01-01", "max": "2023-12-31"}}
     fidelity["columns"].update(
         {
             "amount": {"range": {"min": "10", "max": "99"}},
@@ -282,9 +299,9 @@ def _banded(root: Path, *, dated: bool = True) -> Path:
                 "support": {"values": ["high", "low"]},
                 "maxCardinality": 2,
             },
-            "subscription.plan": {
-                "support": {"values": ["basic", "pro", "team"]},
-                "maxCardinality": 3,
+            f"subscription.{by}": {
+                "support": {"values": GROUPS[by]},
+                "maxCardinality": len(GROUPS[by]),
             },
         }
     )
@@ -292,7 +309,7 @@ def _banded(root: Path, *, dated: bool = True) -> Path:
         {
             "property": "levelHistogram",
             "column": "band",
-            "groupBy": "subscription.plan",
+            "groupBy": f"subscription.{by}",
             "tolerance": {"type": "distance", "measure": "totalVariation", "max": "0.05"},
         }
     ]
@@ -302,17 +319,25 @@ def _banded(root: Path, *, dated: bool = True) -> Path:
     return bundle
 
 
-def _bands(run_dir: Path, pick: Callable[[List[Row], date], Row]) -> Dict[str, Dict[str, int]]:
-    """The invoices' bands by the plan of the version *pick* takes of each one's subscription."""
+def _first(versions: List[Row], on: date) -> Row:
+    return versions[0]
+
+
+def _bands(
+    run_dir: Path, pick: Callable[[List[Row], date], Row], by: str = "plan"
+) -> Dict[str, Dict[str, int]]:
+    """The invoices' bands by the column *by* of the version *pick* takes of each one's subscription."""
     chains = _subscriptions(_emitted(run_dir, "subscription_version"))
     counts: Dict[str, Dict[str, int]] = {}
     for row in _emitted(run_dir, "invoice"):
         version = pick(chains[row["subscription_id"]], date.fromisoformat(row["invoice_date"]))
-        counts.setdefault(version["plan"], {"high": 0, "low": 0})[row["band"]] += 1
+        counts.setdefault(version[by], {"high": 0, "low": 0})[row["band"]] += 1
     return counts
 
 
-def _profiled(root: Path, source: Path, run_dir: Path, bands: Dict[str, Dict[str, int]]) -> Any:
+def _profiled(
+    root: Path, source: Path, run_dir: Path, bands: Dict[str, Dict[str, int]], by: str = "plan"
+) -> Any:
     """*source* pinned to a profile of its run's other tables and of *bands*, and that run made again."""
     document: Dict[str, Any] = {}
     for emit in EMITS:
@@ -326,7 +351,7 @@ def _profiled(root: Path, source: Path, run_dir: Path, bands: Dict[str, Dict[str
     document["_schemaURL"] = SCHEMA_URL_1_3_0
     versions = document["tables"]["subscription_version"]["columns"]
     versions.setdefault("subscription_id", {"domain": "number"})
-    versions.setdefault("plan", {"domain": "category"})
+    versions.setdefault(by, {"domain": "category"})
     rows = sum(sum(found.values()) for found in bands.values())
     statistic = {
         "definition": "levelHistogram/1",
@@ -336,16 +361,16 @@ def _profiled(root: Path, source: Path, run_dir: Path, bands: Dict[str, Dict[str
         "groupByLink": {
             "parent": {"table": "subscription_version", "columns": ["subscription_id"]},
             "columns": ["subscription_id"],
-            "column": "plan",
+            "column": by,
         },
         "groups": [
             {
-                "group": plan,
+                "group": group,
                 "k": sum(found.values()),
                 "levelCounts": [found["high"], found["low"]],
                 "status": "F",
             }
-            for plan, found in sorted(bands.items())
+            for group, found in sorted(bands.items())
         ],
     }
     document["tables"]["invoice"] = {
@@ -376,7 +401,7 @@ def test_a_property_grouped_by_a_tracked_column_groups_by_the_version_valid_on_t
         return found
 
     truth = _bands(run_dir, on_its_date)
-    wrong = _bands(run_dir, lambda versions, on: versions[0])
+    wrong = _bands(run_dir, _first)
     assert {plan: found["low"] == 0 for plan, found in truth.items()} == {
         "basic": False,
         "pro": False,
@@ -398,14 +423,84 @@ def test_a_property_grouped_by_a_tracked_column_groups_by_the_version_valid_on_t
 
 def test_a_tracked_column_behind_a_link_with_no_as_of_entry_is_no_grouping(tmp_path: Path) -> None:
     """Nothing says which version a row reads, so the emit is refused rather than read at the first."""
-    source = _banded(tmp_path, dated=False)
+    source = _banded(tmp_path, dated=False, ruled=False)
     run_dir = Unpinned(tmp_path / "first", source).run_dir
-    bands = _bands(run_dir, lambda versions, on: versions[0])
+    bands = _bands(run_dir, _first)
     verified, shipped = _profiled(tmp_path / "pinned", source, run_dir, bands)
     leg = verified.artifacts["fidelity"]["invoice"]
     assert [refusal["code"] for refusal in leg["refusals"]] == ["FLX-8001"]
     assert "declare an asOf entry" in leg["refusals"][0]["reason"]
     assert not verified.success and not shipped.success
+
+
+def test_a_column_every_version_shares_groups_a_row_whatever_its_date(tmp_path: Path) -> None:
+    """No invoice's date finds a version, and the status is the subscription's on every one of them."""
+    source = _banded(tmp_path, by="status", ruled=False)
+    run_dir = Unpinned(tmp_path / "first", source).run_dir
+    chains = _subscriptions(_emitted(run_dir, "subscription_version"))
+    assert any(len(versions) > 1 for versions in chains.values())
+    assert all(len({row["status"] for row in versions}) == 1 for versions in chains.values())
+    for row in _emitted(run_dir, "invoice"):
+        on = date.fromisoformat(row["invoice_date"])
+        assert valid_version(chains[row["subscription_id"]], on) is None
+    bands = _bands(run_dir, _first, "status")
+    assert set(bands) == set(GROUPS["status"])
+    verified, shipped = _profiled(tmp_path / "pinned", source, run_dir, bands, "status")
+    assert verified.success, verified.stderr
+    assert shipped.success, shipped.stderr
+
+
+# --- a copy over an as-of link ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["subscription", "invoice.subscription"], ids=["one", "two"])
+def test_a_copy_holds_null_where_its_link_reaches_no_version(path: str) -> None:
+    """Three rows: one reads the first version, one the second, and one is dated before both."""
+    contract = yaml.safe_load((FIXTURE / "subscriptions.fluid.yml").read_text("utf-8"))
+    _contract(contract)
+    by_id = {entry["exposeId"]: entry["contract"] for entry in contract["exposes"]}
+    by_id["invoice"]["schema"].append(_column("plan_then", "STRING"))
+    simulation = yaml.safe_load((FIXTURE / "simulation.flux.yml").read_text("utf-8"))
+    (history,) = simulation["extensions"][NAMESPACE]["history"]
+    del history["emit"]
+    emit = "payment" if "." in path else "invoice"
+    model = model_from_contract(contract, open_to=frozenset({"subscription_version"}))
+    versions = [
+        [1, 7, "2024-01-01", "2024-06-01", "basic"],
+        [2, 7, "2024-06-01", None, "pro"],
+    ]
+    dates = ["2024-02-01", "2025-02-01", "2023-02-01"]
+
+    def counted(held: List[Optional[str]], entries: Tuple[AsOfEntry, ...]) -> Tuple[int, int, Any]:
+        invoices = [[key, 7, on, held[key - 1]] for key, on in enumerate(dates, 1)]
+        names = ["subscription_sk", "subscription_id", "valid_from", "valid_to", "plan"]
+        tables = {
+            "subscription_version": stored_rows(model, "subscription_version", names, versions),
+            "invoice": stored_rows(
+                model,
+                "invoice",
+                ["invoice_id", "subscription_id", "invoice_date", "plan_then"],
+                invoices,
+            ),
+            "payment": stored_rows(
+                model,
+                "payment",
+                ["payment_id", "invoice_id", "plan_then"],
+                [[key, key, held[key - 1]] for key in (1, 2, 3)],
+            ),
+        }
+        source = RuleSource(
+            copies=(("copy", "plan_then", f"{path}.plan", "flux-expr/2"),),
+            asof=entries,
+            histories=history_entries_of({"history": history}, "subscription_version"),
+        )
+        shares = rule_shares(contract, emit, tables, source)
+        (found,) = [share for share in shares if share.rule_id == "copy"]
+        return found.holds.satisfied, found.holds.total, found.met
+
+    entries = (AsOfEntry("invoice", "subscription", "invoice_date"),)
+    assert counted(["basic", "pro", None], entries) == (3, 3, True)
+    assert counted(["basic", "pro", "team"], entries) == (2, 3, False)
 
 
 # --- runs that hold ---------------------------------------------------------------------------

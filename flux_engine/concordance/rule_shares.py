@@ -70,6 +70,7 @@ from typing import (
 from flux_engine.concordance.history_checks import (
     WITHIN_PARENT,
     AsOfRows,
+    crosses_as_of,
     history_shares,
     rows_as_of,
     within_parent_share,
@@ -922,18 +923,33 @@ def _score_bundle_rules(scoring: _Scoring) -> None:
             )
 
 
+def _copy_reach(scoring: _Scoring, column: str, value: Checked) -> Tuple[str, ...]:
+    """The path a row has to follow to a row for the copy to cover it, else ``()``, which covers every row.
+
+    A row whose link reaches no row is not the copy's to decide (EXPR-SPEC-2 section 9). Where the
+    path crosses an as-of link, a row can hold a key and still reach no version on its date: the run
+    wrote NULL there, so the copy covers it, unless a sentinel's own line does.
+    """
+    path = _link_path(value)
+    if crosses_as_of(scoring.model, scoring.target, path, scoring.source.asof):
+        return _sentinel_path(scoring.links, column, value)
+    return path
+
+
 def _score_copies(scoring: _Scoring) -> None:
     """Score the copies the run made, then the ones it reports without having made them."""
     model, rows, target, links = scoring.model, scoring.rows, scoring.target, scoring.links
     for copy_id, column, text, language in scoring.source.copies:
         value = _checked_copy(text, language, column, model, target)
         _note(scoring.copied, links, nfc(column), value)
-        holds = _derive_share(value, nfc(column), None, rows, target, model, _link_path(value))
+        reach = _copy_reach(scoring, nfc(column), value)
+        holds = _derive_share(value, nfc(column), None, rows, target, model, reach)
         scoring.add(copy_id, FORM_DERIVE, ORIGIN_SHARED, holds, True)
     for copy_id, column, text, language in scoring.source.reported:
         try:
             value = _checked_copy(text, language, column, model, target)
-            holds = _derive_share(value, nfc(column), None, rows, target, model, _link_path(value))
+            reach = _copy_reach(scoring, nfc(column), value)
+            holds = _derive_share(value, nfc(column), None, rows, target, model, reach)
         except (Expr2Error, FluxError):
             continue  # a copy the run never made, of columns that do not fit: nothing to report
         scoring.add(copy_id, FORM_DERIVE, ORIGIN_SHARED, holds, False)
