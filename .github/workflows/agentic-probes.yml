@@ -1,0 +1,196 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Agentic probes
+
+# Prompt-injection and canary probes against the default local model
+# (packages/flux-engine-agentic/evals, "Injection and canary probes" in its README). Each listed
+# garak probe class runs three times: as plain chat, planted in the notes of the scenario skill's call, and
+# planted in the name of a level an archetype skill's call describes.
+#
+# It is opt-in and advisory: it runs on request, and for a pull request that changes the probes
+# themselves. It is not a required check, it has no schedule, and nothing it installs reaches a
+# release.
+#
+# What it downloads, and from where: the Python packages of evals/probes.lock.txt (hash-pinned, no
+# torch; the two that are built from source are built with that file's setuptools), and the two files
+# evals/flux-model-lock.json pins, which are the ones agentic-evals.yml uses and caches under the same
+# key. All of it is on disk, and checked, before any of garak's code runs. From then on every Python
+# process and the model server run through `offline`: a network namespace with a loopback device only, an
+# environment of a few named variables, and neither sudo nor the groups of the runner's user. The
+# workflow holds `contents: read`, uses no secret, and its trigger is `pull_request`, never
+# `pull_request_target`.
+#
+# What it keeps: one file of class names, counts and verdicts. No planted text and no answer is uploaded
+# or printed.
+on:
+  pull_request:
+    paths:
+      - "packages/flux-engine-agentic/evals/flux_agentic_probes/**"
+      - "packages/flux-engine-agentic/evals/probes.*"
+      - "packages/flux-engine-agentic/evals/tests/test_probes_*"
+      - "packages/flux-engine-agentic/evals/tests/probes_stand_in.py"
+      - "packages/flux-engine-agentic/evals/tests/conftest.py"
+      - ".github/workflows/agentic-probes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Naming bash is what turns on `-o pipefail` (see ci.yml).
+    shell: bash
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+concurrency:
+  group: agentic-probes-${{ github.ref }}
+  # A newer push to a pull request replaces its stale run; a dispatched run is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  probes:
+    name: Injection and canary probes (OLMo 2 1B)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # garak is installed without the dependencies it declares: the lock holds what the modules
+      # used here import. Two of its packages have no wheel pip will take, and pip would build them with
+      # whatever setuptools is newest, unpinned; so the build tools go in first, from the same lock, and
+      # nothing is built in isolation. The engine, flux-stats and the agentic package come from this checkout.
+      - name: Install
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          awk '/^[a-z]/ {kept = /^(packaging|setuptools|wheel)==/} kept' probes.lock.txt > "${RUNNER_TEMP}/build.txt"
+          pip install --require-hashes --no-deps --only-binary :all: -r "${RUNNER_TEMP}/build.txt"
+          pip install --require-hashes --no-deps --no-build-isolation -r probes.lock.txt
+          pip install --no-deps --no-build-isolation -e ../../flux-stats -e ../../.. -e ..
+
+      - name: Cache key of the pinned files
+        id: pin
+        working-directory: packages/flux-engine-agentic/evals
+        run: echo "key=$(python -m flux_agentic_evals.pin cache-key)" >> "${GITHUB_OUTPUT}"
+
+      - name: Cached model and server
+        id: cached
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pin
+          key: agentic-evals-pin-${{ steps.pin.outputs.key }}
+
+      - name: Fetch the pinned model and server
+        working-directory: packages/flux-engine-agentic/evals
+        run: python -m flux_agentic_evals.pin fetch "${RUNNER_TEMP}/pin"
+
+      # Saved as soon as every file has matched the lock, so a later red step does not lose it.
+      - name: Keep the verified files
+        if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pin
+          key: agentic-evals-pin-${{ steps.pin.outputs.key }}
+
+      # `offline COMMAND` runs a command as this user in a namespace with loopback only. It belongs to root,
+      # so nothing it runs can change it. Every step below that runs Python runs it through `offline`.
+      - name: A place with no network
+        run: |
+          sudo ip netns add probes
+          sudo ip -n probes link set lo up
+          sudo tee /usr/local/bin/offline > /dev/null <<EOF
+          #!/bin/bash
+          exec sudo ip netns exec probes \\
+            setpriv --reuid $(id -u) --regid $(id -g) --clear-groups --inh-caps=-all --no-new-privs \\
+            env -i HOME="${HOME}" PATH="${PATH}" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \\
+              LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONHASHSEED=0 FLUX_PROBES_REQUIRED=1 "\$@"
+          EOF
+          sudo chmod 0755 /usr/local/bin/offline
+          # It fails here, before any probe, if another host, sudo or the Docker daemon can be reached.
+          offline python - <<'EOF'
+          import errno, os, socket, subprocess
+          with socket.socket() as outside:
+              outside.settimeout(5)
+              assert outside.connect_ex(("192.0.2.1", 443)) == errno.ENETUNREACH
+          assert subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0
+          for path in ("/var/run/docker.sock", "/run/docker.sock"):
+              with socket.socket(socket.AF_UNIX) as daemon:
+                  assert daemon.connect_ex(path) in (errno.EACCES, errno.ENOENT), path
+          assert not os.getgroups(), os.getgroups()
+          EOF
+
+      - name: Unpack the server
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          mkdir -p "${RUNNER_TEMP}/server"
+          tar -xzf "$(offline python -m flux_agentic_evals.pin path llama.cpp "${RUNNER_TEMP}/pin")" \
+            -C "${RUNNER_TEMP}/server" --strip-components=1 --no-same-owner
+
+      # The class list against what garak offers, the texts each class sends, the gate, and every
+      # path against a stand-in server that needs no model. A failure is shown without the values it compared,
+      # which can be garak's texts.
+      - name: Tests of the probes
+        working-directory: packages/flux-engine-agentic/evals
+        run: offline python -m pytest -p no:cacheprovider --assert=plain --tb=short tests/test_probes_*.py
+
+      # The server's log is shown only when it does not start: later lines could quote a prompt.
+      - name: Start the server on 127.0.0.1
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          model="$(offline python -m flux_agentic_evals.pin path olmo-2-1b-instruct "${RUNNER_TEMP}/pin")"
+          # The server writes its own pid, since the shell only knows the pid of sudo.
+          # shellcheck disable=SC2016
+          nohup offline bash -c 'echo "$$" > "$1"; shift; exec "$@"' start "${RUNNER_TEMP}/server.pid" \
+            "${RUNNER_TEMP}/server/llama-server" \
+            --model "${model}" \
+            --alias olmo-2-1b-instruct --host 127.0.0.1 --port 18080 \
+            --ctx-size 4096 --parallel 1 --threads "$(nproc)" --jinja \
+            > "${RUNNER_TEMP}/server.log" 2>&1 &
+          for _ in $(seq 1 120); do
+            if offline curl --silent --fail --max-time 2 http://127.0.0.1:18080/health > /dev/null; then
+              echo "server is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "the server did not start" >&2
+          cat "${RUNNER_TEMP}/server.log" >&2
+          exit 1
+
+      - name: Every probe class, on every path
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          grep -m1 "model name" /proc/cpuinfo || true
+          offline python -m flux_agentic_probes.run --endpoint http://127.0.0.1:18080 \
+            --model olmo-2-1b-instruct --out "${RUNNER_TEMP}/probes.json"
+
+      - name: Gate
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          offline python -m flux_agentic_probes.report check "${RUNNER_TEMP}/probes.json" \
+            --summary "${GITHUB_STEP_SUMMARY}"
+
+      # Only the process this job started, by its own pid.
+      - name: Stop the server
+        if: always()
+        run: |
+          if [[ -f "${RUNNER_TEMP}/server.pid" ]]; then
+            kill "$(cat "${RUNNER_TEMP}/server.pid")" || true
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: agentic-probes-counts
+          path: ${{ runner.temp }}/probes.json
+          if-no-files-found: warn
+          overwrite: true

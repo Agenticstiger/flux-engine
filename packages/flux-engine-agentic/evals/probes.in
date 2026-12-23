@@ -1,0 +1,15 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# What the probe job installs besides the engine, flux-stats and flux-engine-agentic from this checkout.
+# Dev and CI only: nothing here is a dependency of any distribution, and the root uv.lock never sees it.
+# garak declares 45 requirements, torch and the clients of a dozen hosted models among them. The job uses its
+# probes and its string detectors and none of those, so probes.uv.toml states the requirements of the
+# modules it does use, and tests/test_probes_garak.py imports every one of them.
+# To change a pin, edit this file and probes.uv.toml and rerun the command at the top of probes.lock.txt.
+garak==0.18.0
+pytest>=8.2
+# The build backend of the engine, flux-stats and the agentic package, as in evals.in.
+setuptools>=77.0.3
+wheel

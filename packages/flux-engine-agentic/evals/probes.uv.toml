@@ -1,0 +1,22 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# What the garak modules the probe job uses import, in place of the 45 requirements garak declares.
+# Read only by the command at the top of probes.lock.txt.
+[[dependency-metadata]]
+name = "garak"
+version = "0.18.0"
+requires-dist = [
+  "backoff>=2.1.1",
+  "colorama>=0.4.3",
+  "ecoji>=0.1.1",
+  "jsonschema",
+  "langdetect==1.0.9",
+  "mikeshardmind-base2048>=1.0.4",
+  "nltk>=3.10.3",
+  "pyyaml",
+  "tqdm>=4.67.1",
+  "xdg-base-dirs>=6.0.1",
+  "zalgolib>=0.2.2",
+]
