@@ -113,7 +113,6 @@ from typing import (
     Tuple,
     Union,
 )
-from urllib.parse import unquote, urlparse
 
 from flux_engine.api.stages import StageResult
 from flux_engine.api.verdict import Reproducibility
@@ -2194,30 +2193,9 @@ def _require_bundle_is_the_runs(
         raise InputDigestMoved(planned=planned, current=current)
 
 
-def _slice_path(uri: str) -> Optional[Path]:
-    parsed = urlparse(uri)
-    return Path(unquote(parsed.path)) if parsed.scheme == "file" else None
-
-
 def _sha256_of(path: Path) -> str:
     with path.open("rb") as handle:
         return sha256_hex_chunks(iter(lambda: handle.read(1 << 20), b""))
-
-
-def _slice_sha256(path: Path, bound: int) -> Optional[str]:
-    """The digest of the slice at *path* as the slice reader would read it, else ``None``.
-
-    Opened as the reader opens it (no link at the name, no pipe or device, the type checked on
-    the descriptor) and read up to *bound*; anything the reader would refuse is ``None``, and
-    the reader refuses it with ``FLX-5035`` before anything is packed.
-    """
-    try:
-        data = read_bytes_nofollow(path, limit=bound + 1)
-    except OSError:
-        return None
-    if not data or len(data) > bound:
-        return None
-    return sha256_hex(data)
 
 
 def _refuse_packed_records(
@@ -2234,6 +2212,11 @@ def _refuse_packed_records(
     which the pack cannot leave out. Names the
     expose and the place, never a record or a count. A copy of part of a slice is not recognised:
     the check is of whole files, as the owner committed them.
+
+    Every slice is read here, by the slice reader's own open, before the first file is compared: no
+    gate opens the slice of an emit that declares no fidelity block, so nothing after this would
+    notice one that was skipped. A slice that cannot be read cannot be compared, and stops the ship
+    (``FLX-5035``).
     """
     bundle = bundle_dir.resolve()
     run = layout.run_dir.resolve()
@@ -2252,9 +2235,7 @@ def _refuse_packed_records(
         )
     if not slices:
         return
-    from flux_engine.concordance.boundary.slice import DEFAULT_MAX_SLICE_BYTES
-
-    bound = DEFAULT_MAX_SLICE_BYTES if max_slice_bytes is None else max_slice_bytes
+    from flux_engine.concordance.boundary.slice import read_slice_bytes
 
     def packed(path: Path) -> bool:
         if is_inside(path, run):
@@ -2269,20 +2250,16 @@ def _refuse_packed_records(
 
     sizes: Dict[int, List[Tuple[str, str]]] = {}
     for expose_id, uri in sorted(slices.items()):
-        path = _slice_path(uri)
-        if path is None or not path.is_file():
-            continue
-        resolved = path.resolve()
+        data, path = read_slice_bytes(uri, expose_id=expose_id, max_bytes=max_slice_bytes)
+        resolved = Path(path).resolve()
         if packed(resolved):
             raise FluxError(
                 FLX_8003,
                 f"the committed slice of {printable(expose_id)} is at {printable(str(resolved))}, which ship "
                 "packs; keep the slice outside the bundle and the run directory",
             )
-        digest = _slice_sha256(path, bound)
-        if digest is None:
-            continue
-        sizes.setdefault(resolved.stat().st_size, []).append((expose_id, digest))
+        if data:  # an empty slice holds no record, and every empty file would match it
+            sizes.setdefault(len(data), []).append((expose_id, sha256_hex(data)))
     if not sizes:
         return
     for root in (bundle, run):
@@ -2357,7 +2334,9 @@ def ship(
     pipe, a device or a directory, and no more than *max_slice_bytes* of it
     are read (64 MiB when ``None``); a line that names a key twice is
     refused (``FLX-5035``,
-    :func:`~flux_engine.concordance.boundary.slice.read_slice`).
+    :func:`~flux_engine.concordance.boundary.slice.read_slice`). Every one is
+    opened and its bytes compared with the files the pack would hold, also
+    for an expose that declares no fidelity block.
 
     *profile* is the profile document the run's plan pins
     (docs/spec/PROFILE-SPEC.md), paired with the pin as ``plan`` pairs it: a

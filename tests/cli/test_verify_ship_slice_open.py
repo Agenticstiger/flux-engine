@@ -296,3 +296,24 @@ def test_ship_refuses_a_slice_it_cannot_read_as_flx_5035_and_writes_nothing(
         path.chmod(0o600)
     assert code == 1 and "FLX-5035" in err and "closed.ndjson" in err
     assert not out.exists()
+
+
+@pytest.mark.parametrize("command", ["verify", "ship", "run"])
+@pytest.mark.parametrize("option", ["--committed-slice", "--boundary-state"])
+def test_a_table_given_twice_is_a_usage_error_and_nothing_is_dropped(
+    command: str, option: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only one value could be used, so the other would be neither read nor compared."""
+    argv = {
+        "verify": ["verify", str(FIXTURE_BUNDLE), "--run-id", "r"],
+        "ship": ["ship", str(FIXTURE_BUNDLE), "--run-id", "r", "-o", str(tmp_path / "out")],
+        "run": ["run", str(FIXTURE_BUNDLE), "--state-dir", str(tmp_path / "state")],
+    }[command]
+    scheme = "file://" if option == "--committed-slice" else ""
+    given = [f"{EXPOSE_ID}={scheme}{tmp_path}/{name}" for name in ("one", "two")]
+    with pytest.raises(SystemExit) as caught:
+        main([*argv, option, given[0], option, given[1]])
+    assert caught.value.code == 2
+    err = capsys.readouterr().err
+    assert f"{option} is given once for each table" in err and EXPOSE_ID in err
+    assert not (tmp_path / "state").exists() and not (tmp_path / "out").exists()
