@@ -188,7 +188,7 @@ from flux_engine.author.projection import (
     span_primary_key,
 )
 from flux_engine.author.ranges import column_range
-from flux_engine.author.relationship_settings import plan_relationship_settings
+from flux_engine.author.relationship_settings import Tie, plan_relationship_settings
 from flux_engine.author.replace import (
     ask_for_history,
     ask_for_private_release,
@@ -6499,6 +6499,44 @@ def _set_by_histories(
     return found
 
 
+def _tied_columns(
+    authored: Sequence[AuthoredExpose], keys: Optional[ContractKeys]
+) -> Dict[str, Dict[str, Tie]]:
+    """The columns of each expose that a ``given`` or a copula ties to another one, with how.
+
+    A column given one of its own table's is tied, and so is the one it is given. A column given one of a
+    linked row (``<relationship>.<column>``) is tied by a link, and that one is tied in its own table. Of two
+    ties of one column the link's gives way, since it alone leaves a rule the column's draw.
+    """
+    found: Dict[str, Dict[str, Tie]] = {expose.expose_id: {} for expose in authored}
+
+    def tie(expose_id: str, column: str, how: str, linked: bool = False) -> None:
+        held = found.get(expose_id, {})
+        if column not in held or (held[column].linked and not linked):
+            held[column] = Tie(how, linked)
+
+    for expose in authored:
+        here = expose.expose_id
+        if expose.copula is not None and expose.copula.declaration is not None:
+            for name in expose.copula.columns:
+                tie(here, name, "is drawn with others by the table's copula")
+        own = {plan.name for plan in expose.columns}
+        links = keys.expose(here).relationships if keys is not None else ()
+        for plan in expose.columns:
+            given = plan.declaration.get("given")
+            for name in [given] if isinstance(given, str) else given or ():
+                tie(here, plan.name, f"is drawn given {str(name)!r}", linked=name not in own)
+                read = f"is what column {plan.name!r}"
+                if name in own:
+                    tie(here, name, f"{read} is drawn given")
+                    continue
+                for link in links:
+                    if name.startswith(f"{link.name}."):
+                        column = name[len(link.name) + 1 :]
+                        tie(link.target, column, f"{read} of {here!r} is drawn given")
+    return found
+
+
 def _draft_documents(
     planned: _Planned, inputs: AuthorInputs, layers: _Layers, team: str
 ) -> _Drafted:
@@ -6537,6 +6575,7 @@ def _draft_documents(
         ),
         {name: block.get("invariants") for name, block in emits.items()},
         _set_by_histories(planned, namespace.get(HISTORY_KEY, ())),
+        _tied_columns(planned.authored, planned.keys),
     )
     children = (
         _spread_used(spread) + histories.used + dated.used + joined.used,
