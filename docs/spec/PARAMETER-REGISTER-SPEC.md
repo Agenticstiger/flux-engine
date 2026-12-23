@@ -1,4 +1,6 @@
-# Parameter register: normative specification (format 1-4-0)
+# Parameter register: normative specification (format 1-5-0)
+
+> **In short.** A Simulation can say what each number its run reads rests on: a statistic of the pinned profile, a place in the contract, an assumption with its reason, or a default. `apply` writes that record, the plan binds it, and the reports state the shares. This page fixes format 1-5-0.
 
 A parameter register says what each number a run reads rests on. A number
 comes from a statistic of the profile the Simulation pins (PROFILE-SPEC.md),
@@ -12,10 +14,13 @@ shares. Format 1-1-0 adds the contract source to format 1-0-0, format
 that would replace an assumption (sections 1.2 and 1.3), calibrated values and
 the response estimates the engine derives at plan time (section 8). Format 1-4-0 adds no
 member and no source: it counts more positions and lets a citation name more definitions
-(section 7).
+(section 7). Format 1-5-0 lists the cells of a large stored weight table as blocks (section 4.1).
 
 Normative files beside this page:
 
+- [`parameter-register-1-5.schema.json`](parameter-register-1-5.schema.json):
+  the JSON Schema of a format 1-5-0 record, whose `$id` is
+  `https://agenticstiger.github.io/flux/engine/spec/parameter-register/1-5-0/FluxParameterRegister.json`.
 - [`parameter-register-1-4.schema.json`](parameter-register-1-4.schema.json):
   the JSON Schema of a format 1-4-0 record, whose `$id` is
   `https://agenticstiger.github.io/flux/engine/spec/parameter-register/1-4-0/FluxParameterRegister.json`.
@@ -36,6 +41,8 @@ Normative files beside this page:
   record of a run of the small telco test bundle, with numbers from its
   pinned profile, two assumptions and the defaults. The tests validate it
   against the schema.
+- [`parameter-register-1-5-example.json`](parameter-register-1-5-example.json): a
+  record of format 1-5-0, with a table of 4,198,400 cells in two blocks.
 
 A Simulation that declares no register behaves exactly as before: its plan
 has the bytes and the `planDigest` it had, `apply` writes no record, and the
@@ -393,14 +400,14 @@ handed the profile, write the same bytes.
 | Key | Holds |
 |---|---|
 | `_producer` | A URI naming the tool that wrote the record. |
-| `_schemaURL` | The schema's `$id`. The format version is part of it: format 1-4-0 when the register counts a number at a position of the table of the namespace's other keys or of the copula (section 2), or an entry cites `kendallTau/1`, `spearmanRho/1` or `cliqueMarginal/2`, or an `unused` item names a whole entry of the profile (section 7), format 1-3-0 when an entry cites an overlay, names a replacement or is a calibrated value, or the register holds a response estimate (sections 1.2, 1.3 and 8), format 1-2-0 when the Simulation lists unused statistics, format 1-1-0 when an entry names the contract, and format 1-0-0 otherwise, so a register that uses none of a later format's additions is recorded as it was before, with its bytes. |
+| `_schemaURL` | The schema's `$id`. The format version is part of it: format 1-5-0 when the register holds a block (section 4.1), format 1-4-0 when the register counts a number at a position of the table of the namespace's other keys or of the copula (section 2), or an entry cites `kendallTau/1`, `spearmanRho/1` or `cliqueMarginal/2`, or an `unused` item names a whole entry of the profile (section 7), format 1-3-0 when an entry cites an overlay, names a replacement or is a calibrated value, or the register holds a response estimate (sections 1.2, 1.3 and 8), format 1-2-0 when the Simulation lists unused statistics, format 1-1-0 when an entry names the contract, and format 1-0-0 otherwise, so a register that uses none of a later format's additions is recorded as it was before, with its bytes. |
 | `simulationId` | The Simulation. |
 | `profile` | `{"digest": ...}`, the pinned profile's digest, or `null`. |
-| `declared` | How many numbers the register counts. |
-| `counts` | `profile`, `assumption` and `default`, `contract` in formats 1-1-0 and later, and `overlay` and `calibrated` in formats 1-3-0 and 1-4-0: how many numbers rest on each. They add up to `declared`. |
-| `entries` | The entries as declared, each with its `index` in the list, its `document`, `pointer` and `source`, and its `statistic`, `contract`, `overlay`, `calibration`, `reason` or `replacedBy`. Formats 1-3-0 and 1-4-0 list the response estimates after them (section 8.2). |
-| `unused` | Formats 1-2-0, 1-3-0 and 1-4-0, when the Simulation lists them: the statistics of the pinned profile no number rests on, as the Simulation lists them, each `{"statistic": {"pointer", "definition"}, "reason"}` (section 1.1). |
-| `parameters` | Every counted number: `document`, `kind`, `pointer`, `value` (the number as declared, in the canonical decimal spelling of KERNEL-SPEC section 2.1: no exponent, the declared scale kept, so `1e4` is `10000` and `.50` is `0.50`), `source` and `entry`, the index of the entry that decided it, or `null` for a default no entry names. |
+| `declared` | How many numbers the register counts, each cell of a block among them. |
+| `counts` | `profile`, `assumption` and `default`, `contract` in formats 1-1-0 and later, and `overlay` and `calibrated` in formats 1-3-0 and later: how many numbers rest on each. They add up to `declared`. |
+| `entries` | The entries as declared, each with its `index` in the list, its `document`, `pointer` and `source`, and its `statistic`, `contract`, `overlay`, `calibration`, `reason` or `replacedBy`. Formats 1-3-0 and later list the response estimates after them (section 8.2). |
+| `unused` | Formats 1-2-0 and later, when the Simulation lists them: the statistics of the pinned profile no number rests on, as the Simulation lists them, each `{"statistic": {"pointer", "definition"}, "reason"}` (section 1.1). |
+| `parameters` | Every counted number, or in format 1-5-0 a block in the place of a large table's cells (section 4.1). A number has its `document`, `kind` (the FLUX kind of that document), `pointer`, `value` (the number as declared, in the canonical decimal spelling of KERNEL-SPEC section 2.1: no exponent, the declared scale kept, so `1e4` is `10000` and `.50` is `0.50`), `source` and `entry`, the index of the entry that decided it, or `null` for a default no entry names. |
 
 A profile statistic is cited by a pointer and a definition, beside the pinned
 profile's digest: the statistic's identity and the digest of the document it is
@@ -408,6 +415,48 @@ in. The record names no value of the profile.
 
 `_producer` and `_schemaURL` are the OpenLineage facet envelope (`BaseFacet`),
 so the record can travel on a lineage event as a custom run facet.
+
+### 4.1 A large stored table is listed as blocks
+
+A `levelWeightsGiven` or `binWeightsGiven` table a bundle keeps in its store is cited by its entries
+as any mapping is: one entry at the table, and one more at each place in it that rests on something
+else, such as a row the source holds no record of. Every cell is still a number of its own, counted
+once, and takes the source of the most specific entry that reaches it (section 1).
+
+A record lists the cells of a stored table of at most 4,194,304 cells one by one. The cells of a
+larger one are listed as **blocks**, which makes the record format 1-5-0. A block stands for the
+cells of one table that one entry decides, or that no entry does, and is an item of `parameters` in
+the place of those cells:
+
+| Key | Holds |
+|---|---|
+| `document`, `kind` | As a number's. |
+| `pointer` | Where the cells are: the entry's own pointer when it names a place in the table, and otherwise the table's pointer. |
+| `count` | How many cells the block stands for, at least 1: those under `pointer`, less the ones a block at a more specific pointer stands for. |
+| `table` | The digest of the blob that holds the table's cells, the `digest` of the descriptor the Simulation cites. |
+| `source`, `entry` | As a number's. |
+
+- An entry whose cells more specific entries all decide has no block, as it has no number in a
+  record that lists each cell.
+- `declared` is the number of single numbers plus the `count` of every block, and `counts` adds a
+  block's `count` to its source. Both are what a record that lists each cell would state.
+- The blocks of a table follow one another, the one at the table's pointer first and the others in
+  key order.
+- **A block carries no value.** Its values are the cells of the blob `table` names, which the
+  engine checks against that digest before it reads one. The blob is a NumPy `.npy` file, version
+  1.0, of little-endian 64-bit integers in C order
+  ([ADR 0040](../adr/0040-an-artefact-store-read-by-size-then-digest.md#amendment-of-2026-11-30-the-clique-table-format)).
+  Its shape is the lengths of the `axes` the Simulation writes beside the descriptor, and the cell
+  at index `(i, j, ..., k)` is the number at the table's pointer followed by the names
+  `axes[0][i]`, `axes[1][j]`, up to the last, `axes[n][k]`. The number is the integer divided by ten to
+  the power of the Simulation's `scale`.
+- A calibration does not move a number in a table listed as blocks, since the Simulation's text does
+  not spell it. A calibration parameter, or a `calibrated` entry, that names such a table or a place
+  in it is refused with `FLX-3717`, which names the table and the row.
+
+The threshold is the most cells a bundle could store before format 1-5-0, so no record of an earlier
+bundle changes. A bundle whose tables of at most 4,194,304 cells hold more than that together is
+refused (`FLX-3105`), as it was.
 
 ## 5. How the plan binds the record
 
@@ -435,7 +484,7 @@ the run as `column-provenance.json` is by `columnProvenanceDigest`.
 parameters: 35 declared -- 3 from the pinned profile, 2 assumed, 30 default
 ```
 
-A register of format 1-3-0 or 1-4-0 gives the overlay's share after the contract's:
+A register of format 1-3-0 or later gives the overlay's share after the contract's:
 `parameters: 35 declared -- 3 from the pinned profile, 1 from the contract, 4 from the
 overlay, 2 assumed, 25 default`. A register with a contract entry gives the contract's share after the
 profile's: `parameters: 35 declared -- 3 from the pinned profile, 1 from the
@@ -464,7 +513,8 @@ code span, so a renderer reads none of it as markup or a link. A reason that
 holds a reserved word, a character that is not plain text or a backtick is left
 out of the prose and kept in the record. A run that reads no number the register
 counts says so in one sentence, and its line reads `parameters: the run reads
-no number the register counts`. A register of format 1-2-0 then lists every
+no number the register counts`. For a record of format 1-5-0 the paragraph also says how many of the
+numbers are cells of tables listed as blocks, and that their values are in the bundle's store. A register of format 1-2-0 then lists every
 statistic of the profile no number rests on, with its definition and its
 reason, or says in one sentence that it lists none.
 
@@ -499,6 +549,11 @@ predates it refuses the record rather than reads it as something else.
   `replacedBy` or an `unused` item names one of those definitions, or an `unused` item names a
   whole entry, so every other register keeps the format and the bytes it had, with its digests.
   A reader of 1-4-0 reads the earlier formats too.
+- **Format 1-5-0** adds the block (section 4.1), an item of `parameters` with a `count` and a `table` in
+  the place of a `value`, and no source. A record names 1-5-0 only when it holds a block, and it may
+  then hold any addition of the earlier formats too. Every other register keeps the format and the
+  bytes it had, with its digests. A reader of 1-5-0 reads the earlier formats too, and one that
+  predates it refuses the record.
 - A source added later follows the same rule. Moving the block from the
 extension namespace into the FLUX specification is a change of where it is
 declared, not of what it means.

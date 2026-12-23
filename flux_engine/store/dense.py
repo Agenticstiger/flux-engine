@@ -46,7 +46,7 @@ from flux_engine.store.weights import decimal_text, rebuild
 if TYPE_CHECKING:
     import numpy
 
-__all__ = ["MOST_ROWS_KEPT", "DenseNode", "DenseRows", "DenseTable"]
+__all__ = ["MOST_ROWS_KEPT", "DenseNode", "DenseRows", "DenseTable", "cells_under"]
 
 #: How many rows a table keeps once the generator has read them by key: as many as the generator's
 #: memo of drawable rows, whose keys hold the same ``Decimal`` values.
@@ -63,7 +63,7 @@ def _joint(levels: Sequence[str]) -> str:
 class DenseTable:
     """The axes, the scale and the read-only array of one stored weight table."""
 
-    __slots__ = ("axes", "scale", "array", "binned", "_index", "_texts")
+    __slots__ = ("axes", "scale", "array", "binned", "digest", "_index", "_texts")
 
     def __init__(
         self,
@@ -72,11 +72,14 @@ class DenseTable:
         array: "numpy.ndarray[Any, Any]",
         *,
         binned: bool,
+        digest: str = "",
     ) -> None:
         self.axes: Tuple[Tuple[str, ...], ...] = tuple(tuple(axis) for axis in axes)
         self.scale = scale
         self.array = array
         self.binned = binned
+        #: The digest of the blob the cells are in, as the Simulation's descriptor states it.
+        self.digest = digest
         self._index: List[Union[Dict[str, int], None]] = [None] * len(self.axes)
         self._texts: Dict[int, str] = {}
 
@@ -135,6 +138,18 @@ class DenseTable:
     def rows(self) -> "DenseRows":
         """The flat mapping of the generator: a joint key to a row of ``Decimal``."""
         return DenseRows(self)
+
+
+def cells_under(table: DenseTable, names: Sequence[str]) -> int:
+    """How many cells of *table* lie under *names*, one name for each axis from the first; 0 when one is no name."""
+    if len(names) > len(table.axes):
+        return 0
+    try:
+        for depth, name in enumerate(names):
+            table.position(depth, name)
+    except KeyError:
+        return 0
+    return prod(len(axis) for axis in table.axes[len(names) :])
 
 
 class _TextRow(Mapping[str, str]):

@@ -57,7 +57,9 @@ nothing by themselves.
 A run whose Simulation declares a parameter register also carries
 `run/parameter-register.json`: every number the register counts, each with what it rests on, a
 statistic of the pinned profile, a place in the contract, an assumption and its reason, or
-a default ([PARAMETER-REGISTER-SPEC.md](../spec/PARAMETER-REGISTER-SPEC.md)). The plan holds its digest,
+a default ([PARAMETER-REGISTER-SPEC.md](../spec/PARAMETER-REGISTER-SPEC.md)). A stored weight table of more
+than 4,194,304 cells is listed as blocks, each a count of cells and the digest of the blob in the bundle's
+`store/` that holds their values. The plan holds its digest,
 `parameterRegisterDigest`, so `ship` and `verify` read it the way they read the column record
 below, and the report states the shares under "What Was Not Proven".
 

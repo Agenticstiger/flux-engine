@@ -94,7 +94,7 @@ In an emit's entry:
 | `emits/<expose>.ndjson` | `apply` | The rows of one emitted table, one file for each expose. `apply --run-id` writes them from the staged rows. |
 | `seam-attestation-<expose>.json` | `apply` | The attestation of one emit against its contract. |
 | `column-provenance.json` | `apply` | Where each column's draw came from. |
-| `parameter-register.json` | `apply` | What each number the run reads rests on, for a Simulation that declares a register. |
+| `parameter-register.json` | `apply` | What each number the run reads rests on, for a Simulation that declares a register. The cells of a stored weight table of more than 4,194,304 cells are listed as blocks ([section 4.1](../spec/PARAMETER-REGISTER-SPEC.md)). |
 | `decisions.ndjson`, `decisions.meta.ndjson`, `suppressions.ndjson`, `lineage.ndjson` | `apply` | The run's decision log, its metadata, the suppressed rows and the lineage records. |
 | `run-digest.json`, `receipt.json` | `apply` | The run digest, and the receipt that names the digests of the run. The run digest carries `privacyReceipt` when the plan does. |
 

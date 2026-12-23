@@ -240,7 +240,7 @@ def _simulation_summary(
         "emits": [entry.expose_id for entry in resolved],
         "emitsWithFidelity": [entry.expose_id for entry in resolved if entry.fidelity is not None],
         **(
-            {"parameters": {"declared": len(register.numbers), "counts": register.counts()}}
+            {"parameters": {"declared": register.declared, "counts": register.counts()}}
             if register is not None
             else {}
         ),
