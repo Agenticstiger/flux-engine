@@ -140,7 +140,7 @@ refusals, each a code and a reason that names columns, rows and counts.
 | `structure` | `support`, grouped or not: whether every value is one the data holds |
 | `marginals` | `mean`, `quantile`, `marginalHistogram` and `levelHistogram` with no `groupBy` |
 | `joint` | `correlation`, `rankCorrelation` (format `1-5-0`), and those four kinds with a `groupBy` or a `groupByBins`: two columns of one table together |
-| `crossTable` | referential integrity of every declared relationship (format `1-3-0`, below) and children per parent (format `1-4-0`, below); later, multi-table fidelity properties. A fidelity block's `relationships` statistics are recorded as outside by `verify` and not listed here (SEAM-FIDELITY-SPEC section 2) |
+| `crossTable` | referential integrity of every declared relationship (format `1-3-0`, below) and children per parent (format `1-4-0`, below); later, multi-table fidelity properties. A fidelity block's `relationships` statistics are compared by `verify` and not listed here (SEAM-FIDELITY-SPEC section 2) |
 | `temporal` | each histogram of a date column's published calendar (format `1-4-0`, below) and each `daysBetween` property, grouped or not (format `1-7-0`, below); later, periods and series and checks across periods |
 | `invariants` | each fact scored against the share the profile measured (format `1-3-0`, below) |
 | `queries` | the consumers' queries as counted on the run, when the bundle declares `consumers` (format `1-4-0`, §3a) |

@@ -569,6 +569,7 @@ def _decide_emit(
             compiled=compiled,
             contract=contract_shape(contract_document, expose_id),
             links=link_groupings(contract_document, expose_id, compiled.block, expose.column_names),
+            joined_contract=contract_document,
         )
         if pinned is not None
         else None
@@ -872,9 +873,7 @@ def _decide_against_state(
         # and an emit is shipped only when both references agree it is within.
         scored = replace(
             scored,
-            evaluation=evaluate_profile_rows(
-                layout, compiled, pinned, synthetic_rows, scored.links
-            ),
+            evaluation=evaluate_profile_rows(layout, scored, pinned, synthetic_rows),
         )
         decision = _with_check(decision, _profile_check(scored.evaluation))
     accepted = decision.action is GateAction.EMIT
@@ -968,9 +967,7 @@ def _decide_against_profile(
             ),
             scored=_not_compared(scored, str(error)),
         )
-    evaluation = evaluate_profile_rows(
-        layout, scored.compiled, pinned, synthetic_rows, scored.links
-    )
+    evaluation = evaluate_profile_rows(layout, scored, pinned, synthetic_rows)
     decision = GateDecision(
         action=GateAction.EMIT, expose_id=expose_id, checks=tuple(binding), evaluation=evaluation
     )
@@ -1551,15 +1548,6 @@ def _withheld_summary(
                     # so the reader had to open the bundle's fidelity
                     # block to learn what had just been refused.
                     declared = ", ".join(f"{k}={v}" for k, v in sorted(outcome.tolerance.items()))
-                    if outcome.reason is not None:
-                        # A statistic over a relationship has no margin to be outside of: the run
-                        # did not compare it, and the reason says why.
-                        lines.append(
-                            f"  - property {outcome.property_id} ({outcome.described}): "
-                            f"{outcome.outcome}, not compared: it {outcome.reason} "
-                            f"(declared {declared})"
-                        )
-                        continue
                     verdict = (
                         f"refused, not compared ({refused[outcome.property_id]}; "
                         f"declared {declared})"

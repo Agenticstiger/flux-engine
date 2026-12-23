@@ -86,7 +86,7 @@ from flux_engine.concordance.projection_checks import (
 from flux_engine.concordance.shares import Holds
 from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError
-from flux_engine.expr2.check import PREDICATE, VALUE, Checked, check
+from flux_engine.expr2.check import PREDICATE, VALUE, Checked, Read, check
 from flux_engine.expr2.errors import Expr2Error
 from flux_engine.expr2.evaluate import decoder, key_value
 from flux_engine.expr2.parser import Side, parse
@@ -115,9 +115,12 @@ from flux_stats.spelling import render_exact
 
 __all__ = [
     "FORM_CHECK",
+    "RowRule",
     "RuleShare",
     "RuleSource",
+    "row_rule",
     "rule_shares",
+    "stored_column",
     "stored_rows",
     "stored_rows_of",
     "within_band",
@@ -301,6 +304,15 @@ def stored_rows(
     return out
 
 
+def stored_column(model: Model, expose_id: str, name: str, cells: Sequence[Any]) -> List[Any]:
+    """One column of an emit as the evaluator holds it; a column the contract lacks stays as it is.
+
+    Raises ``ValueError`` or ``TypeError`` for a cell that is not the spelling its column's type gives.
+    """
+    column = model.exposes[expose_id].columns.get(name)
+    return list(cells) if column is None else [_stored(column, cell) for cell in cells]
+
+
 def stored_rows_of(model: Model, expose_id: str, table: Any) -> List[Dict[str, Any]]:
     """The rows of a :class:`~flux_engine.concordance.decoded.DecodedRows` as the evaluator holds them.
 
@@ -313,16 +325,8 @@ def stored_rows_of(model: Model, expose_id: str, table: Any) -> List[Dict[str, A
     if not isinstance(table, DecodedRows):
         names = list(table[0]) if len(table) else []
         return stored_rows(model, expose_id, names, [[row[n] for n in names] for row in table])
-    columns = model.exposes[expose_id].columns
     names = list(table.names)
-    converted = [
-        (
-            [_stored(columns[name], cell) for cell in table.cells(name)]
-            if name in columns
-            else list(table.cells(name))
-        )
-        for name in names
-    ]
+    converted = [stored_column(model, expose_id, name, table.cells(name)) for name in names]
     return [dict(zip(names, values, strict=True)) for values in zip(*converted, strict=True)]
 
 
@@ -370,6 +374,16 @@ def _covers(when: Optional[Checked], view: Any) -> bool:
     return when is None or bool(when.evaluate(view))
 
 
+def _covers_first(when: Optional[Checked], earlier: Sequence[Optional[Checked]], view: Any) -> bool:
+    """Whether a ``derive`` covers the row: its own *when* holds and none of *earlier* does.
+
+    *earlier* are the conditions of the ``derive`` rules declared before it on the same column,
+    ``None`` for one with no ``when``: the first that covers a row sets the column (EXPR-SPEC-2
+    section 6).
+    """
+    return _covers(when, view) and not any(_covers(condition, view) for condition in earlier)
+
+
 def _check_share(rule: Checked, when: Optional[Checked], rows: Rows, expose_id: str) -> Holds:
     covered = satisfied = 0
     for view in rows.rows(expose_id):
@@ -379,6 +393,83 @@ def _check_share(rule: Checked, when: Optional[Checked], rows: Rows, expose_id: 
         if rule.evaluate(view):
             satisfied += 1
     return Holds(satisfied, covered)
+
+
+@dataclass(frozen=True)
+class RowRule:
+    """A contract rule read one row at a time: a ``check``, or a ``derive`` with an ``expr``."""
+
+    value: Checked
+    when: Optional[Checked]
+    #: The column a ``derive`` sets and how its cells are read; ``None`` for a ``check``.
+    column: Optional[str] = None
+    read: Optional[Callable[[Any], Any]] = None
+    #: The conditions of the ``derive`` rules declared before this one on the same column, ``None``
+    #: for a rule with no ``when``: the first rule that covers a row decides it (EXPR-SPEC-2
+    #: section 6), so a row one of them covers is not this rule's.
+    earlier: Tuple[Optional[Checked], ...] = ()
+
+    @property
+    def reads(self) -> Tuple[Read, ...]:
+        """Every column the rule's texts read, by the way the row reaches it."""
+        texts = (self.value, self.when, *self.earlier)
+        return tuple(read for text in texts if text is not None for read in text.reads)
+
+    def verdict(self, view: Any) -> Optional[bool]:
+        """Whether the row of *view* holds the rule; ``None`` when the rule does not cover it.
+
+        A ``check`` that is unknown on the row does not hold it. A ``derive`` holds when its column
+        is not distinct from the value, so a NULL copied from a NULL holds.
+        """
+        if not _covers_first(self.when, self.earlier, view):
+            return None
+        if self.column is None or self.read is None:
+            return self.value.evaluate(view) is True
+        return bool(self.read(view.get(self.column)) == self.value.evaluate(view))
+
+
+def row_rule(
+    contract_document: Mapping[str, Any], model: Model, expose_id: str, rule_id: str
+) -> Optional[RowRule]:
+    """The invariant *rule_id* of *expose_id* as a :class:`RowRule`.
+
+    ``None`` for a rule that gives no single row a verdict: a ``dependency``, which compares rows
+    with each other, and a ``derive`` with ``aggregate``, which summarises a parent's children.
+    Raises what the rule's text raises when it does not check.
+    """
+    target, wanted = nfc(expose_id), nfc(rule_id)
+    entry = declared_exposes(contract_document).get(target)
+    invariants = _invariants(entry or {})
+    place = next((at for at, item in enumerate(invariants) if nfc(str(item["id"])) == wanted), None)
+    if place is None or "dependency" in invariants[place]:
+        return None
+    invariant = invariants[place]
+
+    def condition(item: Mapping[str, Any]) -> Optional[Checked]:
+        text = item.get("when")
+        return None if text is None else _predicate(text, model, target)
+
+    when = condition(invariant)
+    if "derive" not in invariant:
+        return (
+            RowRule(_predicate(invariant["check"], model, target), when)
+            if "check" in invariant
+            else None
+        )
+    if "expr" not in invariant:
+        return None
+    column = nfc(str(invariant["derive"]))
+    return RowRule(
+        value=_checked_text(invariant, "expr", model, target),
+        when=when,
+        column=column,
+        read=decoder(model.exposes[target].columns[column]),
+        earlier=tuple(
+            condition(item)
+            for item in invariants[:place]
+            if "derive" in item and nfc(str(item["derive"])) == column
+        ),
+    )
 
 
 def _link_path(checked: Checked) -> Tuple[str, ...]:
@@ -525,9 +616,7 @@ def _derive_share(
     read = decoder(model.exposes[expose_id].columns[column])
     covered = satisfied = 0
     for view in rows.rows(expose_id):
-        if not _covers(when, view) or not _reaches(view, reach):
-            continue
-        if any(_covers(condition, view) for condition in earlier):
+        if not _covers_first(when, earlier, view) or not _reaches(view, reach):
             continue
         covered += 1
         if read(view.get(column)) == value.evaluate(view):

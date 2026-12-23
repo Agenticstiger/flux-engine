@@ -757,15 +757,50 @@ last bins bound the values counted.
 
 Each declaration is a statistic over the relationship's **joined rows**: the child rows whose foreign key matches a
 parent row, each with that parent row. A rule's statistic is a `levelHistogram/1` over `["false", "true"]` of the
-joined rows the rule covers (EXPR-SPEC-2 section 6), split into those that violate and those that hold it by the run's
-own check, and its cells count the child table's units where the profile names a unit column
-(PROFILE-SPEC section 5). An expression's is a `marginalHistogram/1` over its bins of the joined rows on which both its operands are
+joined rows the rule covers, split into those that violate and those that hold it as EXPR-SPEC-2 section 6 judges a
+row: a `check` that is not TRUE and a `derive` column that is distinct from its value violate, a column that holds a
+link's sentinel included, since a profile knows no sentinel. Its cells count rows; the units of a table are counted only
+for the threshold a profiler applies before it publishes the table (PROFILE-SPEC section 3). Where several `derive`
+rules set one column, a joined row counts for the first that covers it and for no other. An expression's is a `marginalHistogram/1` over its bins of the joined rows on which both its operands are
 known, a ratio's divisor is not zero, and its value lies inside the bins. PROFILE-SPEC section 3 says how a profiler
 checks these tables before it publishes them, and section 5 where they are written.
 
-The verifier compares a property from one emit's synthetic rows, and these statistics also need the parent's. Until
-FLUX generates across relationships, the profile path records each declared relationship statistic as outside, with
-that reason, under the id `relationship:<name>:rule:<rule>` or `relationship:<name>:expression:<index>`, and the slice path refuses the declaration (`FLX-5039`), since a committed slice holds one table. A block that declares relationship statistics therefore cannot pass `verify` or `ship` until FLUX generates across relationships: the fidelity leg fails (`verify` exits 1) and `ship` withholds the pack (`FLX-8001`). A sampled `verify` names them among the statistics it does not estimate (SAMPLE-SPEC), and the scorecard does not list them (SCORECARD-SPEC).
+Against a pinned profile, `verify` counts each declared statistic on the run's own rows and compares it with the
+profile's as a column's histogram is compared (section 5), and `ship` does so again over the rows it packs. The join
+is the one a path through the relationship reads: `fromColumns` of the child with `toColumns` of the parent, over the
+parent's emitted rows. The profile's statistic is the one its `relationships` entry of the same `name` holds, between
+the same two tables and on the same key columns, for the same rule, or for the same expression on the same bins and the
+same grid. Each statistic is a row of the check under the id `relationship:<name>:rule:<rule>` or
+`relationship:<name>:expression:<index>`, and the block passes only when each is within its tolerance. `sampling: true`
+widens a tolerance as it does for a column's histogram, by the joined rows counted. A table the profile withheld is
+censored, as a withheld group is.
+
+Each side is its own distribution over the rows it counts, so the check says nothing about the child rows a statistic
+leaves out. Where either side leaves out a row, `verify` prints how many each counts, and why the run left its own out, as a note that fails nothing:
+rows that join no parent, rows the rule does not cover, an unknown operand, a zero divisor, a value outside the bins. A
+second note says when a tolerance with `sampling: true` is widened so far, over few counted rows, that it reaches the
+furthest any run can be from the profile, so that none could have failed. A statistic that cannot be counted or compared is refused,
+which fails the block:
+
+| Refused | Code |
+|---|---|
+| the profile holds no such statistic or two entries for the relationship, joins on other columns, reads a number operand as a timestamp or the reverse, or was formed on another grid | `FLX-5037` |
+| a table the statistic is joined to, the parent or one a rule's link reaches, repeats a key in the run's rows, or is joined on the key it keeps versions under: a row then has no one row to be joined with | `FLX-5005` |
+| no joined row is counted, and the profile published the table | `FLX-5005` |
+| the statistic reads a table the run did not write, or rows that cannot be read | `FLX-8001` |
+| an expression reads a cell that is no number, or no timestamp | `FLX-5005`, `FLX-5022` |
+| the contract's FLUID version declares no relationships | `FLX-5034` |
+| the statistic reads a column the run did not write | `FLX-5031` |
+| the rule names a column the contract does not hold, such as a hidden one | `FLX-6113` |
+| the rule is a dependency or a `derive` with `aggregate`, which gives no single row a verdict | `FLX-5030` |
+| the tolerance rounds to zero on the block's grid | `FLX-5002` |
+
+An `asOf` entry does not change the second row of the table. It tells a path which version a row reads, but a profile's
+joined-row table states no date, so nothing says which version the source's rows were joined with. A relationship that
+joins a history on a key of one version, such as its surrogate key, is counted.
+
+A committed slice holds one table, so the slice path refuses the declaration (`FLX-5039`). A sampled `verify` names these
+statistics among those it does not estimate (SAMPLE-SPEC), and the scorecard does not list them (SCORECARD-SPEC).
 
 ## 3. Digests
 

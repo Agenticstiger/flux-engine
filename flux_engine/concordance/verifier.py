@@ -35,7 +35,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from flux_engine.concordance.boundary.slice import PublishedState
 from flux_engine.concordance.boundary.statistic import (
@@ -46,7 +57,7 @@ from flux_engine.concordance.boundary.statistic import (
     require_record_count,
 )
 from flux_engine.concordance.compiler import CompiledFidelity, CompiledProperty, render_exact
-from flux_engine.concordance.errors import FLX_5011, FLX_5037, FLX_5039
+from flux_engine.concordance.errors import FLX_5011, FLX_5037, FLX_5039, FLX_8001
 from flux_engine.concordance.predicate import (
     ColumnDeclaration,
     ColumnKind,
@@ -63,8 +74,13 @@ from flux_engine.core.errors import FluxError
 from flux_stats import Check, StatisticDefinition, definition_for_property
 from flux_stats.cliques import edge_text
 from flux_stats.definitions import MARGINAL_HISTOGRAM
-from flux_stats.fidelity import BinsGrouping
-from flux_stats.fixedpoint import FLX_5005, require_sample
+from flux_stats.fidelity import BinsGrouping, ExpressionDeclaration, Tolerance
+from flux_stats.fixedpoint import (
+    FLX_5005,
+    effective_tolerance,
+    epsilon_marginal_histogram,
+    require_sample,
+)
 from flux_stats.noise import sampling_widening, widening
 from flux_stats.profile import (
     BinGrouping,
@@ -72,10 +88,14 @@ from flux_stats.profile import (
     LinkGrouping,
     Profile,
     ProfileGroup,
+    RelationshipEntry,
     StatisticEntry,
     TableEntry,
 )
 from flux_stats.reading import MS_PER_DAY
+
+if TYPE_CHECKING:  # pragma: no cover - joined.py reads this module's ids
+    from flux_engine.concordance.joined import JoinedRelationship
 
 __all__ = [
     "CENSORED",
@@ -85,13 +105,13 @@ __all__ = [
     "EMIT_STREAM_PREFIX",
     "FidelityEvaluation",
     "GroupOutcome",
+    "JoinedStatistic",
     "NoProofSystem",
     "Outcome",
     "PropertyOutcome",
-    "RELATIONSHIP_NOT_COMPARED",
     "Refusal",
     "emit_stream_digest",
-    "relationship_outcomes",
+    "joined_statistics",
     "relationship_statistic_ids",
     "slice_refusal",
 ]
@@ -231,15 +251,13 @@ class PropertyOutcome:
     group_by: Optional[str]
     tolerance: Mapping[str, str]
     margin: Optional[str]
-    #: ``None`` for a relationship statistic, which has no compiled margin to be tighter than.
+    #: ``None`` for a statistic over a relationship that was refused before it had a margin.
     epsilon: Optional[str]
     outcome: Outcome
     groups: Tuple[GroupOutcome, ...] = ()
     #: What a relationship statistic measures, as a person reads it; ``None`` for a column's
     #: property, which :attr:`described` spells from its kind and columns.
     subject: Optional[str] = None
-    #: Why the outcome is what it is, for a statistic that was not compared; ``None`` otherwise.
-    reason: Optional[str] = None
     #: The variance of each cell of the profile statistic this property was compared with, when
     #: that statistic is noisy (format 1-2-0); ``None`` for an exact one.
     cell_variance: Optional[Fraction] = None
@@ -392,65 +410,115 @@ class FidelityEvaluation:
 # Statistics over a relationship
 # ---------------------------------------------------------------------------
 
-#: Why a relationship statistic is outside (ADR 0011, amendment of 2026-11-18, point 9): it
-#: counts joined rows, and a joined row needs the parent's row beside the child's.
-RELATIONSHIP_NOT_COMPARED = (
-    "needs the parent's synthetic rows, which FLUX does not generate across relationships yet"
-)
 
+@dataclass(frozen=True)
+class JoinedStatistic:
+    """One statistic a block declares over a relationship: a rule's share, or an expression's histogram.
 
-def relationship_outcomes(block: FidelityBlock) -> Tuple[PropertyOutcome, ...]:
-    """One row, outside, for each statistic *block* declares over a relationship.
-
-    A relationship's statistics count the child rows that join a parent row, each with that
-    parent row, and the verifier compares a property from one emit's synthetic rows. Until FLUX
-    generates across relationships there is nothing to compare, and a declaration the run
-    silently skipped is one its owner believes was checked, so each is its own row, outside,
-    never within and never left out. A rule's id is ``relationship:<name>:rule:<rule>`` and an
-    expression's ``relationship:<name>:expression:<index>``, its index in the entry's
-    ``expressions``; neither moves when another entry is added or removed.
+    :attr:`property_id` is ``relationship:<name>:rule:<rule>`` or
+    ``relationship:<name>:expression:<index>``, the index in the entry's ``expressions``; neither
+    moves when another entry is added or removed.
     """
-    rows: List[PropertyOutcome] = []
+
+    relationship: str
+    property_id: str
+    tolerance: Tolerance
+    #: The rule's id, for a rule; ``None`` for an expression.
+    rule: Optional[str] = None
+    expression: Optional[ExpressionDeclaration] = None
+
+    @property
+    def subject(self) -> str:
+        """What it measures, as a person reads it."""
+        if self.expression is None:
+            return f"relationship {self.relationship}, rule {self.rule}"
+        found = self.expression
+        return (
+            f"relationship {self.relationship}, {found.form} of {found.column} and {found.parent}"
+        )
+
+    @property
+    def declaration(self) -> PropertyDeclaration:
+        """The statistic as the property of a column with the same definition declares itself.
+
+        It names no column: its cells are a relationship's, so nothing a column declares (its
+        allocation, its range) says anything of them.
+        """
+        return PropertyDeclaration(
+            index=0,
+            kind=(
+                PropertyKind.LEVEL_HISTOGRAM
+                if self.expression is None
+                else PropertyKind.MARGINAL_HISTOGRAM
+            ),
+            columns=(),
+            tolerance=self.tolerance,
+            bins=() if self.expression is None else self.expression.bins,
+        )
+
+    def compiled(self, block: FidelityBlock) -> CompiledProperty:
+        """The statistic with its margin, as a column's property is compiled.
+
+        A rule's levels encode no value and an expression's edges are grid points, so neither has an
+        encoding error to take off its tolerance.
+        """
+        declaration = self.declaration
+        epsilon = (
+            epsilon_marginal_histogram(block.grid, declaration.bins)
+            if declaration.bins
+            else Fraction(0)
+        )
+        return CompiledProperty(
+            declaration=declaration,
+            epsilon=epsilon,
+            margin=effective_tolerance(block.grid, self.tolerance.magnitude, epsilon),
+        )
+
+    def outcome(self) -> PropertyOutcome:
+        """The statistic's row before it is compared: outside until shown within."""
+        found = self.expression
+        return PropertyOutcome(
+            property_id=self.property_id,
+            kind=self.declaration.kind,
+            columns=() if found is None else (found.column, found.parent),
+            group_by=None,
+            tolerance=self.tolerance.declared,
+            margin=None,
+            epsilon=None,
+            outcome=OUTSIDE,
+            subject=self.subject,
+        )
+
+
+def joined_statistics(block: FidelityBlock) -> Tuple[JoinedStatistic, ...]:
+    """The statistics *block* declares over its relationships, in declared order."""
+    found: List[JoinedStatistic] = []
     for entry in block.relationships:
+        prefix = f"relationship:{entry.relationship}"
         for rule in entry.rules:
-            rows.append(
-                PropertyOutcome(
-                    property_id=f"relationship:{entry.relationship}:rule:{rule.rule}",
-                    kind=PropertyKind.LEVEL_HISTOGRAM,
-                    columns=(),
-                    group_by=None,
-                    tolerance=rule.tolerance.declared,
-                    margin=None,
-                    epsilon=None,
-                    outcome=OUTSIDE,
-                    subject=f"relationship {entry.relationship}, rule {rule.rule}",
-                    reason=RELATIONSHIP_NOT_COMPARED,
+            found.append(
+                JoinedStatistic(
+                    relationship=entry.relationship,
+                    property_id=f"{prefix}:rule:{rule.rule}",
+                    tolerance=rule.tolerance,
+                    rule=rule.rule,
                 )
             )
         for index, expression in enumerate(entry.expressions):
-            rows.append(
-                PropertyOutcome(
-                    property_id=f"relationship:{entry.relationship}:expression:{index}",
-                    kind=PropertyKind.MARGINAL_HISTOGRAM,
-                    columns=(expression.column, expression.parent),
-                    group_by=None,
-                    tolerance=expression.tolerance.declared,
-                    margin=None,
-                    epsilon=None,
-                    outcome=OUTSIDE,
-                    subject=(
-                        f"relationship {entry.relationship}, {expression.form} of "
-                        f"{expression.column} and {expression.parent}"
-                    ),
-                    reason=RELATIONSHIP_NOT_COMPARED,
+            found.append(
+                JoinedStatistic(
+                    relationship=entry.relationship,
+                    property_id=f"{prefix}:expression:{index}",
+                    tolerance=expression.tolerance,
+                    expression=expression,
                 )
             )
-    return tuple(rows)
+    return tuple(found)
 
 
 def relationship_statistic_ids(block: FidelityBlock) -> Tuple[str, ...]:
-    """The ids :func:`relationship_outcomes` gives *block*'s relationship statistics, in order."""
-    return tuple(row.property_id for row in relationship_outcomes(block))
+    """The ids of the statistics *block* declares over its relationships, in declared order."""
+    return tuple(statistic.property_id for statistic in joined_statistics(block))
 
 
 def slice_refusal(block: FidelityBlock) -> Optional[Refusal]:
@@ -1047,6 +1115,24 @@ def _reach(variance: Fraction, cells: int, group: ProfileGroup) -> Fraction:
     return widening(variance, cells, total, group.statistic.k)
 
 
+def _profiled_statistics(
+    held: RelationshipEntry, declared: JoinedStatistic
+) -> Tuple[StatisticEntry, ...]:
+    """What the profile's entry *held* publishes for *declared*'s rule or expression; empty for none."""
+    wanted = declared.expression
+    if wanted is None:
+        return next((entry.statistics for entry in held.rules if entry.rule == declared.rule), ())
+    operands = (wanted.form, wanted.column, wanted.parent)
+    return next(
+        (
+            entry.statistics
+            for entry in held.expressions
+            if (entry.form, entry.column, entry.parent) == operands
+        ),
+        (),
+    )
+
+
 def width_units_of(compiled: CompiledFidelity, entry: CompiledProperty) -> Optional[int]:
     """The declared range's width on the block's grid, for a mean or a quantile.
 
@@ -1088,9 +1174,11 @@ class ClearProfile:
     publishes the column's ``min`` and ``max``). A profile that holds no
     statistic of the property's shape is ``FLX-5037``.
 
-    A statistic the block declares over a relationship is not compared, and is
-    one more outcome, outside, each with its reason
-    (:func:`relationship_outcomes`).
+    A statistic the block declares over a relationship counts joined rows, which
+    need the parent's rows beside the child's. The caller counts them
+    (:func:`flux_engine.concordance.joined.count_joined_rows`) and hands the
+    counts over as *joined*; each is then one more outcome, compared as a
+    column's histogram is. One that was not counted is refused, never left out.
     """
 
     compiled: CompiledFidelity
@@ -1100,6 +1188,8 @@ class ClearProfile:
     #: the profile publishes it under, by that name. The rows carry the linked column under the
     #: same name (:mod:`flux_engine.concordance.linked`).
     link_groupings: Mapping[str, LinkGrouping] = field(default_factory=dict)
+    #: The run's counts of the statistics the block declares over its relationships, by relationship.
+    joined: Mapping[str, JoinedRelationship] = field(default_factory=dict)
 
     def _refused(self, refusal: Refusal) -> FidelityEvaluation:
         return FidelityEvaluation(
@@ -1134,7 +1224,10 @@ class ClearProfile:
             outcome, property_refusals = self._evaluate_property(entry, table)
             outcomes.append(outcome)
             refusals.extend(property_refusals)
-        outcomes.extend(relationship_outcomes(block))
+        for statistic in joined_statistics(block):
+            outcome, property_refusals = self._evaluate_joined(statistic)
+            outcomes.append(outcome)
+            refusals.extend(property_refusals)
         return FidelityEvaluation(
             expose_id=block.expose_id,
             outcomes=tuple(outcomes),
@@ -1429,6 +1522,124 @@ class ClearProfile:
             ),
             [],
         )
+
+    def _joined_reference(
+        self, declared: JoinedStatistic, held: JoinedRelationship
+    ) -> StatisticEntry:
+        """The profile's statistic for *declared*, or refuse (``FLX-5037``).
+
+        The relationship is the profile's entry with the same name between the same two tables,
+        joined on the same key columns: a join on other columns counts other rows.
+        """
+        block = self.compiled.block
+        name = declared.relationship
+        entries = [
+            entry
+            for entry in self.profile.relationships
+            if entry.name == name and entry.child_table == block.expose_id
+        ]
+        if len(entries) != 1:
+            holds = "two entries for" if entries else "no statistics over"
+            raise FluxError(FLX_5037, f"the profile holds {holds} the relationship {name!r}")
+        (found,) = entries
+        profiled = set(zip(found.child_columns, found.parent_columns, strict=True))
+        declared_keys = set(zip(held.child_columns, held.parent_columns, strict=True))
+        if found.parent_table != held.parent_table or profiled != declared_keys:
+            raise FluxError(
+                FLX_5037,
+                f"the profile joins the relationship {name!r} to another table or on other columns "
+                "than the contract",
+            )
+        bits = block.encoding.fractional_bits
+        if declared.expression is not None and self.profile.fractional_bits != bits:
+            raise FluxError(
+                FLX_5037,
+                f"the profile forms the expression on fractionalBits "
+                f"{self.profile.fractional_bits}, the block declares {bits}",
+            )
+        statistics = _profiled_statistics(found, declared)
+        if not statistics:
+            raise FluxError(FLX_5037, f"the profile holds no statistic for {declared.subject}")
+        for candidate in statistics:
+            if candidate.bins == declared.declaration.bins:
+                return candidate
+        raise FluxError(
+            FLX_5037,
+            f"the profile holds a statistic for {declared.subject}, but not with its bins",
+        )
+
+    def _require_operands(
+        self, wanted: ExpressionDeclaration, parent: str, domain: Optional[str]
+    ) -> None:
+        """Refuse (``FLX-5037``) a profile that reads an operand in another unit than the run does.
+
+        A timestamp's difference is in milliseconds, so the bins of a column read as a number are
+        not the bins the run counts on. A ``category`` states no unit: a whole-number column that
+        declares its values is one to a profile, and an operand all the same.
+        """
+        for table, column in (
+            (self.compiled.block.expose_id, wanted.column),
+            (parent, wanted.parent),
+        ):
+            held = self.profile.tables[table].columns[column].domain
+            if held not in (domain, "category"):
+                raise FluxError(
+                    FLX_5037,
+                    f"the profile reads column {column!r} of {table!r} as {held}, the run as {domain}",
+                )
+
+    def _evaluate_joined(self, declared: JoinedStatistic) -> Tuple[PropertyOutcome, List[Refusal]]:
+        """Compare one statistic over a relationship with the profile's, refusing only that one."""
+        base = declared.outcome()
+        property_id = declared.property_id
+        block = self.compiled.block
+        held = self.joined.get(declared.relationship)
+        counted = held.counts.get(property_id) if held is not None else None
+        if isinstance(counted, Refusal):
+            return base, [counted]
+        try:
+            if held is None or counted is None:
+                raise FluxError(
+                    FLX_8001, "the run's joined rows were not counted, so nothing can be compared"
+                )
+            compiled = declared.compiled(block)
+            base = replace(
+                base,
+                margin=render_exact(compiled.margin) if compiled.margin is not None else None,
+                epsilon=render_exact(compiled.epsilon),
+            )
+            reference = self._joined_reference(declared, held)
+            if declared.expression is not None:
+                self._require_operands(declared.expression, held.parent_table, counted.domain)
+            (group,) = reference.groups
+            synthetic = counted.statistic
+            if not group.published or group.statistic is None:
+                censored = GroupOutcome("", 0, synthetic.k, CENSORED)
+                return replace(base, outcome=CENSORED, groups=(censored,)), []
+            outcome, score, _, sampled, cells = self._score(
+                definition_for_property(declared.declaration),
+                replace(_check_of(compiled), subject=property_id, reference_side="profile"),
+                group,
+                synthetic,
+                property_id,
+                1,
+                sampling=(block, compiled),
+                labels=_cell_labels(declared.declaration.kind, reference),
+            )
+        except FluxError as error:
+            return base, [
+                Refusal(code=error.code.code, reason=error.detail, property_id=property_id)
+            ]
+        compared = GroupOutcome(
+            group="",
+            committed_count=group.statistic.k,
+            synthetic_count=synthetic.k,
+            outcome=outcome,
+            score=score,
+            sampling=sampled,
+            cells=cells,
+        )
+        return replace(base, outcome=outcome, groups=(compared,)), []
 
     def _draw_statistic(
         self, entry: CompiledProperty, table: TableEntry, reference: StatisticEntry

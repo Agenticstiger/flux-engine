@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from flux_engine.concordance.calendar_lines import CalendarChecks
     from flux_engine.concordance.compiler import CompiledFidelity
     from flux_engine.concordance.exposure_lines import ExposureChecks
+    from flux_engine.concordance.joined import JoinedRelationship
     from flux_engine.concordance.queries import QueriesDimension
     from flux_engine.concordance.scorecard import (
         ContractShape,
@@ -317,11 +318,14 @@ def evaluate_against_profile(
     pinned: PinnedProfile,
     synthetic_rows: Sequence["Row"],
     link_groupings: Optional[Mapping[str, "LinkGrouping"]] = None,
+    joined: Optional[Mapping[str, "JoinedRelationship"]] = None,
 ) -> "FidelityEvaluation":
     """Compare one emit's declared properties with the pinned profile (PROFILE-SPEC.md §7).
 
     *link_groupings* name the groupings of the properties grouped by a link, whose linked
     column the rows then carry (:func:`flux_engine.concordance.linked.join_linked_columns`).
+    *joined* holds the run's counts of the statistics the block declares over its relationships
+    (:func:`flux_engine.concordance.joined.count_joined_rows`).
     """
     from flux_engine.concordance.verifier import ClearProfile
 
@@ -330,6 +334,7 @@ def evaluate_against_profile(
         profile=pinned.profile,
         synthetic_rows=synthetic_rows,
         link_groupings=link_groupings or {},
+        joined=joined or {},
     ).evaluate()
 
 

@@ -329,6 +329,38 @@ extensions:
       - { emit: orders, rule: paid_after_placed, tolerance: "0.02" }
 ```
 
+**A statistic across two tables.** A profile of format 1-8-0 can also publish statistics over the
+*joined rows* of a relationship, the child rows that find their parent row: how many of them hold a
+contract rule, and a histogram of a child column less, or over, a parent column. `fluid profile` does not
+write them yet; a profiler built on `flux-stats` can. Declare the ones to check in the child's `fidelity`
+block, each with a tolerance:
+
+```yaml
+          relationships:
+            - relationship: sale                 # the relationship's name in the contract
+              rules:
+                - { rule: returned_after_sale, tolerance: { type: distance, measure: totalVariation, max: "0.05" } }
+              expressions:
+                - expression: { difference: { column: sr_returned_date_sk, parent: ss_sold_date_sk } }
+                  bins: ["0", "10", "20", "30", "60", "90", "190"]
+                  tolerance: { type: distance, measure: totalVariation, max: "0.05" }
+```
+
+`verify` counts each one on the run's own joined rows, and `ship` counts it again over the rows it packs. Each
+is one more declared property of the table's fidelity line. A note says how many rows a statistic leaves out, and
+why, beside what the profile counted. It fails nothing, but the comparison does not see those rows, so look at it when
+the two sides count very different shares:
+
+```text
+  fidelity store_returns: passed -- 4 of 4 declared properties within the margin against the pinned profile
+    note: relationship:sale:rule:returned_after_sale counts 294 of the run's 300 rows; left out: 6 not covered by the rule. The profile counts 294 of its 300 rows
+    note: relationship:sale:expression:0 counts 119 of the run's 300 rows; left out: 13 with an unknown operand, 168 outside the bins. The profile counts 119 of its 300 rows
+```
+
+A statistic that has no one answer is refused, and that fails the check: the parent repeats a key, the rule is a
+dependency, or the profile holds no such statistic. [SEAM-FIDELITY-SPEC](../spec/SEAM-FIDELITY-SPEC.md) section 2
+lists every case with its code.
+
 ## 7. A run that pins no profile
 
 A Simulation that pins no profile has no profile to be close to, and `--profile` is still

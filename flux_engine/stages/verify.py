@@ -179,7 +179,8 @@ if TYPE_CHECKING:
     from flux_engine.concordance.calendar_lines import CalendarChecks
     from flux_engine.concordance.compiler import CompiledFidelity
     from flux_engine.concordance.exposure_lines import ExposureChecks
-    from flux_engine.concordance.linked import LinkVersions
+    from flux_engine.concordance.joined import JoinedRelationship
+    from flux_engine.concordance.linked import LinkVersions, ParentRows
     from flux_engine.concordance.queries import QueriesDimension
     from flux_engine.concordance.sampling import SampledEvaluation, SampleRequest
     from flux_engine.concordance.scorecard import ContractShape, Scorecard, TableInput
@@ -1249,6 +1250,9 @@ class ProfileCheck:
     contract: Optional["ContractShape"] = None
     #: The groupings of the properties grouped by a link, by their ``<relationship>.<column>`` key.
     links: Mapping[str, "LinkGrouping"] = field(default_factory=dict)
+    #: The emit's contract, which ``ship`` reads to count the statistics the block declares over a
+    #: relationship again; ``verify`` leaves it out for a block that declares none.
+    joined_contract: Optional[Mapping[str, Any]] = None
     #: Notes that do not fail the check: what the profile publishes that nothing declared reads.
     notes: Tuple[str, ...] = ()
 
@@ -1374,17 +1378,17 @@ def _profile_check(
         rows: Any,
         problem: Any,
     ) -> Tuple[Any, Any]:
-        links = link_groupings(
-            fidelity_input["contract"], expose_id, compiled.block, expose.column_names
-        )
-        if problem is None and links:
-            rows = join_linked_columns(
-                rows,
-                links,
-                lambda parent: _table_of(layout, parent, reader),
-                _link_versions(layout, expose_id, links),
-            )
-        return rows, links
+        contract = fidelity_input["contract"]
+        links = link_groupings(contract, expose_id, compiled.block, expose.column_names)
+        joined: Mapping[str, "JoinedRelationship"] = {}
+        if problem is None:
+            parents = _parent_rows(layout, reader)
+            joined = _joined_rows(contract, compiled, rows, parents)
+            if links:
+                rows = join_linked_columns(
+                    rows, links, parents, _link_versions(layout, expose_id, links)
+                )
+        return rows, (links, joined, contract if compiled.block.relationships else None)
 
     def assess(
         compiled: "CompiledFidelity",
@@ -1392,21 +1396,30 @@ def _profile_check(
         shape: Optional["ContractShape"],
         rows: Any,
         problem: Any,
-        links: Any,
+        extra: Any,
     ) -> ProfileCheck:
+        links, joined, joined_contract = extra
         unread = unused_statistics(expose_id, pinned) if not compiled.properties else ()
+        notes = [unscored_note(unread)] if unread else []
+        evaluation = (
+            refused_evaluation(expose_id, *problem)
+            if problem is not None
+            else evaluate_against_profile(compiled, pinned, rows, links, joined)
+        )
+        if joined:
+            from flux_engine.concordance.joined import coverage_notes
+
+            table = pinned.profile.tables.get(compiled.block.expose_id)
+            notes.extend(coverage_notes(joined, evaluation, table.row_count if table else None))
         return ProfileCheck(
             expose_id=expose_id,
             compiled=compiled,
-            evaluation=(
-                refused_evaluation(expose_id, *problem)
-                if problem is not None
-                else evaluate_against_profile(compiled, pinned, rows, links)
-            ),
+            evaluation=evaluation,
             min_credibility=floor,
             contract=shape,
             links=links,
-            notes=(unscored_note(unread),) if unread else (),
+            joined_contract=joined_contract,
+            notes=tuple(notes),
         )
 
     return _checked_emit(layout, expose_id, entry, reader, gather, assess)
@@ -1507,32 +1520,46 @@ def _link_versions(
     return LinkVersions(own["contract"], expose_id, asof, history_of, versioned)
 
 
-def evaluate_profile_rows(
-    layout: RunLayout,
-    compiled: "CompiledFidelity",
-    pinned: "PinnedProfile",
-    rows: Any,
-    links: Mapping[str, "LinkGrouping"],
-) -> "FidelityEvaluation":
-    """*rows* of an emit compared with the pinned profile, the linked columns of *links* joined in.
+def _parent_rows(layout: RunLayout, reader: Optional[RunRows] = None) -> "ParentRows":
+    """The rows of any other emit of the run, as a linked column and a joined row read them."""
+    return lambda expose_id: _table_of(layout, expose_id, reader)
 
-    A property grouped by a link reads the linked expose's rows of the same run, so the
-    comparison ``ship`` repeats over the emit's rows reads them as :func:`_profile_check` does.
+
+def _joined_rows(
+    contract: Optional[Mapping[str, Any]],
+    compiled: "CompiledFidelity",
+    rows: Any,
+    parents: "ParentRows",
+) -> Mapping[str, "JoinedRelationship"]:
+    """The statistics the block declares over its relationships, counted; none for a block with none."""
+    if contract is None or not compiled.block.relationships:
+        return {}
+    from flux_engine.concordance.joined import count_joined_rows
+
+    return count_joined_rows(contract, compiled.block, rows, parents)
+
+
+def evaluate_profile_rows(
+    layout: RunLayout, check: ProfileCheck, pinned: "PinnedProfile", rows: Any
+) -> "FidelityEvaluation":
+    """*rows* of *check*'s emit compared with the pinned profile again, as ``ship`` does before it packs them.
+
+    A property grouped by a link and a statistic over a relationship read the linked expose's rows
+    of the same run, so they are read here as :func:`_profile_check` reads them.
     """
     from flux_engine.concordance.linked import join_linked_columns
     from flux_engine.stages._scorecard import evaluate_against_profile, refused_evaluation
 
+    compiled, parents = check.compiled, _parent_rows(layout)
+    assert compiled is not None
     try:
-        if links:
-            rows = join_linked_columns(
-                rows,
-                links,
-                lambda parent: _synthetic_rows(layout, parent),
-                _link_versions(layout, compiled.block.expose_id, links),
-            )
+        joined = _joined_rows(check.joined_contract, compiled, rows, parents)
+        if check.links:
+            versions = _link_versions(layout, compiled.block.expose_id, check.links)
+            rows = join_linked_columns(rows, check.links, parents, versions)
     except FluxError as error:
         return refused_evaluation(compiled.block.expose_id, error.code.code, error.detail)
-    return evaluate_against_profile(compiled, pinned, rows, links)
+    return evaluate_against_profile(compiled, pinned, rows, check.links, joined)
 
 
 def _profile_checks(
@@ -2690,11 +2717,8 @@ def _outside_document(outcome: "PropertyOutcome", *, refused: bool) -> Dict[str,
         "refused": refused,
     }
     if outcome.subject is not None:
-        # A statistic over a relationship (ADR 0011, step 3): no column names it alone, and
-        # it is outside because the run did not compare it, which `reason` says.
+        # A statistic over a relationship (ADR 0011, step 3): no column names it alone.
         document["subject"] = outcome.subject
-    if outcome.reason is not None:
-        document["reason"] = outcome.reason
     if outcome.group_by is not None:
         document["groupBy"] = outcome.group_by
         document["groupOrdinals"] = [
@@ -2761,10 +2785,7 @@ def _failure_lines(outcome: Mapping[str, Any]) -> List[str]:
             if code and entry["refused"]
             else "refused, not compared" if entry["refused"] else "outside the declared margin"
         )
-        if entry.get("reason"):
-            # Not compared, so there is no margin it landed outside of.
-            verdict = f"outside, not compared: it {entry['reason']}"
-        elif not entry["refused"]:
+        if not entry["refused"]:
             verdict += _measured_text(entry)
         lines.append(f"property {entry['propertyId']} ({subject}): {verdict}{where}")
     for refusal in outcome.get("refusals", ()):

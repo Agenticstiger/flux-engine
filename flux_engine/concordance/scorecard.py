@@ -553,6 +553,9 @@ class TableScore:
     aggregate: Aggregate
     #: What the score speaks for; ``None`` when the run records no contract for the emit.
     coverage: Optional[Coverage] = None
+    #: Whether the block declares statistics over a relationship, which ``verify`` compares and no
+    #: row here holds.
+    over_relationships: bool = False
 
     @property
     def status(self) -> str:
@@ -569,6 +572,8 @@ def _table_state(table: TableScore) -> str:
     if not table.declares_fidelity and not table.properties:
         return "not measured (no fidelity block)"
     counts = table.aggregate
+    if not counts.properties and table.over_relationships:
+        return "not scored (the statistics over a relationship are not listed here)"
     if not counts.properties:
         return "not scored (the fidelity block declares no property, so nothing is verified)"
     noun = "property" if counts.properties == 1 else "properties"
@@ -1144,6 +1149,7 @@ def _table(
     return TableScore(
         expose_id=table.expose_id,
         declares_fidelity=True,
+        over_relationships=bool(compiled.block.relationships),
         properties=properties,
         refusals=table_refusals,
         aggregate=_aggregate(properties),

@@ -60,7 +60,16 @@ key. A dependency with `bothWays` is refused with `FLX-6210` until a later step.
 
 **Amended 2026-12-17:** the status says what is built and what is not.
 
-**Built:** step 1 (reference dimensions) and step 2 (one-way dependencies); step 3's rules over a relationship, with its bounds forms and shares below 100 %, on kernel 0.2.0; and its statistics side, in profile format `1-8-0`, with the check before the tables leave. **Not built:** a noisy form of the joined-row tables; the fidelity check on them, since the verifier still records each joined-row statistic as outside; a rule that determines a foreign key, a copy of one included, which stays `FLX-6210` ([ADR 0022](./0022-rows-read-their-linked-rows.md) says which copies generate); a dependency with `bothWays` or with a lower bound above zero; and step 3 on kernel 0.1.0, which keeps `FLX-6210`.
+**Amended 2026-12-23:** the verifier compares a relationship's statistics, which the statistics side below had left for
+later. `verify` and `ship` count each declared rule and expression on the run's joined rows, as EXPR-SPEC-2
+section 6 judges a row and by `flux_stats.expressions`, and compare the counts with the pinned profile's as a column's histogram is
+compared. The counts are of rows, not units, because the profile's cells are. A committed slice still refuses the
+declaration. A statistic that has no one answer is refused rather than guessed: a parent that repeats a key or keeps
+versions under it, a rule that gives no single row a verdict, a table or column the run did not write.
+*Alternative:* count what `verify` already reports as a rule's share. *Why not:* that share covers the rows that join no
+parent, which the profile's table leaves out. SEAM-FIDELITY-SPEC section 2 says what is compared and what is refused.
+
+**Built:** step 1 (reference dimensions) and step 2 (one-way dependencies); step 3's rules over a relationship, with its bounds forms and shares below 100 %, on kernel 0.2.0; and its statistics side, in profile format `1-8-0`, with the check before the tables leave, and the fidelity check on them; and a rule that determines a one-column foreign key, as a copy of a foreign key to the same keys or as a bounds form over an ordered key with no gaps (EXPR-SPEC-2 section 6). **Not built:** a noisy form of the joined-row tables; any other rule that determines a foreign key, and any rule that determines a key, which stay `FLX-6210` ([ADR 0022](./0022-rows-read-their-linked-rows.md) says which copies generate); a dependency with `bothWays` or with a lower bound above zero; and step 3 on kernel 0.1.0, which keeps `FLX-6210`.
 
 ## Context
 
