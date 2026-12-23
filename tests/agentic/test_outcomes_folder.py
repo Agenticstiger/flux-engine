@@ -626,7 +626,7 @@ def test_bytes_after_the_last_line_are_refused(clone: Any, folder: Path) -> None
         for tail in (b"SECRET", whole[: whole.index(b"\n")], b"\n"):
             (folder / name).write_bytes(whole + tail)
             reseal(folder)
-            _refused(folder, clone.head, name)
+            _refused(folder, clone.head, name.partition(".")[0])
         (folder / name).write_bytes(whole)
 
 
