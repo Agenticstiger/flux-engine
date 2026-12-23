@@ -341,6 +341,7 @@ _OTHER_KEYS: Tuple[Tuple[str, ...], ...] = (
     ("rates", "#", "hourOfWeek", "#"),
     ("conditions", "*", "#", "count"),
     ("identifiers", "*", "*", "shares", "*"),
+    ("text", "columns", "*", "*", "locales", "*"),
 )
 
 

@@ -343,6 +343,48 @@ natural key follows one goes on with its entities' keys, and a continued stream 
 one, its key or another, is refused (`FLX-3403`). So is a history with `arrivals` whose natural key follows one: a new
 entity needs a new key.
 
+### 6.5 Text cells written by a pinned Faker
+
+A column the Simulation lists under `text` (ADR 0030 sections 5 and 6, SEAM-FIDELITY-SPEC section 3) takes each value
+from one call of a Faker formatter, whose random draws come from the cell's own rule stream:
+
+```text
+path  = ("sim", sim_id, "gen", exposeId, "row", i, "rule", R)      R = the canonical JSON of ["text", column]
+position 0        the locale: categorical over the declared shares (section 4), only when two or more are declared
+positions 1, ...  Faker's draws, one position for each value drawn
+```
+
+The stream is keyed with the row emptied and counted by the row (section 2), so a cell depends on its row and nothing
+else, and any `--jobs` or `--shard` gives the same bytes. A column's `nullFraction` draws at index 0 of the cell's own
+path, as for every column, and a NULL cell reads nothing here. The generator is the one Faker's `Factory.create(locale)` makes, with
+its default providers and weighting, and it is given a random source whose methods read the next position `p`:
+
+| Call | Value |
+|---|---|
+| `random()` | `uniform53 / 2^53` |
+| `getrandbits(k)`, `0 <= k <= 256` | the first `k` bits of the block of `(i, 0, p, 0)`, `w0` first, most significant bit first |
+| `randrange(start, stop, step)`, `randint(a, b)`, `choice(seq)` | the value of the range, or the element, at `bounded(m)`, `m` the number there are |
+| `choices(population, k=n)` | `n` positions, each as `choice` |
+| `choices(population, weights, k=n)` | `n` positions, each the first element whose running sum exceeds `uniform53 * total / 2^53`; a weight is the exact rational its binary64 is, and the sums and the comparison are exact; `cum_weights` in place of `weights` gives the running sums themselves |
+
+Every other method refuses, and so do an empty choice, a weight below zero and a total of zero. A cell takes at most
+4,096 positions from 1. A value is written in NFC, as every string of a row is (KERNEL-SPEC §9). One that is no string,
+holds a lone surrogate, or is longer than its column's declared type allows is refused by row (`FLX-3424`), and nothing
+is repaired.
+
+So a value depends on Faker's code and data, which the declared version fixes, and on these words, which
+`tests/vectors/text-vectors.json` fixes. It does not depend on the Python version, whose `random` promises only
+`random()` across versions. A run under another Faker is refused (`FLX-3423`). The table `text/1` names the formatters
+and locales a column may use: 25 formatters and the 110 locales of Faker 40.54.0, 2,589 pairs. The other 161 are left
+out: 17 call `sample` or `uniform`, 3 do not exist, 25 are the renamed locale `fr_QC`, 2 `catch_phrase` pairs return
+their own template, 10 `country` lists hold garbled names, 103 `prefix` and `suffix` pairs only ever return an empty string, and
+`city` under `it_IT` moves with `PYTHONHASHSEED`. A pair that is left in can still give an empty string on some rows,
+as `company_suffix` does under `zh_TW`.
+
+In a history a text column is carried (section 8.4): it is drawn on an entity's first version and repeated on the
+others. A clone (section 8.8) draws a continued event's text at that row's own number, and a new entity's at its first
+version's row `N + m`, which its later versions repeat.
+
 ## 7. `permute/2` (replaces the round function of KERNEL-SPEC §4.1)
 
 The split, the four alternating Feistel rounds and cycle walking of KERNEL-SPEC §4.1 hold. Only the round function
@@ -1300,6 +1342,7 @@ of a column a key of its own.
 | `tests/vectors/kernel2-streams-vectors.json`, `formattedIdentifiers` | Section 6.4's formatted identifiers: the rows key, each pattern's key and the values of the first rows, for a pattern at its capacity, three patterns with an escaped prefix, a tie, a pattern with no share, and spaces past `2^63` and `2^128`. |
 | `tests/vectors/kernel2-streams-vectors.json`, `countedLayouts` | Section 8.1's counted layouts: the path's key label and key, `e`, `sigma` for every rank, the slot values, the expected counts as exact fractions and the counts per parent row with their offsets, and the parent of the first, the last and a run boundary child row; with no shape, with bins and a minimum, with levels whose slot values total the child rows, with a parent condition, with a hook alone, with a hook and tied expected counts under a shape, with a constant hook, whose counts equal the shape's alone, and with three `one_to_one` layouts, one whose allotment the cap moves from a parent of class `1` to one of class `0`, one the cap leaves as the allotment, and one under a hook that moves two spare children by `y`. |
 | `tests/vectors/kernel2-streams-vectors.json`, `exactAllocations` | Section 8.3's exact allocations: the path's key label and key, the class weights as exact fractions, the counts and first slots per class, and the slot and class of rows; four levels over 26 rows, the same with a `nullFraction` (a NULL class), four bins over 1000 rows (chosen rows only), and a column given the first one, with the parent class and child class of every row, the group sizes and the count of every pair of a parent class and a child class. |
+| `tests/vectors/text-vectors.json` | Section 6.5's text cells: the path's key label and key, counters and blocks; one call of each method of the random source; a column of two locales; and, for each formatter and locale of `text/1`, a sha256 over its first 16 values, cut to 16 hex digits, with the first values of a few pairs written out. |
 | `tests/vectors/kernel2-history-vectors.json` | Section 8.4's and 8.5's paths: each path's key label, key, counters and blocks; the layouts, chains, fits, ended entities and reasons of chosen entries, and the derived counts and allotments of chosen projections. |
 | `tests/vectors/kernel2-transforms-vectors.json` | The logarithm's and AS241's constants by bit pattern; `log` and Φ⁻¹ at their region edges; per declaration, the binary64 constants of section 5.3 and the `z` bits and units of each probed `uniform53`, a declaration whose tails are taken as zero among them; the exponential's units. |
 | `tests/vectors/kernel2-copula-vectors.json` | Section 8.6's copula path: the key label, key, counters and blocks of chosen rows, and for each `u`, `z`, `x`, the bin thresholds, the bin and grid index and the value, and the plan's `alpha`, factor and its digest, for three small copulas: one whose matrix passes, one that is shrunk, and one with a bin of weight zero. |
@@ -1349,6 +1392,10 @@ contract or bundle rule's `R` holds, and a hidden name is one no contract column
 column's is refused), so each address is new. (3) Nothing that exists moves: no existing path changes its address,
 derivation, draws or reading, and every other cell, column and table keeps the bytes it had. (4) `tests/vectors/kernel2-dates-vectors.json`
 holds the key, counters and blocks of the dates stream and of a hidden column's cell path.
+
+The text stream of section 6.5 meets all four. (1) Only a column listed under `text` reads it. (2) Its `R` starts with
+`"text"`, which no other rule stream's does. (3) Nothing that exists moves, and a text column keeps its NULL draw on its
+own cell path. (4) `tests/vectors/text-vectors.json` holds the key label, the key, the counters and the blocks.
 
 The paths of section 8.4 meet all four. Each has at the place after `exposeId` a literal no other shape has there, a
 bundle without a `history` entry never reads them, nothing that exists moves, and

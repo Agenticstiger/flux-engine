@@ -3147,7 +3147,7 @@ def verify(
     if refused is not None:
         return refused
     # Leg 0b. The bundle argument is the one the run was produced from.
-    refused = _require_bundle_unmoved(bundle_directory, loaded)
+    refused = _require_bundle_unmoved(bundle_directory, loaded) or _require_text_library(loaded)
     if refused is not None:
         return refused
     # Leg 0c. The profile the plan pins, paired as `plan` pairs it.
@@ -3398,6 +3398,17 @@ def _require_known_slices(
         require_known_slice_exposes(receipt, committed_slice, flag=flag)
     except FluxError as error:
         return _refused(error, exit_code=2)
+    return None
+
+
+def _require_text_library(loaded: _Loaded) -> Optional[StageResult]:
+    """Step 3b: the Faker that wrote the run's text cells is the one installed (ADR 0030 section 5)."""
+    from flux_engine.stages._text_era import require_planned_faker
+
+    try:
+        require_planned_faker(loaded.recorded_plan)
+    except FluxError as error:
+        return _refused(error)
     return None
 
 

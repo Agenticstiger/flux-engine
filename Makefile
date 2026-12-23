@@ -523,11 +523,13 @@ packaging-smoke:
 	$(CI_SCRATCH)/pkg/build-env/bin/python -m build $(PKG_BUILD_FLAGS) --outdir $(CI_SCRATCH)/pkg/dist .
 	$(CI_SCRATCH)/pkg/build-env/bin/python -m build $(PKG_BUILD_FLAGS) --outdir $(CI_SCRATCH)/pkg/dist $(STATS_DIR)
 	$(BIN)python -c "import glob, sys, tarfile, zipfile; found = [(f, n) for f in sorted(glob.glob(sys.argv[1] + '/*')) for n in ([m for m in zipfile.ZipFile(f).namelist()] if f.endswith('.whl') else [m.split('/', 1)[-1] for m in tarfile.open(f).getnames()] if f.endswith('.tar.gz') else []) if n.startswith(('skills/', '.claude-plugin/'))]; assert not found, 'agent skills in a distribution: %s' % found; print('no skills/ or .claude-plugin/ path in the built wheels and source archives')" $(CI_SCRATCH)/pkg/dist
+	$(BIN)python -c "import email, glob, sys, zipfile; wheel = zipfile.ZipFile(glob.glob(sys.argv[1] + '/flux_sim_engine-*.whl')[0]); held = email.message_from_bytes(wheel.read(next(n for n in wheel.namelist() if n.endswith('.dist-info/METADATA')))); faker = sorted(r for r in held.get_all('Requires-Dist') if r.lower().startswith('faker')); assert len(faker) == 2 and all(' extra == ' in r for r in faker), 'Faker outside the [text] and [dev] extras: %s' % faker; print('the wheel asks for Faker only in an extra:', '; '.join(faker))" $(CI_SCRATCH)/pkg/dist
 	$(BIN)python -m venv $(CI_SCRATCH)/pkg/stats-venv
 	$(CI_SCRATCH)/pkg/stats-venv/bin/pip install --quiet --no-index $(CI_SCRATCH)/pkg/dist/flux_stats-*.whl
 	cd $(CI_SCRATCH)/pkg && ./stats-venv/bin/python -I -c "import importlib.metadata as m, importlib.util as u, sys; from flux_stats.profile import load_profile_text; names = sorted({d.metadata['Name'] for d in m.distributions()} - {'pip', 'setuptools'}); assert names == ['flux-stats'], names; assert u.find_spec('flux_engine') is None, 'flux_engine is importable'; profile, _ = load_profile_text(open(sys.argv[1], encoding='utf-8').read()); print('installed flux-stats', m.version('flux-stats'), 'alone reads a profile of', sorted(profile.tables))" "$(CURDIR)/docs/spec/profile-example.json"
 	$(BIN)python -m venv $(CI_SCRATCH)/pkg/venv
 	$(CI_SCRATCH)/pkg/venv/bin/$(PKG_RUNTIME_INSTALL)
+	cd $(CI_SCRATCH)/pkg && ./venv/bin/python -I -c "import importlib.util as u; assert u.find_spec('faker') is None, 'a plain install brought Faker'"
 	cd $(CI_SCRATCH)/pkg && ./venv/bin/fluxsim gate conform
 	cd $(CI_SCRATCH)/pkg && ./venv/bin/fluxsim describe --self --json > describe.json
 	$(BIN)python -c "import json; a=json.load(open('$(CI_SCRATCH)/pkg/describe.json'))['artifacts']; assert a['spec_version'], a; print('installed wheel describes:', a['version'], a['spec_version'], a['spec_source'])"

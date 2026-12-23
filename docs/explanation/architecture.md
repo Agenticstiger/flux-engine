@@ -150,7 +150,7 @@ flowchart TB
 
 *Each arrow is a direction of import the code uses. None leaves the kernel for `cli`, `engine`, `evidence` or `sinks`, and none leaves `flux_stats`.*
 
-The picture is not a strict stack. `cli` also calls a few packages directly for the commands outside the run, and the kernel uses the port types in `api`, the `spec` shim and one helper of the fidelity check, which is why that arrow has two heads. What the project enforces is narrower and stricter: eight contracts in `pyproject.toml` for import-linter, a tool that checks which module may import which. CI checks them on every pull request.
+The picture is not a strict stack. `cli` also calls a few packages directly for the commands outside the run, and the kernel uses the port types in `api`, the `spec` shim and one helper of the fidelity check, which is why that arrow has two heads. What the project enforces is narrower and stricter: a set of contracts in `pyproject.toml` for import-linter, a tool that checks which module may import which. CI checks them on every pull request.
 
 | Rule | Why |
 |---|---|
@@ -162,6 +162,7 @@ The picture is not a strict stack. `cli` also calls a few packages directly for 
 | Only the sinks may import `pyarrow` or the ADBC driver manager. | The core install stays small; the heavy columnar libraries are extras. |
 | `flux_stats` may not import the engine, the six modules of the first rule, or `hashlib`. | The data owner can install the statistics alone. |
 | Only the consumer-query package (`flux_engine.consumers`) may import `sqlglot`. | Generation reads no SQL, so a run without consumer queries never loads the parser, and the parsed form the engine checks stays in one place. |
+| No import statement names `faker`; `generator.text_cells` loads it by name once its version and its place are checked. | A run without text cells never loads it, and an unchecked copy never runs. |
 
 A module could dodge an import rule by importing a function instead of its module, so `tests/test_architecture.py` also scans the kernel and `flux_stats` for calls to the clock, `uuid` and `random`.
 
@@ -317,7 +318,7 @@ Where a pattern is borrowed, a docstring or a decision record names the source. 
 
 - **Golden digests.** The plans, run digests and component digests of three reference bundles are stored under `tests/golden/` and compared on every test cell in CI. A stored file may change only with a row in `GOLDEN-CHANGELOG.md` that says why.
 - **Conformance vectors.** Vector files under `tests/vectors/` pin canonical bytes, seed streams, cohort splits, both expression languages, how a row becomes a line of output, and the fidelity check. The FLUID SQL/1 vectors are forge-cli's, copied unchanged, and DuckDB serves as an oracle for the parts of SQL that `flux-expr/2` takes over.
-- **Import rules.** `lint-imports` checks the eight contracts above, and `tests/test_architecture.py` scans the calls as well.
+- **Import rules.** `lint-imports` checks the contracts above, and `tests/test_architecture.py` scans the calls as well.
 - **Help snapshots.** `tests/cli/help-snapshots/` records every flag, default and help text of `fluxsim`, for each Python version CI runs. A change to the command surface fails until the snapshots are rewritten and reviewed with it.
 - **Pages that run.** Every command and file on these pages runs as a test (`tests/docs/`), the generated reference pages must match the code, and every link and named path must resolve.
 - **Accuracy and determinism.** Every pull request runs the digest tests on Ubuntu under Python 3.11, 3.12, 3.13 and 3.14 and on macOS under 3.12; the weekly run and each release tag run all seven combinations. The [accuracy program](../accuracy/DESIGN.md) measures whether the samplers draw from the distributions they declare and whether the fidelity check accepts and withholds when it should; PractRand tests streams that sit side by side in the seed tree, and mutation testing runs weekly on the kernel's numerics.

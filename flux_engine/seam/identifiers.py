@@ -54,6 +54,7 @@ __all__ = [
     "IdentifierEntry",
     "Pattern",
     "bound_into_h",
+    "declared_columns",
     "format_expression",
     "identifier_entries_of",
     "patterns_of",
@@ -358,12 +359,12 @@ def read_identifiers_block(
     return found
 
 
-def _formats(expose: Mapping[str, Any]) -> Dict[str, Any]:
-    """Each column of a contract's *expose*, in NFC, with the format it declares or ``None``."""
+def declared_columns(expose: Mapping[str, Any]) -> Dict[str, Mapping[str, Any]]:
+    """Each column a contract's *expose* declares, by its name in NFC."""
     contract = expose.get("contract")
     schema = contract.get("schema") if isinstance(contract, Mapping) else None
     return {
-        nfc(str(column.get("name"))): column.get(FORMAT_KEY)
+        nfc(str(column.get("name"))): column
         for column in (schema if isinstance(schema, Sequence) else ())
         if isinstance(column, Mapping)
     }
@@ -384,13 +385,13 @@ def identifier_entries_of(
     """
     if not listed:
         return ()
-    formats = _formats(expose)
+    declared = declared_columns(expose)
     found: List[IdentifierEntry] = []
     for column in sorted(listed):
         at = f"{where}[{_named(column)}]"
-        if column not in formats:
+        if column not in declared:
             raise FluxError(code, f"{at} is no column of the expose")
-        found.append(_entry(column, listed[column], formats[column], at, code))
+        found.append(_entry(column, listed[column], declared[column].get(FORMAT_KEY), at, code))
     return tuple(found)
 
 

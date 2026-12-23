@@ -1,0 +1,62 @@
+# Two related tables with text columns: names and streets in two locales, an e-mail address that is
+# NULL on a fifth of the rows, and a remark in one locale.
+fluxVersion: "0.5.0"
+kind: Simulation
+id: sim-library
+name: Library Readers
+metadata:
+  owner:
+    team: reading-room
+spec:
+  worldRef: world-library
+  fidelity: deterministic
+  seed: 42
+  timeBounds:
+    start: "2026-01-01T00:00:00Z"
+    end: "2026-07-01T00:00:00Z"
+  personaRefs: [persona-reader]
+  emits:
+    - productRef: library.readers
+      exposeId: reader
+      fluidVersion: "0.7.7"
+      provenance: { contractDigest: "sha256:2b6f797467fd4dc5103c7944ff85dd4997b9ceaa5f9d7a8c01dacef2ea4e21d7" }
+    - productRef: library.readers
+      exposeId: loan
+      fluidVersion: "0.7.7"
+      provenance: { contractDigest: "sha256:2b6f797467fd4dc5103c7944ff85dd4997b9ceaa5f9d7a8c01dacef2ea4e21d7" }
+extensions:
+  com.agentics.flux/1:
+    text:
+      faker: "40.54.0"
+      columns:
+        reader:
+          full_name: { formatter: name, locales: { en_GB: "0.7", de_DE: "0.3" } }
+          street: { formatter: street_address, locales: { en_GB: "0.7", de_DE: "0.3" } }
+          email: { formatter: safe_email, locales: { en_GB: "1" } }
+        loan:
+          remark: { formatter: sentence, locales: { en_GB: "1" } }
+    emits:
+      reader:
+        rows: 300
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            email: { nullFraction: "0.2" }
+            visits: { range: { min: "0", max: "60" } }
+          properties:
+            - { property: mean, column: visits, tolerance: { type: absolute, value: "100" } }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle
+      loan:
+        rows: 900
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            loan_id: { range: { min: "1", max: "900" } }
+            days: { range: { min: "1", max: "28" } }
+          properties:
+            - { property: mean, column: days, tolerance: { type: absolute, value: "10" } }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle

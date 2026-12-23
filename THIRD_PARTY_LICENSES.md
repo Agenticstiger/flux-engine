@@ -1,6 +1,6 @@
 # Third-party licenses
 
-Generated 2026-12-04T08:59:36.298557Z by `scripts/third_party_licenses.py` (documented list derived from pyproject.toml (pip-licenses not installed)).
+Generated 2026-12-23T11:07:06.222893Z by `scripts/third_party_licenses.py` (documented list derived from pyproject.toml (pip-licenses not installed)).
 Every distribution `pyproject.toml` declares appears below; the list is
 derived from those declarations rather than maintained by hand, and
 `tests/test_third_party_licenses.py` fails when one has no entry.
@@ -35,6 +35,7 @@ derived from those declarations rather than maintained by hand, and
 | adbc-driver-sqlite | Apache-2.0 | [dev]: the database sink's tests, against SQLite |
 | duckdb | MIT | [sql]: runs a consumer query over generated rows; also the database sink's tests |
 | sqlglot | MIT | [sql]: reads and checks the SQL of a consumer query |
+| faker | MIT | [text]: the values of a text cell |
 | mcp | MIT | [mcp]: the MCP server of fluxsim mcp |
 | textual | MIT | [tui]: the terminal view of fluxsim clone tui |
 | confluent-kafka | Apache-2.0 | [kafka]: produces each stream to Kafka and writes values through a schema registry; its wheels bundle librdkafka (BSD-2-Clause) |

@@ -83,6 +83,7 @@ from flux_engine.stages._grades import (
     with_generators,
 )
 from flux_engine.stages._identifier_era import require_known_formats
+from flux_engine.stages._text_era import require_known_text, require_planned_faker
 from flux_engine.stages.deliver import open_sink
 from flux_engine.stages.errors import (
     FLX_2101,
@@ -293,6 +294,7 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     plan_projected_reads(document)
     plan_lineage_names(document)
     require_known_formats(document)
+    require_known_text(document)
     require_plan_shortfalls(document)
     return document
 
@@ -1088,6 +1090,7 @@ def _apply(
     try:
         layout.require_real_dirs()
         plan_document = load_recorded_plan(layout)
+        require_planned_faker(plan_document)
         kernel = plan_kernel(plan_document)
         recorded_id = plan_document.get("simulationId")
         set_subject(recorded_id if isinstance(recorded_id, str) else None)

@@ -60,6 +60,7 @@ from flux_engine.seam.identifiers import IDENTIFIERS_KEY
 from flux_engine.seam.links import LINKS_KEY
 from flux_engine.seam.overlay import OVERLAY_KEY
 from flux_engine.seam.projections import PROJECTION_KEYS, PROJECTS_KEY
+from flux_engine.seam.text import TEXT_KEY
 
 __all__ = [
     "EMIT_LABEL",
@@ -428,6 +429,10 @@ def strip_excluded(value: Mapping[str, Any], *, keep_facts: bool = False) -> Dic
             # committed statistic depends on it (ADR 0030 section 1), so ``G`` is blind to the
             # member as well.
             continue
+        elif key == TEXT_KEY:
+            # A text cell is drawn on a path of its own, and no committed statistic depends on it
+            # (ADR 0030 section 5), so ``G`` is blind to the member as well.
+            continue
         elif key == LINKS_KEY:
             # A link's condition decides rows after the statistics are drawn, and no committed
             # state depends on it (ADR 0022 section 5), so ``G`` is blind to the member as well.
@@ -483,8 +488,8 @@ def reusable_extension(
     """The extension entry ``G`` is taken over: ``None`` when it held only bound declarations.
 
     An emit whose only extension entries are the facts, links, bridges, associations, counts,
-    copies, history, projection, asOf, overlay, identifiers, conditions, hidden, hiddenColumns, lifetimes, within
-    and rates members (:func:`strip_excluded` drops them) has no extension as far as ``G`` is
+    copies, history, projection, asOf, overlay, identifiers, text, conditions, hidden, hiddenColumns, lifetimes,
+    within and rates members (:func:`strip_excluded` drops them) has no extension as far as ``G`` is
     concerned, so its ``G`` is the one it had before the Simulation declared them.
     """
     if extension is None:
@@ -502,6 +507,7 @@ def reusable_extension(
         ASOF_KEY,
         OVERLAY_KEY,
         IDENTIFIERS_KEY,
+        TEXT_KEY,
         HIDDEN_KEY,
         HIDDEN_COLUMNS_KEY,
         LIFETIMES_KEY,

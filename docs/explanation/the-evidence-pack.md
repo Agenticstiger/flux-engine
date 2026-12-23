@@ -163,7 +163,8 @@ meets it, and a run below a minimum is refused by `plan`, `apply` and `ship`
 The report's **Column Provenance** section says, for every column of every exposed table,
 how it was produced and from what. A column is one of five things:
 
-- `declared`: the bundle's `fidelity.columns` entry for it decides the draw.
+- `declared`: the bundle decides the draw, by the column's `fidelity.columns` entry, or by its entry
+  under `text`, which names the formatter, the locales and the Faker version.
 - `copied`: an attribute of the simulated world passed through as it is, such as
   `subject.id`. The report says whether the emit's `mapping` block, the vertical's alias
   table or the column's own name picked the attribute.

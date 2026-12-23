@@ -46,12 +46,25 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError, register
 from flux_engine.seam.range_rules import declared_range_bounds
 from flux_stats.fidelity import FLX_3001, declared_enum_values, split_type_params
+
+if TYPE_CHECKING:
+    from flux_engine.seam.text import TextColumn
 
 __all__ = [
     "FLX_3001",
@@ -438,6 +451,10 @@ class CompiledColumn:
         not declared is ``None``, and a strict end is held one millisecond inside. Never hashed.
     declared_range_strict
         Which ends of ``declared_range`` the contract spells strict, for ``verify``'s text.
+    text
+        How a pinned Faker writes the column (ADR 0030 section 5), or ``None``. Set by
+        :meth:`flux_engine.seam.resolve.ResolvedEmit.compile_planned`, so only a column of a
+        plan's expose carries it, as with ``hidden``.
     """
 
     name: str
@@ -450,6 +467,7 @@ class CompiledColumn:
     hidden: bool = False
     declared_range: Optional[Tuple[Optional[int], Optional[int]]] = None
     declared_range_strict: Tuple[bool, bool] = (False, False)
+    text: Optional["TextColumn"] = None
 
     @property
     def type_name(self) -> str:

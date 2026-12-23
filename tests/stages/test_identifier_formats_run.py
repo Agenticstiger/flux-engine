@@ -15,7 +15,7 @@ import shutil
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set
 
 import pytest
 import yaml
@@ -208,6 +208,19 @@ def _digests(bundle: Path) -> Dict[str, Any]:
     }
 
 
+def assert_h_moves_and_g_holds(
+    bundle: Path, folder: Path, *, change: Edit, remove: Edit, changed: Set[str], listed: Set[str]
+) -> None:
+    """``H`` moves for *changed* under *change*, for *listed* under *remove*, and ``G`` for none."""
+    held = _digests(bundle)
+    moved = _digests(_edited(bundle, folder / "moved", simulation=change))
+    unlisted = _digests(_edited(bundle, folder / "unlisted", simulation=remove))
+    assert {name for name in held if held[name].h != moved[name].h} == changed
+    assert {name for name in held if held[name].h != unlisted[name].h} == listed
+    for name in held:
+        assert held[name].g == moved[name].g == unlisted[name].g
+
+
 def test_h_moves_with_the_shares_of_its_own_emit_and_g_never_does(tmp_path: Path) -> None:
     def shares(space: Dict[str, Any]) -> None:
         space["identifiers"]["branch"]["branch_id"]["shares"] = {
@@ -215,15 +228,14 @@ def test_h_moves_with_the_shares_of_its_own_emit_and_g_never_does(tmp_path: Path
             "\\AN\\X999": "0.5",
         }
 
-    listed = _digests(LIBRARY)
-    moved = _digests(_edited(LIBRARY, tmp_path / "moved", simulation=shares))
-    unlisted = _digests(
-        _edited(LIBRARY, tmp_path / "unlisted", simulation=lambda space: space.pop("identifiers"))
+    assert_h_moves_and_g_holds(
+        LIBRARY,
+        tmp_path,
+        change=shares,
+        remove=lambda space: space.pop("identifiers"),
+        changed={"branch"},
+        listed={"branch", "member"},
     )
-    assert {name for name in listed if listed[name].h != moved[name].h} == {"branch"}
-    assert {name for name in listed if listed[name].h != unlisted[name].h} == {"branch", "member"}
-    for name in listed:
-        assert listed[name].g == moved[name].g == unlisted[name].g
 
 
 # --- histories and their projections --------------------------------------------------------------

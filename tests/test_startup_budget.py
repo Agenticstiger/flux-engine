@@ -89,9 +89,11 @@ def test_importing_the_engine_and_its_cli_loads_no_consumer_query_library() -> N
 
 
 @pytest.mark.unit
-def test_the_sql_and_calibrate_extras_carry_exactly_these_pins() -> None:
+def test_the_sql_calibrate_and_text_extras_carry_exactly_these_pins() -> None:
     import tomllib
     from pathlib import Path
+
+    from flux_engine.generator.text_cells import TABLE_FAKER
 
     project = tomllib.loads(
         (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
@@ -99,7 +101,8 @@ def test_the_sql_and_calibrate_extras_carry_exactly_these_pins() -> None:
     extras = project["optional-dependencies"]
     assert extras["sql"] == ["sqlglot==30.33.0", "duckdb>=2.0.1,<2.1", "pyarrow>=18"]
     assert extras["calibrate"] == [f"{project['name']}[sql]", "cma==4.6.0"]
-    for pin in ("duckdb>=2.0.1,<2.1", "sqlglot==30.33.0", "cma==4.6.0"):
+    assert extras["text"] == [f"faker=={TABLE_FAKER}"]
+    for pin in ("duckdb>=2.0.1,<2.1", "sqlglot==30.33.0", "cma==4.6.0", *extras["text"]):
         assert pin in extras["dev"]
 
 
@@ -114,6 +117,8 @@ _NOT_ON_A_PLAIN_RUN = (
     "flux_engine.stages.stored",
     "flux_engine.author.bundle",
     "flux_engine.stages._scratch",
+    "flux_engine.generator.text_cells",
+    "faker",
 )
 
 #: The engine modules a one-job run of the related-star fixture may load: a ratchet above
@@ -127,8 +132,10 @@ _NOT_ON_A_PLAIN_RUN = (
 #: `flux_engine.mcp`, which the command imports only when it runs. Three more, 241, for the identifiers
 #: that follow a format: ``seam.identifiers`` reads the namespace's key as each key's module does,
 #: ``generator.identifier_formats`` holds the layout every key's reader tells from the plain one, and
-#: ``stages._identifier_era`` the plan key that every recorded plan is checked for.
-_MOST_ENGINE_MODULES_ON_A_RUN = 241
+#: ``stages._identifier_era`` the plan key that every recorded plan is checked for. Two more, 243, for
+#: the text cells: ``seam.text`` reads the namespace's key, and ``stages._text_era`` holds the plan key
+#: that every recorded plan is checked for. What draws a text cell, and Faker, load only with one.
+_MOST_ENGINE_MODULES_ON_A_RUN = 243
 
 _RUN_PROBE = """
 import json, sys
