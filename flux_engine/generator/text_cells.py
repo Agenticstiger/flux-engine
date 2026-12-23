@@ -1,0 +1,339 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Text cells written by a pinned Faker (ADR 0030 sections 5 and 6, KERNEL-SPEC-2 section 6.5).
+
+A column the Simulation lists under ``text`` (:mod:`flux_engine.seam.text`) takes each value from
+one Faker call. The call's draws come from the cell's own rule stream, ``("rule", R)`` with ``R``
+the canonical JSON of ``["text", <column>]``: position 0 picks the locale when there are two or
+more, and positions from 1 serve Faker (:class:`~flux_engine.generator.text_random.TextRandom`). So
+a cell depends on its row and nothing else, and any ``--jobs`` or ``--shard`` gives the same bytes.
+
+**The pin** (:func:`require_faker`). Faker's values change between patch releases, so a bundle
+names its version, and a run under another one is refused (``FLX-3423``). The installed
+distribution and the module must both give the pinned version, and the module file must be the one
+the distribution's ``RECORD`` lists: a package named ``faker`` in the current directory is refused
+before it is run.
+
+**A value** is written in NFC, as every string of a row is. One that is no string, that holds a lone
+surrogate or that is longer than its column is refused by row (``FLX-3424``) and never repaired.
+
+Only the module-level ``random`` of the interpreter is out of reach here: patching it would reach
+the program that embeds the engine. The table of formatters and locales is the guard.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.metadata
+import importlib.util
+import threading
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
+
+from flux_engine.core import kernel2
+from flux_engine.core.canonical import canonical_bytes, nfc
+from flux_engine.core.errors import FluxError, register
+from flux_engine.core.kernel2 import CounterStream, Key
+from flux_engine.core.rng import bernoulli, categorical
+from flux_engine.core.seedtree import FLX_2202, SeedTreeRoot
+from flux_engine.generator.families import is_identifier
+from flux_engine.generator.statistics import ColumnStatistics
+from flux_engine.generator.text_random import TextRandom, TextRefused
+from flux_engine.generators.registry import (
+    _metadata_directory,
+    _record_paths,
+    _resolved,
+    _under,
+    _Unreadable,
+)
+from flux_engine.seam.contract import CompiledColumn, CompiledExpose, LogicalKind
+from flux_engine.seam.coverage import printable
+from flux_engine.seam.text import TEXT_KEY, TextColumn
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from flux_engine.generator.paths import CellStreams
+    from flux_engine.generator.rows import ColumnPlan
+
+__all__ = [
+    "FLX_3423",
+    "FLX_3424",
+    "TABLE_FAKER",
+    "TextWriter",
+    "clear_memos",
+    "refuse_text_column",
+    "refuse_text_set_elsewhere",
+    "require_faker",
+    "text_cell",
+    "text_rule_text",
+    "text_values",
+    "writer_of",
+]
+
+FLX_3423 = register(
+    "FLX-3423",
+    "the pinned Faker is not the one installed",
+    "A Simulation with a `text` block names the exact Faker version it was written for, because "
+    "Faker's values change between patch releases. `validate`, `plan`, `apply`, `replay` and "
+    "`verify` refuse to run when Faker is not installed, when the installed distribution or the "
+    "module it loads is another version, or when the module is not a file its distribution "
+    "installed. The message names both versions. Install the pinned one with "
+    "`pip install 'flux-sim-engine[text]'`. The engine's table of formatters and locales was "
+    "checked on one Faker version, so a bundle that pins another is refused with this code too: "
+    "run it with an engine release whose `[text]` extra installs that version.",
+)
+
+FLX_3424 = register(
+    "FLX-3424",
+    "a text cell cannot be written",
+    "A column listed under `text` takes each value from one call of a Faker formatter, and nothing "
+    "of a value is repaired. The message names the expose, the column, the row, the formatter and "
+    "the locale. A value longer than the length its column's type declares needs a longer type in "
+    "the contract, or a formatter with shorter values. A call the engine's random source gives no "
+    "value to, more than 4,096 draws for one cell, or a value that is no text means that the "
+    "installed Faker is not the one the engine's table was checked on: install the pinned one "
+    "again, and report it if the refusal stays.",
+)
+
+#: The Faker version the engine's table of formatters and locales was made and checked on.
+TABLE_FAKER = "40.54.0"
+
+_INSTALL = "pip install 'flux-sim-engine[text]'"
+
+
+def _pin_refused(pin: str, why: str) -> FluxError:
+    return FluxError(
+        FLX_3423, f"the bundle's text is written for Faker {printable(pin)}, and {why} ({_INSTALL})"
+    )
+
+
+def _checked_origin(pin: str) -> Path:
+    """The file of the installed Faker's module, checked and not yet run, or ``FLX-3423``."""
+    try:
+        dist = importlib.metadata.distribution("faker")
+        version = str(dist.version)
+        listed = _record_paths(dist)
+    except importlib.metadata.PackageNotFoundError as error:
+        raise _pin_refused(pin, "Faker is not installed") from error
+    except _Unreadable as error:
+        raise _pin_refused(pin, "the RECORD of the installed Faker cannot be read") from error
+    if version != pin:
+        raise _pin_refused(pin, f"Faker {printable(version)} is installed")
+    holding = _metadata_directory(dist)
+    spec = importlib.util.find_spec("faker")
+    origin = None if spec is None or spec.origin is None else _resolved(spec.origin)
+    if holding is None or origin is None or not _under(origin, holding.parent):
+        raise _pin_refused(pin, "the module `faker` python finds is not the installed one")
+    if origin not in {_resolved(holding.parent / name) for name in listed}:
+        raise _pin_refused(pin, "the module `faker` python finds is not listed in its RECORD")
+    return origin
+
+
+@lru_cache(maxsize=1)
+def _checked_module(pin: str) -> Any:
+    origin = _checked_origin(pin)
+    module = importlib.import_module("faker")
+    if _resolved(getattr(module, "__file__", None) or "") != origin:
+        raise _pin_refused(pin, "the module `faker` this process loaded is not the installed one")
+    return module
+
+
+def require_faker(pin: str) -> Any:
+    """Faker's module at exactly version *pin*, or ``FLX-3423``. Nothing of it runs unchecked."""
+    if pin != TABLE_FAKER:
+        raise _pin_refused(
+            pin, f"this engine writes text with Faker {TABLE_FAKER} and with no other version"
+        )
+    module = _checked_module(pin)
+    version = str(getattr(module, "VERSION", None))
+    if version != pin:
+        raise _pin_refused(pin, f"the module `faker` says it is version {printable(version)}")
+    return module
+
+
+class _Generators(threading.local):
+    """This thread's Faker generators, one for each locale, and the random source they share."""
+
+    def __init__(self) -> None:
+        self.source = TextRandom()
+        self.held: Dict[str, Any] = {}
+
+    def formatter(self, locale: str, name: str) -> Any:
+        generator = self.held.get(locale)
+        if generator is None:
+            generator = importlib.import_module("faker.factory").Factory.create(locale)
+            generator.random = self.source
+            self.held[locale] = generator
+        return getattr(generator, name)
+
+
+_GENERATORS = _Generators()
+
+
+@lru_cache(maxsize=1 << 12)
+def text_rule_text(column: str) -> str:
+    """``R`` of a text column: the canonical JSON of ``["text", <column>]``."""
+    return canonical_bytes(["text", nfc(column)]).decode("utf-8")
+
+
+@dataclass(frozen=True)
+class TextWriter:
+    """Writes the cells of one text column, each from its row's own stream."""
+
+    expose_id: str
+    column: str
+    key: Key
+    text: TextColumn
+    #: The most characters the column's type allows, or ``None``.
+    length: Optional[int]
+
+    def value_at(self, row: int) -> str:
+        """The text of *row*, checked, or ``FLX-3424`` naming the row."""
+        locale = self.text.locales[0][0]
+        if len(self.text.locales) > 1:
+            locale = categorical(CounterStream(self.key, (row, 0)), dict(self.text.locales))
+        _GENERATORS.source.seat(self.key, row)
+        try:
+            value = _GENERATORS.formatter(locale, self.text.formatter)()
+        except TextRefused as refused:
+            raise self._refused(row, locale, str(refused)) from refused
+        except Exception as error:  # noqa: BLE001 (Faker's own failure is the cell's refusal)
+            raise self._refused(row, locale, f"Faker raised {type(error).__name__}") from error
+        why = self._why_not(value)
+        if why is not None:
+            raise self._refused(row, locale, why)
+        return nfc(value)
+
+    def _why_not(self, value: Any) -> Optional[str]:
+        if not isinstance(value, str):
+            return f"the value is a {type(value).__name__} and no text"
+        if any("\ud800" <= character <= "\udfff" for character in value):
+            return "the value holds a lone surrogate, which no UTF-8 text does"
+        size = len(nfc(value))
+        if self.length is not None and size > self.length:
+            return f"the value has {size} characters, and the column's type allows {self.length}"
+        return None
+
+    def _refused(self, row: int, locale: str, why: str) -> FluxError:
+        return FluxError(
+            FLX_3424,
+            f"expose {self.expose_id!r} column {self.column!r} row {row} "
+            f"(formatter {self.text.formatter}, locale {locale}): {why}",
+        )
+
+
+def writer_of(
+    streams: "CellStreams", column: str, text: TextColumn, length: Optional[int]
+) -> TextWriter:
+    """The writer of *column*'s cells over a pass's *streams*, its Faker checked."""
+    require_faker(text.faker)
+    key = streams.rule_key(text_rule_text(column))[1]
+    return TextWriter(streams._expose_id, column, key, text, length)
+
+
+def _streams_of(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str) -> "CellStreams":
+    """*source* when it is the pass's own streams, or streams over its root, which text needs."""
+    from flux_engine.generator.paths import CellStreams
+
+    if isinstance(source, CellStreams):
+        return source
+    root = getattr(source, "root", None)
+    if not isinstance(root, SeedTreeRoot):
+        raise FluxError(FLX_2202, f"{plan.column.name}: text is drawn over the run's root")
+    return CellStreams(root, sim_id, expose_id)
+
+
+def _writer(plan: "ColumnPlan", streams: "CellStreams") -> TextWriter:
+    from flux_engine.generator.plugin import declared_length
+
+    assert plan.column.text is not None
+    length = declared_length(plan.column, plan.statistics)
+    return writer_of(streams, plan.column.name, plan.column.text, length)
+
+
+def text_cell(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str, row: int) -> Any:
+    """The cell of *plan*'s text column at *row*: NULL by its own cell's draw 0, or its text."""
+    streams = _streams_of(plan, source, sim_id, expose_id)
+    fraction = plan.statistics.null_fraction
+    if fraction is not None and bernoulli(streams.stream_at(row, plan.column.name), fraction):
+        return None
+    return _writer(plan, streams).value_at(row)
+
+
+def text_values(plan: "ColumnPlan", streams: "CellStreams", rows: "np.ndarray") -> List[Any]:
+    """:func:`text_cell` of each of *rows*, the NULL draws as one array."""
+    writer = _writer(plan, streams)
+    fraction = plan.statistics.null_fraction
+    if fraction is None:
+        return [writer.value_at(row) for row in rows.tolist()]
+    draws = kernel2.column_uniform53(streams.column_key(plan.column.name), rows, 0)
+    return [
+        None if null else writer.value_at(row)
+        for row, null in zip(
+            rows.tolist(), kernel2.column_bernoulli(draws, fraction).tolist(), strict=True
+        )
+    ]
+
+
+def _refuse(expose_id: str, column: str, reason: str) -> FluxError:
+    from flux_engine.seam.resolve import FLX_3105
+
+    return FluxError(
+        FLX_3105, f"{TEXT_KEY} lists the column {column!r} of {expose_id!r}, which {reason}"
+    )
+
+
+def refuse_text_column(
+    expose_id: str, column: CompiledColumn, declared: ColumnStatistics, draws: bool
+) -> None:
+    """Refuse (``FLX-3105``) a text column by its own declarations: its type, its key, its statistics.
+
+    *draws* says its statistics declare a draw. Text takes the place of a draw, so a column that
+    declares one is refused and neither is left out in silence. A ``nullFraction`` may stand.
+    """
+    if column.logical_type.kind is not LogicalKind.STRING:
+        raise _refuse(expose_id, column.name, f"is {column.type_name}; a text column is a string")
+    if is_identifier(column, declared):
+        raise _refuse(expose_id, column.name, "is an identifier, whose values the engine derives")
+    if column.enum_values:
+        raise _refuse(expose_id, column.name, "names its values in its type; declare its levels")
+    others = (declared.max_cardinality, declared.family, declared.allocation)
+    if draws or declared.identifier_length is not None or any(item is not None for item in others):
+        raise _refuse(
+            expose_id,
+            column.name,
+            f"declares statistics under fidelity.columns[{column.name!r}]; text takes the place of "
+            "a draw, so only a nullFraction may stand beside it",
+        )
+
+
+def refuse_text_set_elsewhere(
+    expose: CompiledExpose, elsewhere: Mapping[str, str], *, counter_based: bool
+) -> None:
+    """Refuse (``FLX-3105``) a text column something else sets, or a run on kernel 0.1.0.
+
+    *elsewhere* gives, by column, what sets it.
+    """
+    for column in expose.columns:
+        if column.text is None:
+            continue
+        if not counter_based:
+            raise _refuse(
+                expose.expose_id,
+                column.name,
+                "kernel 0.2.0 generates; this run is on kernel 0.1.0",
+            )
+        if nfc(column.name) in elsewhere:
+            raise _refuse(expose.expose_id, column.name, f"is {elsewhere[nfc(column.name)]}")
+
+
+def clear_memos() -> None:
+    """Forget the checked module and this thread's generators."""
+    _checked_module.cache_clear()
+    text_rule_text.cache_clear()
+    _GENERATORS.held.clear()

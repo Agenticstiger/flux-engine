@@ -321,6 +321,10 @@ def _vectorized(
             _rows._seam_bytes(plan.seam_digest), streams.key_label(column.name), rows
         )
         return [_rows._identifier_of_digits(d, length=length, as_uuid=as_uuid) for d in digits]
+    if column.text is not None:
+        from flux_engine.generator.text_cells import text_values
+
+        return text_values(column_plan, streams, rows)
     if column_plan.allocated_rows is not None:
         # The draws a cell makes are left unread: the class is the one of its row's slot.
         labels = _allocated(column_plan, plan, streams, rows)

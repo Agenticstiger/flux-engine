@@ -1,0 +1,48 @@
+# A small lending library whose readers have a name, a street, an e-mail address and a remark that no
+# profile publishes levels for.
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: library.readers
+name: Library Readers
+metadata:
+  owner:
+    team: reading-room
+exposes:
+  - exposeId: reader
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: reader, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: reader_id, type: STRING, required: true }
+        - { name: full_name, type: STRING, required: true }
+        - { name: street, type: varchar(120), required: true }
+        - { name: email, type: STRING }
+        - { name: visits, type: INT, required: true }
+    semantics:
+      entities:
+        - { name: reader, type: primary, expr: reader_id }
+  - exposeId: loan
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: loan, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: loan_id, type: INT, required: true }
+        - { name: reader_id, type: STRING, required: true }
+        - { name: remark, type: STRING }
+        - { name: days, type: INT, required: true }
+    semantics:
+      entities:
+        - { name: loan, type: primary, expr: loan_id }
+      relationships:
+        - name: reader
+          to: reader
+          fromColumns: [reader_id]
+          toColumns: [reader_id]
+          cardinality: many_to_one
+          joinType: inner

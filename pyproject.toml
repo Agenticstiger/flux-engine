@@ -160,6 +160,12 @@ calibrate = [
   "flux-sim-engine[sql]",
   "cma==4.6.0",
 ]
+# Text cells (the `text` block of a Simulation; ADR 0030 sections 5 and 6). MIT, and no dependency
+# but tzdata, on Windows. Pinned exactly: Faker's values change between patch releases, and a bundle
+# names the version it was written for. Imported only when a text cell is drawn or its pin is checked.
+text = [
+  "faker==40.54.0",
+]
 # The MCP server (flux_engine.mcp, `fluxsim mcp`): the official Python SDK, MIT. Imported only
 # inside the function that starts the server, so importing the engine or its CLI loads none of it
 # (tests/test_startup_budget.py). The server reaches a living clone through the engine facade and
@@ -267,6 +273,8 @@ dev = [
   "duckdb>=2.0.1,<2.1",
   "sqlglot==30.33.0",
   "cma==4.6.0",
+  # The text cells' tests draw every formatter and locale of the engine's table.
+  "faker==40.54.0",
   # The MCP server's tests (tests/mcp/) run the SDK's in-memory client against it.
   "mcp>=2.3,<3",
   # The terminal view's tests (tests/clone/tui/) drive the app headless, so CI must run them.
@@ -599,6 +607,16 @@ forbidden_modules = ["sqlglot"]
 # package __init__ imports no module of it that does (tests/consumers/test_check.py checks
 # that in a fresh interpreter), so no path that runs without consumer queries loads it.
 ignore_imports = ["flux_engine.consumers.* -> sqlglot"]
+allow_indirect_imports = true
+as_packages = true
+
+[[tool.importlinter.contracts]]
+name = "only the text cells may import Faker"
+type = "forbidden"
+source_modules = ["flux_engine"]
+forbidden_modules = ["faker"]
+# flux_engine.generator.text_cells imports it by name once its version, its origin and its RECORD
+# are checked, so no import statement names it and a run without text cells loads none of it.
 allow_indirect_imports = true
 as_packages = true
 

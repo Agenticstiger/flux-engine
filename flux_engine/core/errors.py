@@ -88,6 +88,7 @@ _CORE_CODE_MODULES: Tuple[str, ...] = (
     "flux_engine.generator.families",
     "flux_engine.generator.relations",
     "flux_engine.generator.statistics",
+    "flux_engine.generator.text_cells",
     "flux_engine.generators.errors",
     "flux_engine.governance.audit",
     "flux_engine.governance.gate",

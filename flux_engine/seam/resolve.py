@@ -238,6 +238,15 @@ from flux_engine.seam.responses import (
     read_responses_block,
 )
 from flux_engine.seam.scorecard import DeclaredProperty, ScorecardDeclaration, read_scorecard_block
+from flux_engine.seam.text import (
+    TEXT_KEY,
+    TextBlock,
+    read_text_block,
+    text_columns_bound,
+    text_columns_of,
+    with_text_columns,
+)
+from flux_engine.seam.text import bound_into_h as text_bound_into_h
 from flux_engine.spec.bundle import MANIFEST_NAME
 from flux_engine.spec.validate import Bundle, canonical_digest, load_yaml_docs, semver_satisfies
 from flux_stats.exact_yaml import (
@@ -291,6 +300,7 @@ __all__ = [
     "load_bundle",
     "declared_continuation",
     "declared_identifiers",
+    "declared_text",
     "declared_overlay",
     "parameter_entries",
     "unused_statistics",
@@ -481,6 +491,7 @@ _NAMESPACE_KEYS: FrozenSet[str] = frozenset(
         COPIES_KEY,
         GENERATORS_KEY,
         IDENTIFIERS_KEY,
+        TEXT_KEY,
         LIFETIMES_KEY,
         WITHIN_KEY,
         RATES_KEY,
@@ -1446,8 +1457,12 @@ class ResolvedEmit:
         return hidden_columns_of(self.extension)
 
     def compile_planned(self) -> CompiledExpose:
-        """The expose the generator plans from: :meth:`compile` and the hidden columns after it."""
-        return with_hidden_columns(self.compile(), self.hidden_columns)
+        """The expose the generator plans from: :meth:`compile` with the hidden columns after it, and
+        each text column marked with how it is written."""
+        return with_text_columns(
+            with_hidden_columns(self.compile(), self.hidden_columns),
+            text_columns_bound(self.extension),
+        )
 
     @property
     def planning_document(self) -> Mapping[str, Any]:
@@ -2111,6 +2126,20 @@ def declared_identifiers(
     return read_identifiers_block(block, emits=emitted, where=located, code=FLX_3105)
 
 
+def declared_text(simulation: Mapping[str, Any], *, where: str = "") -> Optional[TextBlock]:
+    """The text columns *simulation* lists and the Faker they pin, or ``None`` (ADR 0030 section 5).
+
+    Reads ``extensions["com.agentics.flux/1"].text``
+    (:func:`flux_engine.seam.text.read_text_block`) and refuses a malformed block with ``FLX-3105``.
+    A YAML null declares none, as a null namespace does.
+    """
+    declared = _declared_block(simulation, TEXT_KEY, where)
+    if declared is None:
+        return None
+    block, emitted, located = declared
+    return read_text_block(block, emits=emitted, where=located, code=FLX_3105)
+
+
 def declared_overlay(simulation: Mapping[str, Any], *, where: str = "") -> Optional[Overlay]:
     """The profile overlay *simulation* declares, or ``None`` when it declares none (ADR 0030 section 7).
 
@@ -2291,6 +2320,7 @@ def _require_namespace(simulation: Mapping[str, Any], simulation_id: str) -> Non
     declared_rates(simulation, where=simulation_id)
     declared_overlay(simulation, where=simulation_id)
     declared_identifiers(simulation, where=simulation_id)
+    declared_text(simulation, where=simulation_id)
     declared_consumers(simulation, where=simulation_id)
     declared_responses(simulation, where=simulation_id)
     declared_conditions(simulation, where=simulation_id)
@@ -2545,6 +2575,13 @@ def resolve_emit(
     extension = _with_identifiers(
         extension,
         declared_identifiers(simulation, where=simulation_id),
+        expose=expose,
+        expose_id=expose_id,
+        where=where,
+    )
+    extension = _with_text(
+        extension,
+        declared_text(simulation, where=simulation_id),
         expose=expose,
         expose_id=expose_id,
         where=where,
@@ -3520,6 +3557,32 @@ def _with_identifiers(
     return {**(extension or {}), IDENTIFIERS_KEY: member}
 
 
+def _with_text(
+    extension: Optional[Mapping[str, Any]],
+    block: Optional[TextBlock],
+    *,
+    expose: Mapping[str, Any],
+    expose_id: str,
+    where: str,
+) -> Optional[Mapping[str, Any]]:
+    """*extension* with the emit's text columns and their pin bound into it, for ``H`` (ADR 0030 section 5).
+
+    Only an emit the Simulation lists a column of gains the member; every other hashes as before.
+    """
+    member = text_bound_into_h(
+        text_columns_of(
+            block,
+            expose_id,
+            expose,
+            where=f"{where}: extensions[{EXTENSION_NAMESPACE!r}].{TEXT_KEY}",
+            code=FLX_3105,
+        )
+    )
+    if member is None:
+        return extension
+    return {**(extension or {}), TEXT_KEY: member}
+
+
 def _canonicalisation_note(contract_path: Path, declared_digest: str) -> str:
     """Say so when the declared digest is the reference validator's, not ours.
 
@@ -3582,7 +3645,7 @@ def _refuse_kernel2_keys(simulation: Mapping[str, Any], *, where: str) -> None:
     checks what the declaration holds: a malformed ``rates``, or a ``within`` with no lifetime
     to follow, is the same refusal. The keys are ``rates``, ``hiddenColumns``, ``hidden``,
     ``lifetimes`` and ``within`` (ADR 0024 section 1, ADR 0025 section 2), and ``identifiers``
-    (ADR 0030 section 1).
+    and ``text`` (ADR 0030 sections 1 and 5).
     """
 
     def refuse(subject: str, key: str) -> FluxError:
@@ -3608,7 +3671,7 @@ def _refuse_kernel2_keys(simulation: Mapping[str, Any], *, where: str) -> None:
 
     blocks: Dict[str, Any] = {
         key: _namespace_value(simulation, key)
-        for key in (RATES_KEY, LIFETIMES_KEY, WITHIN_KEY, IDENTIFIERS_KEY)
+        for key in (RATES_KEY, LIFETIMES_KEY, WITHIN_KEY, IDENTIFIERS_KEY, TEXT_KEY)
     }
     emits = _namespace_value(simulation, _EMITS_KEY)
     per_emit = emits.items() if isinstance(emits, Mapping) else ()
@@ -3619,6 +3682,7 @@ def _refuse_kernel2_keys(simulation: Mapping[str, Any], *, where: str) -> None:
         LIFETIMES_KEY,
         WITHIN_KEY,
         IDENTIFIERS_KEY,
+        TEXT_KEY,
     ):
         if key in blocks:
             if blocks[key]:

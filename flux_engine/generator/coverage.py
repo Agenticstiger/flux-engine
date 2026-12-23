@@ -11,7 +11,7 @@ a coverage report (:mod:`flux_engine.seam.coverage`), so the same questions
 get the same answers for a generator-driven emit and a scenario-driven one
 (:meth:`flux_engine.seam.mapping.ColumnMapping.coverage`).
 
-Seven outcomes, and nothing else:
+Eight outcomes, and nothing else:
 
 * a column a contract rule determines is ``derived``, decided by ``rule``, and
   its source names the rules' ids (:mod:`flux_engine.generator.rules`); it
@@ -36,6 +36,8 @@ Seven outcomes, and nothing else:
 * a column a generator plugin generates is ``declared``, decided by ``plugin``, and its source is the
   Simulation's ``generators`` key (ADR 0032), which comes before the fidelity block because the plugin,
   not a draw from the block, makes the column;
+* a column a pinned Faker writes is ``declared``, decided by ``text``: its source names the
+  formatter, the Faker version and each locale with its share (ADR 0030 section 5);
 * every other column is ``declared``: its family and parameters come from
   its entry under the emit's ``fidelity.columns``. A refused column never
   gets this far, because :func:`~flux_engine.generator.rows.build_plan`
@@ -81,6 +83,7 @@ from flux_engine.seam.coverage import (
     SOURCE_REFERENCE_PREFIX,
     SOURCE_RELATIONSHIP_PREFIX,
     SOURCE_RULE_PREFIX,
+    SOURCE_TEXT_PREFIX,
     SOURCE_TIME_BOUNDS,
     SOURCE_VERSION_PREFIX,
     ColumnCoverage,
@@ -134,6 +137,10 @@ def _decided(plan: GeneratorPlan, column_plan: Any) -> Tuple[Origin, str, str]:
         return Origin.DECLARED, SOURCE_PLUGIN, "plugin"
     if column_plan.column_type is ColumnType.IDENTIFIER:
         return Origin.DERIVED, SOURCE_IDENTIFIER, "identifier"
+    if column.text is not None:
+        shares = ", ".join(f"{locale} {share}" for locale, share in column.text.locales)
+        written = f"{column.text.formatter} by Faker {column.text.faker} ({shares})"
+        return Origin.DECLARED, SOURCE_TEXT_PREFIX + written, "text"
     if column_plan.defaulted:
         return Origin.DEFAULT, SOURCE_TIME_BOUNDS, "time-bounds"
     return Origin.DECLARED, f"fidelity.columns.{column.name}", "fidelity"

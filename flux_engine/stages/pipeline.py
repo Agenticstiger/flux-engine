@@ -316,6 +316,7 @@ from flux_engine.seam.resolve import (
     declared_generators,
     declared_overlay,
     declared_responses,
+    declared_text,
     load_bundle,
     other_sourced_columns,
     parameter_entries,
@@ -327,6 +328,7 @@ from flux_engine.seam.resolve import (
 )
 from flux_engine.seam.responses import ResponseFamily
 from flux_engine.seam.sinks import NullSink
+from flux_engine.seam.text import TEXT_KEY
 from flux_engine.stages._consumer_check import check_consumer_sql
 from flux_engine.stages._grades import require_declared_grade
 from flux_engine.stages._parallel import (
@@ -346,6 +348,7 @@ from flux_engine.stages._range_setters import (
     uncut_columns,
     validity_range,
 )
+from flux_engine.stages._text_era import require_block_faker
 from flux_engine.stages.progress import muted, port_emitted
 from flux_engine.stages.scaling import (
     FLX_3404,
@@ -2769,6 +2772,7 @@ def _check_declared_blocks(
     check_consumers_declared(simulation, where=where, counter_based=counter_based)
     check_consumer_sql(simulation, resolved_emits, where=where)
     check_conditions_declared(simulation, where=where, counter_based=counter_based)
+    require_block_faker(declared_text(simulation, where=where))
 
 
 def _response_setup(
@@ -3600,7 +3604,25 @@ def check_emit_copula(
     """
     if resolved.is_reference or not declares_copula(resolved.fidelity):
         return
-    build_plan(
+    _placeholder_plan(
+        resolved, rules, sim_id=sim_id, simulation=simulation, counter_based=counter_based
+    )
+    refuse_copula_combinations(resolved, where=sim_id)
+
+
+def _placeholder_plan(
+    resolved: ResolvedEmit,
+    rules: Optional[RulePlan],
+    *,
+    sim_id: str,
+    simulation: Mapping[str, Any],
+    counter_based: bool,
+    plugin: Optional[PluginExpose] = None,
+    projected: bool = False,
+    uncut: FrozenSet[str] = frozenset(),
+) -> GeneratorPlan:
+    """*resolved*'s plan over a placeholder digest and row count, for what `plan` refuses by it."""
+    return build_plan(
         resolved.compile_planned(),
         sim_id=sim_id,
         seam_digest="sha256:" + "0" * 64,
@@ -3610,8 +3632,40 @@ def check_emit_copula(
         related=related_columns(resolved.keys),
         rules=rules,
         generator_version=GENERATOR_VERSION_2 if counter_based else GENERATOR_VERSION,
+        plugin=plugin,
+        projected=projected,
+        uncut=uncut,
     )
-    refuse_copula_combinations(resolved, where=sim_id)
+
+
+def check_emit_text(
+    resolved: ResolvedEmit,
+    rules: Optional[RulePlan],
+    emits: Sequence[ResolvedEmit],
+    *,
+    sim_id: str,
+    simulation: Mapping[str, Any],
+    plugin: Optional[PluginExpose],
+    counter_based: bool,
+) -> None:
+    """What `plan` refuses of an emit's ``text`` columns, for ``validate``, which has no plan.
+
+    A bundle whose rows follow from the run gets no plan from ``validate`` otherwise
+    (:func:`check_relations_declared`), so each emit that lists a text column is planned alone here.
+    """
+    if TEXT_KEY not in (resolved.extension or {}):
+        return
+    _refuse_undrawn_columns(resolved, drawn=plugin is not None, where=sim_id)
+    _placeholder_plan(
+        resolved,
+        rules,
+        sim_id=sim_id,
+        simulation=simulation,
+        counter_based=counter_based,
+        plugin=plugin,
+        projected=names_a_snapshot(resolved.extension),
+        uncut=uncut_columns(resolved, emits),
+    )
 
 
 def _published_rows(
@@ -3705,7 +3759,7 @@ def _plan_emit(
     without having generated a row it then throws away.
     """
     expose = resolved.compile()
-    _refuse_undrawn_formats(
+    _refuse_undrawn_columns(
         resolved,
         drawn=plugins is not None and resolved.expose_id in plugins,
         where=cast.simulation_id,
@@ -3821,24 +3875,23 @@ def with_formats(plan: GeneratorPlan, resolved: ResolvedEmit, *, where: str) -> 
     return with_identifier_formats(plan, entries, related=_related_of(resolved), where=where)
 
 
-def _refuse_undrawn_formats(resolved: ResolvedEmit, *, drawn: bool, where: str) -> None:
+def _refuse_undrawn_columns(resolved: ResolvedEmit, *, drawn: bool, where: str) -> None:
     """Refuse (``FLX-3105``) a listed column of an emit whose rows are not laid out from statistics.
 
     A reference expose holds published rows, and an emit with no ``fidelity`` block copies the
-    simulation's own attributes; neither derives an identifier. *drawn* says a plugin generates
-    the expose, whose identifiers the engine still derives.
+    simulation's own attributes; neither derives an identifier or draws a text. *drawn* says a
+    plugin generates the expose, whose identifiers the engine still derives.
     """
-    if IDENTIFIERS_KEY not in (resolved.extension or {}):
-        return
-    if resolved.is_reference or (resolved.fidelity is None and not drawn):
+    listed = [key for key in (IDENTIFIERS_KEY, TEXT_KEY) if key in (resolved.extension or {})]
+    if listed and (resolved.is_reference or (resolved.fidelity is None and not drawn)):
+        what = "identifiers" if listed[0] == IDENTIFIERS_KEY else "values"
         held = (
             "is a reference expose, whose rows the profile publishes"
             if resolved.is_reference
-            else "declares no fidelity block, so its identifiers are the simulation's own"
+            else f"declares no fidelity block, so its {what} are the simulation's own"
         )
         raise FluxError(
-            FLX_3105,
-            f"{where}: {IDENTIFIERS_KEY} lists columns of {resolved.expose_id!r}, which {held}",
+            FLX_3105, f"{where}: {listed[0]} lists columns of {resolved.expose_id!r}, which {held}"
         )
 
 
@@ -3855,7 +3908,7 @@ def _refuse_listed_columns(
         entries = _formats_of(resolved, where=where)
         if not entries:
             continue
-        _refuse_undrawn_formats(resolved, drawn=resolved.expose_id in plugins, where=where)
+        _refuse_undrawn_columns(resolved, drawn=resolved.expose_id in plugins, where=where)
         expose = resolved.compile_planned()
         statistics = statistics_from_fidelity(expose, resolved.fidelity)
         refuse_unformattable(

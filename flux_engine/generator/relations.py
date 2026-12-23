@@ -6551,6 +6551,7 @@ class _Resolver:
             name = column_plan.column.name
             if (
                 column_plan.family is None
+                and column_plan.column.text is None
                 and column_plan.column_type is not ColumnType.IDENTIFIER
                 and name not in drivers
                 and name not in ruled

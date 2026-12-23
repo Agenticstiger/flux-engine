@@ -35,6 +35,7 @@ derived from those declarations rather than maintained by hand, and
 | adbc-driver-sqlite | Apache-2.0 | [dev]: the database sink's tests, against SQLite |
 | duckdb | MIT | [sql]: runs a consumer query over generated rows; also the database sink's tests |
 | sqlglot | MIT | [sql]: reads and checks the SQL of a consumer query |
+| faker | MIT | [text]: the values of a text cell |
 | mcp | MIT | [mcp]: the MCP server of fluxsim mcp |
 | textual | MIT | [tui]: the terminal view of fluxsim clone tui |
 | confluent-kafka | Apache-2.0 | [kafka]: produces each stream to Kafka and writes values through a schema registry; its wheels bundle librdkafka (BSD-2-Clause) |

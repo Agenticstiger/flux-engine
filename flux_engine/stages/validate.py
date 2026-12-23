@@ -62,6 +62,7 @@ from flux_engine.seam.resolve import (
     FLX_3105,
     declared_generators,
     declared_overlay,
+    declared_text,
     load_bundle,
     profile_reference,
     resolve_all_emits,
@@ -73,11 +74,13 @@ from flux_engine.stages._consumer_check import (
     unchecked_line,
 )
 from flux_engine.stages._plugin_exposes import plugin_exposes, refuse_plugin_combinations
+from flux_engine.stages._text_era import require_block_faker
 from flux_engine.stages.pipeline import (
     check_conditions_declared,
     check_copies_declared,
     check_emit_conditions,
     check_emit_copula,
+    check_emit_text,
     check_flux_side_rule_ids,
     check_generators_declared,
     check_hidden_declared,
@@ -133,6 +136,15 @@ def _check_emit(
         rules,
         sim_id=simulation_id,
         simulation=simulation,
+        counter_based=new_plan_is_counter_based(),
+    )
+    check_emit_text(
+        entry,
+        rules,
+        resolved,
+        sim_id=simulation_id,
+        simulation=simulation,
+        plugin=plugins.get(entry.expose_id),
         counter_based=new_plan_is_counter_based(),
     )
     if entry.fidelity is None:
@@ -207,6 +219,7 @@ def _validate_simulation(
     check_conditions_declared(
         cast.simulation, where=simulation_id, counter_based=new_plan_is_counter_based()
     )
+    require_block_faker(declared_text(cast.simulation, where=simulation_id))
     for entry in resolved:
         warnings.extend(
             _check_emit(
