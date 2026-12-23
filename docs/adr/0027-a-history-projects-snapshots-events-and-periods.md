@@ -770,3 +770,24 @@ events had lost their key and passed it, where 0.19.0 failed it, and `replay` re
   `apply --run-id`, and a clone that makes its first run again) reads the entry as it was made. `verify` scores the
   events, so a run whose events name no entity fails as it did.
 - **What moves.** Nothing: the entry was bound into `H` before and after.
+
+## Amendment of 2026-12-23: another table does not read on through a key the projection sets, nor a `given` or a copied key
+
+The amendment of 2026-11-24 refuses a rule of the projected emit that reads through a relationship whose key the entry
+sets: the link reads the row the relationship drew, and the cell holds the version's key. A rule of another emit met the
+same link in the middle of its path, such as an audit's `change.subscription.status`, and was not refused. It read a row
+the written key does not name, and `fluxsim verify`, which joins the written keys, failed the run.
+
+- **The refusal.** A rule of any emit that sets a column from a path that crosses such a link after its first step is
+  `FLX-3403` at plan, naming the rule, the path, the column and the relationship. It is refused only where something is
+  generated through the link: a projected emit may declare the relationship, as most do, and a `check` that sets nothing
+  is held to the written rows by `verify`, which follows the written keys.
+- **A linked `given`.** A column of the projected emit drawn `given` a column of the row such a link reaches (ADR 0023)
+  followed the level of the drawn row. It is `FLX-3403` too, unless the entry sets the column on every row, so that no
+  row keeps the draw. `verify` scores such a column by its shares, so it did not see the fault.
+- **A copied key.** A foreign key the projected emit copies through such a link (ADR 0022 section 4) took the drawn row's
+  key. It is `FLX-3403` too.
+- **Why not read the cell.** The key names an entity, not one of its versions. A projected row already holds the values
+  of its version, under the history's own names, so the message points there; a value the history does not hold is set there by a rule first.
+- **An `asOf` entry on such a link** does not make it readable: the row it would date is the drawn one.
+- **What moves.** No row. A recorded plan with such a read runs, replays and is verified as it was made.

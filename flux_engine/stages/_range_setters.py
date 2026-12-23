@@ -23,7 +23,11 @@ from typing import TYPE_CHECKING, Any, Dict, FrozenSet, NamedTuple, Optional, Se
 
 from flux_engine.core.canonical import nfc
 from flux_engine.generator.declared_range import range_phrase, range_text
-from flux_engine.generator.projections import projected_cell_names, projection_of
+from flux_engine.generator.projections import (
+    drawn_in_some_kind,
+    projected_cell_names,
+    projection_of,
+)
 from flux_engine.seam.history import history_entries_of
 from flux_engine.seam.keys import declared_exposes, window_ends
 from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, SNAPSHOTS_KEY
@@ -183,6 +187,20 @@ def projected_columns(resolved: "ResolvedEmit", emits: Sequence["ResolvedEmit"])
     if held[0] != SNAPSHOTS_KEY and source is not None:
         names = tuple(projected_cell_names(held[0], held[2], _column_names(source), names))
     return frozenset(nfc(name) for name in names)
+
+
+def replaced_columns(resolved: "ResolvedEmit", emits: Sequence["ResolvedEmit"]) -> FrozenSet[str]:
+    """Those of :func:`projected_columns` the entry sets on every row, whose own draw no row keeps.
+
+    A column only some kinds of a periods entry override is drawn on the other kinds' rows.
+    """
+    found = projected_columns(resolved, emits)
+    held = projection_of(resolved.extension, resolved.expose_id)
+    source = None if held is None else _source_of(held[1], emits)
+    if held is None or held[0] != PERIODS_KEY or source is None:
+        return found
+    partly = drawn_in_some_kind(held[2], _column_names(source))
+    return found - {nfc(name) for name in partly}
 
 
 def uncut_columns(resolved: "ResolvedEmit", emits: Sequence["ResolvedEmit"]) -> FrozenSet[str]:

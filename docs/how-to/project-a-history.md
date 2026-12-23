@@ -460,6 +460,7 @@ Every refusal comes before a row exists, and reads declared values and the plan 
   - a `before` column the event contract requires while `on` keeps `c`, an `after` column it requires while `on` keeps `d`, the event's own key column (the one that holds the history's natural entity) in either place, and an op, a change reason or an `end` with no text in `type`;
   - a `when` that reads a column a cell draws;
   - a period `grain` that is neither given nor declared by the column, and a primary key of a periodic emit that is not a whole number;
+  - a read through a relationship of the projected emit whose key the projection sets: a rule of another table that sets a column from a path that crosses it (`change.subscription.status`), such a rule of the events or periodic emit itself, and a column drawn `given` a column over it or copied through it. The link would read the row the relationship drew, not the one the cell names. Read the column on the projected row itself, which holds its version's values under the history's own names; where the history has no such column, set one there by a rule;
   - a relationship whose parent is a periodic emit, since that parent's rows grow with the window and every pick over them would move. A snapshot or an events emit may be a parent.
 
 ## From a contract

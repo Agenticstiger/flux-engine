@@ -159,6 +159,7 @@ from flux_engine.generator.projections import (
     fallback_notes,
     project_plan,
     projection_of,
+    refuse_links_over_projected_keys,
 )
 from flux_engine.generator.rates import Rates
 from flux_engine.generator.reference import ReferenceRows, build_reference_plan
@@ -346,6 +347,7 @@ from flux_engine.stages._range_setters import (
     SetBy,
     projected_columns,
     range_setter_notes,
+    replaced_columns,
     uncut_columns,
     validity_range,
 )
@@ -2116,6 +2118,9 @@ class PlanEra:
     through its link reaches the version the key picked, as it was made; and a version's read through
     a foreign key its history carries reaches the row picked on the version's own row, not the one
     the stored key names.
+    *projected_links* is true for every recorded plan: something in it may read through a projected
+    emit's link whose key the projection sets, which a new plan refuses (``FLX-3403``, ADR 0027, the
+    third amendment of 2026-12-23).
     """
 
     end_share: str = END_SHARE_OF_ENTITIES
@@ -2133,6 +2138,7 @@ class PlanEra:
     emptied_keys: bool = False
     unnamed_versions: bool = False
     linked_rows: bool = True
+    projected_links: bool = False
 
 
 def _run_bounds(era: PlanEra) -> RunBounds:
@@ -4472,8 +4478,17 @@ def _relate_group(
     contract_keys = compile_keys(resolved_emits[indexes[0]].contract_document)
     if contract_keys is None or not contract_keys.declares_keys:
         return
+    plans = _plans_by_expose([planned_emits[index] for index in indexes])
+    if not era.projected_links:
+        own = {nfc(resolved_emits[index].expose_id): resolved_emits[index] for index in indexes}
+        refuse_links_over_projected_keys(
+            plans,
+            contract_keys,
+            {name: projected_columns(emit, resolved_emits) for name, emit in own.items()},
+            {name: replaced_columns(emit, resolved_emits) for name, emit in own.items()},
+        )
     with_relations = relate_plans(
-        _plans_by_expose([planned_emits[index] for index in indexes]),
+        plans,
         contract_keys,
         _bridges_of([resolved_emits[index] for index in indexes]),
         _weights_of([resolved_emits[index] for index in indexes]),

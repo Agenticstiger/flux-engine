@@ -325,21 +325,149 @@ def _beside_a_drawn_key(contract: Dict[str, Any], document: Dict[str, Any]) -> N
     _audited(contract, document, ["subscription", "other"])
 
 
-@pytest.mark.parametrize(
-    ("edit", "link"),
-    [(_own_key, "subscription"), (_image, "mirror"), (_beside_a_drawn_key, "subscription")],
-    ids=["own-key", "after-image", "beside-a-drawn-key"],
-)
-def test_a_dated_link_whose_key_a_projection_sets_is_not_read_through(
-    tmp_path: Path, edit: Edit, link: str
-) -> None:
-    """The relationship of a change event draws a row, and the event stores the version's key.
+def _undated(contract: Dict[str, Any], document: Dict[str, Any]) -> None:
+    """No entry, and a column every version shares: the read a history allows without a date."""
+    _audited(contract, document, ["subscription"])
+    namespace = document["extensions"][NAMESPACE]
+    del namespace["asOf"]
+    namespace["emits"]["audit"]["rules"][0]["expr"] = "change.subscription.started_on"
 
-    A version of the drawn row's subscription is another entity's, so an ``asOf`` entry on the link
-    lets no other table read it, as when the projected table has no entry.
+
+def _snapshot(contract: Dict[str, Any], document: Dict[str, Any]) -> None:
+    """The audit names a row of the snapshot, whose agent is its version's."""
+    _undated(contract, document)
+    by_id = {entry["exposeId"]: entry for entry in contract["exposes"]}
+    agent = copy.deepcopy(by_id[VERSION]["semantics"]["relationships"][-1])
+    by_id[SNAPSHOT]["semantics"]["relationships"] = [agent]
+    link = by_id["audit"]["semantics"]["relationships"][0]
+    link.update(name="current", to=SNAPSHOT, toColumns=["subscription_id"])
+    rule = document["extensions"][NAMESPACE]["emits"]["audit"]["rules"][0]
+    rule["expr"] = "current.agent.hired_on"
+
+
+@pytest.mark.parametrize(
+    ("edit", "path", "key"),
+    [
+        (_own_key, "change.subscription", "subscription_id"),
+        (_image, "change.mirror", "mirror"),
+        (_beside_a_drawn_key, "change.subscription", "subscription_id"),
+        (_undated, "change.subscription", "subscription_id"),
+        (_snapshot, "current.agent", "agent_id"),
+    ],
+    ids=["own-key", "after-image", "beside-a-drawn-key", "no-entry", "snapshot"],
+)
+def test_a_link_whose_key_a_projection_sets_is_not_read_through(
+    tmp_path: Path, edit: Edit, path: str, key: str
+) -> None:
+    """The relationship draws a row, and the projected table stores the version's key.
+
+    The two name different rows, so no other table reads on through the link, dated or not (ADR
+    0027). The message names the path and the key, and says what to read instead.
     """
     refused = plan_refused(_case(tmp_path, edit=edit), tmp_path / "state")
-    assert "FLX-6106" in refused.stderr and f"{CHANGE}.{link}" in refused.stderr
+    said = " ".join(refused.stderr.split())
+    assert "FLX-3403" in said and f"reads through {path}" in said and repr(key) in said
+    assert "Read a column" in said and "set one there by a rule" in said
+
+
+MONTH = "subscription_month"
+
+
+def _given_plan(contract: Dict[str, Any], document: Dict[str, Any], emit: str) -> None:
+    """A column of *emit* drawn given the plan of the subscription its link reaches."""
+    by_id = {entry["exposeId"]: entry for entry in contract["exposes"]}
+    by_id[emit]["contract"]["schema"].append(_column("note", "STRING"))
+    plans = ("basic", "pro", "team")
+    document["extensions"][NAMESPACE]["emits"][emit]["fidelity"]["columns"]["note"] = {
+        "given": "subscription.plan",
+        "levelWeightsGiven": {
+            plan: {**{level: str(int(level == plan)) for level in plans}, "set": "0"}
+            for plan in plans
+        },
+    }
+
+
+def _overridden(contract: Dict[str, Any], document: Dict[str, Any], *, every: bool) -> None:
+    """A kind of the periods overrides the column; unless *every*, the other kind's rows draw it."""
+    _given_plan(contract, document, MONTH)
+    entry = document["extensions"][NAMESPACE]["periods"][0]
+    sets = {"count": 1, "overrides": {"note": "set"}}
+    entry["kinds"] = [sets, copy.deepcopy(sets) if every else {"count": 1}]
+
+
+def _copied_key(contract: Dict[str, Any], document: Dict[str, Any]) -> None:
+    """The events copy their team through the agent, whose key is the version's."""
+    by_id = {entry["exposeId"]: entry for entry in contract["exposes"]}
+    team = copy.deepcopy(by_id["customer"])
+    team["exposeId"] = team["binding"]["location"]["table"] = "team"
+    team["contract"]["schema"] = [_column("team_id", "INT", True)]
+    team["semantics"] = {"entities": [{"name": "team", "type": "primary", "expr": "team_id"}]}
+    contract["exposes"].append(team)
+
+    def link(name: str, **more: Any) -> Dict[str, Any]:
+        columns = [f"{name}_id"]
+        ends = {"fromColumns": columns, "toColumns": columns}
+        return {"name": name, "to": name, **ends, "cardinality": "many_to_one", **more}
+
+    by_id["agent"]["contract"]["schema"].append(_column("team_id", "INT", True))
+    by_id["agent"]["semantics"]["relationships"] = [link("team")]
+    by_id[CHANGE]["contract"]["schema"].append(_column("team_id", "INT"))
+    by_id[CHANGE]["semantics"]["relationships"] += [
+        link("agent", sharedColumns=["team_id"]),
+        link("team"),
+    ]
+    namespace = document["extensions"][NAMESPACE]
+    namespace["copies"] = True
+    entry = copy.deepcopy(namespace["emits"]["customer"])
+    entry["rows"] = 20
+    entry["fidelity"]["columns"] = {"team_id": {"range": {"min": "1", "max": "20"}}}
+    entry["fidelity"]["properties"][0]["column"] = "team_id"
+    namespace["emits"]["team"] = entry
+    document["spec"]["emits"].append({**document["spec"]["emits"][0], "exposeId": "team"})
+
+
+@pytest.mark.parametrize(
+    ("edit", "said"),
+    [
+        (lambda c, d: _given_plan(c, d, CHANGE), "'note' of 'subscription_change' is drawn given"),
+        (lambda c, d: _overridden(c, d, every=False), f"'note' of '{MONTH}' is drawn given"),
+        (_copied_key, "'team_id' of 'subscription_change' is copied through"),
+    ],
+    ids=["given", "given-beside-an-override", "copied-key"],
+)
+def test_a_column_that_follows_a_link_whose_key_the_projection_sets_is_refused(
+    tmp_path: Path, edit: Edit, said: str
+) -> None:
+    refused = plan_refused(_case(tmp_path, edit=edit), tmp_path / "state")
+    text = " ".join(refused.stderr.split())
+    assert "FLX-3403" in text and said in text
+
+
+def test_a_given_no_row_keeps_is_not_refused(tmp_path: Path) -> None:
+    """Every kind of the periods overrides the column, so no row holds what the link would give it."""
+    bundle = _case(tmp_path, edit=lambda c, d: _overridden(c, d, every=True))
+    rows = _rows(run_bundle(bundle, tmp_path / "state"), MONTH)
+    assert rows and {row["note"] for row in rows} == {"set"}
+
+
+def test_a_plan_recorded_with_such_a_read_replays_its_own_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle, state = _case(tmp_path, edit=_undated), tmp_path / "state"
+    layout, digest = run_as_before(
+        bundle,
+        state,
+        monkeypatch,
+        "_planned_with_projections",
+        era=pipeline.PlanEra(projected_links=True),
+    )
+    recorded = layout.emit_path("audit").read_bytes()
+    for jobs in (1, 4):
+        replayed = replay(
+            bundle, run_id=layout.run_id, assert_digest=digest, state_dir=state, jobs=jobs
+        )
+        assert replayed.success, replayed.stderr
+        assert layout.emit_path("audit").read_bytes() == recorded
 
 
 def test_a_dated_link_whose_key_a_projected_table_draws_is_read_through(tmp_path: Path) -> None:

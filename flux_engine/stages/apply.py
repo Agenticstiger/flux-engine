@@ -573,6 +573,7 @@ def _recorded_era(plan_document: Mapping[str, Any]) -> "_pipeline.PlanEra":
         emptied_keys=True,
         unnamed_versions=True,
         linked_rows=plan_linked_rows(plan_document),
+        projected_links=True,
     )
 
 
