@@ -5,7 +5,7 @@ description: "Change a FLUID contract, copy its new digest into the Simulation, 
 
 # Use the FLUID seam
 
-Goal: change the columns a run emits. The Simulation refers to a FLUID contract and never restates it. Its `emits[]` entry names the contract (`productRef`), the stream in it (`exposeId`), the FLUID version range (`fluidVersion`) and the contract's digest (`provenance.contractDigest`). The digest makes a contract change a deliberate act. For the contract format, see the [FLUID Spec](https://open-data-protocol.github.io/fluid/).
+Goal: change the columns a run emits. The Simulation refers to a FLUID contract and never restates it. Its `emits[]` entry names the contract (`productRef`), the stream in it (`exposeId`), the FLUID version range (`fluidVersion`) and the contract's digest (`provenance.contractDigest`). The digest makes a contract change a deliberate act. A Simulation emits each `exposeId` once: a run keeps the rows under that name alone, so two contracts that share one are refused ([FLX-3105](../reference/errors/FLX-3105.md)). For the contract format, see the [FLUID Spec](https://open-data-protocol.github.io/fluid/).
 
 ## 1. Start a project
 

@@ -1,0 +1,3 @@
+### Fixed
+
+- A Simulation that emits one `exposeId` more than once, from two contracts or from one under two version ranges, is refused with `FLX-3105`, and the message names each entry with its contract, and the `exposeId`. A run keeps an emit's rows under its `exposeId` alone, so before this `fluxsim run` of two contracts that shared one wrote only the rows of the emit listed last and exited 0, and `verify` and `replay` agreed with it. `validate`, `plan` and `run` refuse such a bundle now, and so do `apply`, `replay`, `verify` and `ship` for a plan or a run made from one before; they leave its files as they are. Keep one of the emits, give the exposes different `exposeId`s, or emit them from separate Simulations.

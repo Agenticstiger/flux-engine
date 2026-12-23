@@ -28,7 +28,7 @@ from flux_engine.evidence.report import StoredGenerator
 from flux_engine.generators.errors import FLX_3123
 from flux_engine.generators.registry import normalize_distribution
 from flux_engine.seam.generators import GeneratorDeclaration, model_document
-from flux_engine.seam.resolve import declared_generators, load_bundle
+from flux_engine.seam.resolve import declared_generators, load_bundle, require_one_emit_per_expose
 from flux_engine.stages import pipeline as _pipeline
 from flux_engine.stages.errors import InputDigestMoved
 from flux_engine.stages.plan import GENERATORS_PLAN_KEY
@@ -65,7 +65,9 @@ def declared_for_run(
     ``()`` when it declares none. ``None`` when the bundle cannot be read, so the stage that goes on
     reports it as it always did. A bundle that declares a plugin (or a plan that records one) whose
     ``inputDigest`` is not the plan's is the moved bundle ``FLX-2101`` names: its declaration is not
-    the one the plan was made from, and nothing is decided from it.
+    the one the plan was made from, and nothing is decided from it. The plan's own bundle is refused
+    when it gives an ``exposeId`` twice (``FLX-3105``), before a stage is committed or a run is kept:
+    a plan made before that was refused holds one of the emits only.
     """
     from flux_engine.runtime import resolve_cast
 
@@ -79,6 +81,8 @@ def declared_for_run(
     planned = plan_document.get("inputDigest")
     if current != planned and (declared or GENERATORS_PLAN_KEY in plan_document):
         raise InputDigestMoved(planned=str(planned), current=current)
+    if current == planned:
+        require_one_emit_per_expose(cast.simulation, where=cast.simulation_id)
     return declared
 
 
