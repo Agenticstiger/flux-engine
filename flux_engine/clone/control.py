@@ -33,7 +33,8 @@ none of them:
 checks that it is a regular file of at most 4 KiB with one name, owned by the user running the
 clone, with no group or other permission, and parses it by name: an unknown member,
 a sequence number other than the last one plus one and a pace that does not parse are each
-refused. A refused file is logged by its refusal's name and the writer runs on.
+refused. A refused file is logged by its refusal's name and the writer runs on. A file that is
+replaced between its open and its check is opened again, five times at most, and judged anew.
 
 **Whose directory.** The trusted owner is the user running the process (``os.geteuid()``), never
 whoever owns the directory: a directory owned by another user, or one that grants a group or other
@@ -123,6 +124,11 @@ _LOOK_SECONDS = 0.02
 _MOST_PACE_CHARS = 40
 #: The largest sequence number: the top of the integers RFC 8785 writes exactly.
 _MOST_SEQUENCE = 2**53 - 1
+
+#: How many times a file that is replaced while it is being read is opened before it is refused.
+_MOST_OPENS = 5
+#: The name of the refusal of a file that lost its name between its open and its check.
+_REPLACED = "replaced"
 
 _LOG = logging.getLogger(__name__)
 
@@ -372,6 +378,22 @@ def require_private_directory(clone_dir: Union[str, Path]) -> None:
 def _read_owned(path: Path, owner: int) -> Optional[bytes]:
     """The bytes of the control or live file at *path*, or ``None`` when there is no such file.
 
+    Both files are replaced by a rename, so a file can lose its name between its open and its check.
+    It is then opened again by name and judged from the start, :data:`_MOST_OPENS` times at most
+    and without a wait. Every other refusal of :func:`_read_once` stands at once.
+    """
+    for _ in range(_MOST_OPENS - 1):
+        try:
+            return _read_once(path, owner)
+        except ControlRefused as refusal:
+            if refusal.name != _REPLACED:
+                raise
+    return _read_once(path, owner)
+
+
+def _read_once(path: Path, owner: int) -> Optional[bytes]:
+    """One open of the file at *path*: its bytes, or ``None`` when there is no such file.
+
     Opened without following a link and without blocking, and judged on the descriptor: a regular
     file with one name, at most :data:`MAX_BYTES`, owned by *owner*, with no group or other
     permission. Anything else is a :class:`ControlRefused`, named.
@@ -389,6 +411,8 @@ def _read_owned(path: Path, owner: int) -> Optional[bytes]:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             raise ControlRefused("not-a-regular-file", f"{path.name} is not a regular file")
+        if info.st_nlink == 0:
+            raise ControlRefused(_REPLACED, f"{path.name} was replaced each time it was opened")
         if info.st_nlink != 1:
             raise ControlRefused(
                 "more-than-one-name", f"{path.name} has more than one name (a hard link)"
