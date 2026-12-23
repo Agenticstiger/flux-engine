@@ -155,7 +155,10 @@ statistic of a column; each says how many rows hold something.
 
 - **A fact** (`"property": "fact"`, `invariants`) is one rule of an emit, checked on
   the run's rows as the share that holds: `run` is `{satisfied, total, share}`, the
-  rows the rule covers and the rows that satisfy it (EXPR-SPEC-2 section 6). Its
+  rows the rule covers and the rows that satisfy it (EXPR-SPEC-2 section 6). Where several
+  `derive` rules set one column, the rule is counted alone here, over every row its own `when`
+  covers, as a profile measures it. `verify`'s verdict on the rule counts only the rows that no
+  earlier rule covers. Its
   `propertyId` is `fact:<exposeId>.<ruleId>`. `profile` is the same share as the
   profile measured it on the data, the `true` count over the published counts of
   the fact's entry in the profile's `invariants` section (PROFILE-SPEC.md section 5),

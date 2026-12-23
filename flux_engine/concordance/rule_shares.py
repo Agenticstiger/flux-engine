@@ -17,10 +17,11 @@ of an emit, the rows it covers and the rows that satisfy it: a
   holds another violates the dependency; a row with a NULL in ``from`` reaches no key and is not
   covered.
 
-A rule with a ``when`` covers the rows where it is true. A text that is unknown on a row (a NULL
-in a comparison) does not satisfy it: truth is two-valued (EXPR-SPEC-2 section 4). A rule that
-reads another row reads it through the rows of the exposes it names, so a check over a link needs
-the parent's rows.
+A rule with a ``when`` covers the rows where it is true. Of several ``derive`` rules on one column,
+the first in declared order that covers a row sets it, so the row is that rule's alone. A text that
+is unknown on a row (a NULL in a comparison) does not satisfy it: truth is two-valued (EXPR-SPEC-2
+section 4). A rule that reads another row reads it through the rows of the exposes it names, so a
+check over a link needs the parent's rows.
 
 The FLUX-side rules of an emit (EXPR-SPEC-2 section 1, the extension's ``rules``) are checked the
 same way. A contract ``derive`` with ``aggregate`` is checked on every parent row as a ``derive``
@@ -160,6 +161,10 @@ class RuleShare:
     #: ADR 0024 section 8), and the largest gap from it, as shares, the check allows.
     target: Optional[Fraction] = None
     allowed: Optional[Fraction] = None
+    #: The rule counted alone, over every row its own ``when`` covers, where a rule before it on the
+    #: same column takes some of them; ``None`` elsewhere. A profile measures each rule alone, so this
+    #: is the count its share is compared with, and never what decides whether the rule is met.
+    alone: Optional[Holds] = None
 
     @property
     def name(self) -> str:
@@ -475,16 +480,21 @@ def _derive_share(
     expose_id: str,
     model: Model,
     reach: Sequence[str] = (),
+    earlier: Sequence[Optional[Checked]] = (),
 ) -> Holds:
     """The share of covered rows whose *column* is what *value* reads.
 
-    A row is covered where *when* holds and, for a copy (*reach* names its path), where the path
-    reaches a row: a row whose link reaches none is not the copy's to decide.
+    A row is covered where *when* holds and none of *earlier* does, the conditions of the ``derive``
+    rules declared before this one on the same column (``None`` for one with no ``when``): the first
+    that covers a row sets the column (EXPR-SPEC-2 section 6). A copy (*reach* names its path) covers
+    a row only where the path reaches one: a row whose link reaches none is not the copy's to decide.
     """
     read = decoder(model.exposes[expose_id].columns[column])
     covered = satisfied = 0
     for view in rows.rows(expose_id):
         if not _covers(when, view) or not _reaches(view, reach):
+            continue
+        if any(_covers(condition, view) for condition in earlier):
             continue
         covered += 1
         if read(view.get(column)) == value.evaluate(view):
@@ -778,9 +788,25 @@ class _Scoring:
     links: Sequence[Any]
     copied: Dict[Tuple[str, str], Tuple[str, ...]] = field(default_factory=dict)
     found: List[RuleShare] = field(default_factory=list)
+    #: The conditions of the ``derive`` rules met so far, in declared order, by the column they set.
+    conditions: Dict[str, List[Optional[Checked]]] = field(default_factory=dict)
+
+    def earlier(self, column: str, when: Optional[Checked]) -> Tuple[Optional[Checked], ...]:
+        """The conditions of the rules that come before one on *column*, whose own is *when*."""
+        held = self.conditions.setdefault(column, [])
+        before = tuple(held)
+        held.append(when)
+        return before
 
     def add(
-        self, rule_id: str, form: str, origin: str, holds: Holds, enforced: bool, band: Any = None
+        self,
+        rule_id: str,
+        form: str,
+        origin: str,
+        holds: Holds,
+        enforced: bool,
+        band: Any = None,
+        alone: Optional[Holds] = None,
     ) -> None:
         """Record one rule's share; a rule is enforced only when the run generated under it."""
         self.found.append(
@@ -792,8 +818,30 @@ class _Scoring:
                 holds=holds,
                 enforced=enforced and self.source.generated,
                 band=band,
+                alone=alone,
             )
         )
+
+    def add_derive(
+        self,
+        rule_id: str,
+        origin: str,
+        column: str,
+        value: Checked,
+        when: Optional[Checked],
+        reach: Sequence[str] = (),
+        band: Any = None,
+    ) -> None:
+        """Record one ``derive`` rule's share, and its share counted alone where a rule came before it."""
+        earlier = self.earlier(column, when)
+
+        def share(before: Sequence[Optional[Checked]]) -> Holds:
+            return _derive_share(
+                value, column, when, self.rows, self.target, self.model, reach, before
+            )
+
+        alone = share(()) if earlier else None
+        self.add(rule_id, FORM_DERIVE, origin, share(earlier), True, band, alone)
 
 
 def _score_contract_rules(scoring: _Scoring, entry: Mapping[str, Any]) -> None:
@@ -844,38 +892,17 @@ def _score_contract_derive(
     band: Any,
 ) -> None:
     """Score one contract derive rule, an aggregate only when the run generated it."""
-    model, rows, target, links = scoring.model, scoring.rows, scoring.target, scoring.links
+    model, target, links = scoring.model, scoring.target, scoring.links
     column = nfc(str(invariant["derive"]))
     if "expr" not in invariant:
         if _generated_aggregate(invariant, scoring.source.counted):
-            scoring.add(
-                rule_id,
-                FORM_DERIVE,
-                ORIGIN_CONTRACT,
-                _derive_share(
-                    _checked_aggregate(invariant, model, target),
-                    column,
-                    when,
-                    rows,
-                    target,
-                    model,
-                ),
-                True,
-                band,
-            )
+            summary = _checked_aggregate(invariant, model, target)
+            scoring.add_derive(rule_id, ORIGIN_CONTRACT, column, summary, when, band=band)
         return  # an aggregate that does not generate follows the generator
     value = _checked_text(invariant, "expr", model, target)
     _note(scoring.copied, links, column, value)
-    scoring.add(
-        rule_id,
-        FORM_DERIVE,
-        ORIGIN_CONTRACT,
-        _derive_share(
-            value, column, when, rows, target, model, _sentinel_path(links, column, value)
-        ),
-        True,
-        band,
-    )
+    reach = _sentinel_path(links, column, value)
+    scoring.add_derive(rule_id, ORIGIN_CONTRACT, column, value, when, reach, band)
 
 
 def _score_bundle_rules(scoring: _Scoring) -> None:
@@ -887,17 +914,12 @@ def _score_bundle_rules(scoring: _Scoring) -> None:
             holds = _check_share(flux_rule.value, flux_rule.when, rows, target)
             scoring.add(flux_rule.id, FORM_CHECK, ORIGIN_BUNDLE, holds, False)
         else:
-            _note(scoring.copied, links, nfc(flux_rule.derive), flux_rule.value)
-            holds = _derive_share(
-                flux_rule.value,
-                nfc(flux_rule.derive),
-                flux_rule.when,
-                rows,
-                target,
-                model,
-                _sentinel_path(links, nfc(flux_rule.derive), flux_rule.value),
+            column = nfc(flux_rule.derive)
+            _note(scoring.copied, links, column, flux_rule.value)
+            reach = _sentinel_path(links, column, flux_rule.value)
+            scoring.add_derive(
+                flux_rule.id, ORIGIN_BUNDLE, column, flux_rule.value, flux_rule.when, reach
             )
-            scoring.add(flux_rule.id, FORM_DERIVE, ORIGIN_BUNDLE, holds, True)
 
 
 def _score_copies(scoring: _Scoring) -> None:
