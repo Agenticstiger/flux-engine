@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/outcomes-folder/1-0-0/FluxOutcomesFolder.json",
+  "title": "FLUX outcomes folder manifest, format 1-0-0",
+  "description": "The manifest, OUTCOMES.json, of a folder that carries the recorded outcomes of a model-assisted clone to another machine, where the clone is replayed. OUTCOMES-FOLDER-SPEC.md holds the layout, the checks a schema cannot state, and what the folder may disclose.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_schemaURL",
+    "digest",
+    "files",
+    "formatVersion",
+    "head",
+    "runDigest",
+    "runId",
+    "simulationId",
+    "through",
+    "tickMs"
+  ],
+  "properties": {
+    "_schemaURL": {
+      "const": "https://agenticstiger.github.io/flux/engine/spec/outcomes-folder/1-0-0/FluxOutcomesFolder.json"
+    },
+    "formatVersion": {
+      "const": "1-0-0"
+    },
+    "digest": {
+      "description": "The sha256 of this document's canonical JSON without this member. It finds damage; it says nothing about who wrote the document.",
+      "$ref": "#/$defs/Digest"
+    },
+    "head": {
+      "description": "The clone's tree head over the leaves of ticks 0 to through. An importer compares it with the head it was given by another channel and never trusts it alone.",
+      "$ref": "#/$defs/Digest"
+    },
+    "runDigest": {
+      "description": "The digest of the recorded run the clone started from: its genesis leaf.",
+      "$ref": "#/$defs/Digest"
+    },
+    "runId": {
+      "description": "The id of that run, which a replay is given.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "simulationId": {
+      "description": "The simulation id in the seed path of every call.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "through": {
+      "description": "The last tick the folder holds.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "tickMs": {
+      "description": "The length of a tick in milliseconds. No leaf holds it, so a wrong one is found by the replay.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "files": {
+      "description": "The three line files. Each outcome's own file is pinned by its line in outcomes.ndjson, and the two layout files of outcomes/ are worked out from those lines.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries.ndjson",
+        "leaves.ndjson",
+        "outcomes.ndjson"
+      ],
+      "properties": {
+        "entries.ndjson": {
+          "$ref": "#/$defs/File",
+          "properties": {
+            "size": {
+              "maximum": 67108864
+            }
+          }
+        },
+        "leaves.ndjson": {
+          "$ref": "#/$defs/File",
+          "properties": {
+            "size": {
+              "maximum": 268435456
+            }
+          }
+        },
+        "outcomes.ndjson": {
+          "$ref": "#/$defs/File",
+          "properties": {
+            "size": {
+              "maximum": 67108864
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "File": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

@@ -23,7 +23,7 @@ the agentic tier ships separately and can be uninstalled without touching
 anything else.
 
 The same module owns what the core needs to know about that distribution: the
-refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4123``),
+refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4124``),
 :func:`schema_error_messages`, which validates a document for it, :func:`ed25519_verifies`, which
 checks a signature for it, and
 :func:`load_agentic_distribution`, the one place the core imports it. The
@@ -345,6 +345,22 @@ FLX_4123: ErrorCode = register(
     "person's entry follows a model's that no committed tick binds, since cutting the first would "
     "renumber the second. "
     "No entry was added to the log. The model-assisted mode is planned and in no release.",
+)
+
+FLX_4124: ErrorCode = register(
+    "FLX-4124",
+    "a folder of a clone's outcomes cannot be written, or does not hold what it says",
+    "`export_outcomes` writes the outcomes of a model-assisted clone to a new folder and "
+    "`import_outcomes` checks such a folder and copies it, so that the clone is replayed on another "
+    "machine (docs/spec/OUTCOMES-FOLDER-SPEC.md). An import is refused when a file is missing, "
+    "changed, over its cap, a link, or not one the format has; when the leaves do not hash to the "
+    "head the caller asserts, which has to come from a channel the caller trusts; when the outcomes "
+    "are not exactly the ones the leaves bind, in their order; when a reply does not hold the model "
+    "name or token count its line states; or when the entries are not the ones the leaves bind. The "
+    "message names the tick and the skill where there is one. An export is refused when the clone "
+    "asks no model or has made no tick, and when the clone itself fails one of these checks. Both "
+    "refuse a target that exists. Nothing is left at the target when either is refused. "
+    "The model-assisted mode is planned and in no release.",
 )
 
 #: The step the refusal of :func:`load_agentic_distribution` ends with. The distribution is not

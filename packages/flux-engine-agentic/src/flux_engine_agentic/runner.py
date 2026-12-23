@@ -49,6 +49,7 @@ from flux_engine.core.canonical import canonical_bytes, sha256_hex
 from flux_engine.core.errors import FluxError
 from flux_engine.governance.gate import PolicyDenied, decide
 from flux_engine_agentic.chat import (
+    Completion,
     CompletionError,
     build_chat_request,
     parse_answer,
@@ -77,6 +78,7 @@ __all__ = [
     "Judge",
     "Judgement",
     "Runner",
+    "tokens_used",
 ]
 
 #: The denials that are a record, not an error: the call asked for more than its budget allows.
@@ -167,6 +169,12 @@ def _missing(call: Call, why: str) -> FluxError:
     return FluxError(
         FLX_4120, f"tick {call.tick}, skill {call.skill!r}: {why}; nothing was sent to a model"
     )
+
+
+def tokens_used(completion: Completion) -> Optional[int]:
+    """The completion tokens an answer's index line states: the server's claim, or ``None`` for one it cannot hold."""
+    claim = completion.completion_tokens
+    return claim if claim is not None and 0 <= claim < _SAFE_INTEGER else None
 
 
 def _digest(data: bytes) -> str:
@@ -321,8 +329,7 @@ class Runner:
                 body = NonAnswer(KIND_TRANSPORT_ERROR, "malformedResponse").record()
             else:
                 kind, body, model = KIND_ANSWER, result.raw, completion.model
-                claim = completion.completion_tokens
-                used = claim if claim is not None and 0 <= claim < _SAFE_INTEGER else None
+                used = tokens_used(completion)
         else:
             kind, body = result.kind, result.record()
         return self.store.record(

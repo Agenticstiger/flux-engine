@@ -41,6 +41,7 @@ from flux_engine.store.media import MEDIA_TYPES
 
 __all__ = [
     "CHUNK_BYTES",
+    "layout_files",
     "prune_blobs",
     "read_blob",
     "read_blob_buffer",
@@ -405,6 +406,11 @@ def _index_bytes(descriptors: Iterable[Descriptor]) -> bytes:
         "manifests": [listed[digest].as_document() for digest in sorted(listed)],
     }
     return _canonical(document)
+
+
+def layout_files(descriptors: Iterable[Descriptor]) -> Dict[str, bytes]:
+    """The files beside the blobs of a store that holds exactly *descriptors*, by name, as this writer writes them."""
+    return {"index.json": _index_bytes(descriptors), "oci-layout": _OCI_LAYOUT}
 
 
 def _write_index(top: _Directory, added: Descriptor) -> None:
