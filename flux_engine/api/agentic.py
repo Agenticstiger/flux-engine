@@ -23,7 +23,7 @@ the agentic tier ships separately and can be uninstalled without touching
 anything else.
 
 The same module owns what the core needs to know about that distribution: the
-refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4122``),
+refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4123``),
 :func:`schema_error_messages`, which validates a document for it, :func:`ed25519_verifies`, which
 checks a signature for it, and
 :func:`load_agentic_distribution`, the one place the core imports it. The
@@ -288,7 +288,8 @@ FLX_4119: ErrorCode = register(
     "when the key already has an outcome, because nothing is asked twice, when the outcome is "
     "over 16 MiB, or when the index would pass its cap. A blob that fails the store's size or "
     "digest check is the store's own refusal. The message names the check and quotes nothing "
-    "a model server said. Nothing was changed when a write was refused.",
+    "a model server said. Nothing was changed when a write was refused. "
+    "The model-assisted mode is planned and in no release.",
 )
 
 FLX_4120: ErrorCode = register(
@@ -301,7 +302,7 @@ FLX_4120: ErrorCode = register(
     "about whether the call was allowed or state another token budget than the call's, when a "
     "committed leaf binds a call the index does not hold as bound, or when an outcome in the "
     "index belongs to no skill of the clone. A message about one call names its tick and skill. "
-    "Nothing was sent to a model.",
+    "Nothing was sent to a model. The model-assisted mode is planned and in no release.",
 )
 
 FLX_4121: ErrorCode = register(
@@ -312,7 +313,8 @@ FLX_4121: ErrorCode = register(
     "a name of the model lock, its calls in one cadence are not in canonical order or repeat an "
     "ordinal, its token budget is not a whole number from 1 to 65536, or its policy digest is "
     "not a digest. A call the window budget refuses is not this error: it is recorded as an "
-    "outcome and changes nothing for the cadence.",
+    "outcome and changes nothing for the cadence. "
+    "The model-assisted mode is planned and in no release.",
 )
 
 FLX_4122: ErrorCode = register(
@@ -342,7 +344,7 @@ FLX_4123: ErrorCode = register(
     "of both. `clone resume --from genesis` is refused with it too, naming the two ticks, when a "
     "person's entry follows a model's that no committed tick binds, since cutting the first would "
     "renumber the second. "
-    "No entry was added to the log.",
+    "No entry was added to the log. The model-assisted mode is planned and in no release.",
 )
 
 #: The step the refusal of :func:`load_agentic_distribution` ends with. The distribution is not

@@ -340,12 +340,10 @@ and only the engine changes the world's state (`fidelity: agentic`).
 - The model is yours, and pinned. FLUX ships no model and calls no hosted service unless you name one; run the
   model locally and the clone stays offline.
 - Prompts carry the contract and the clone's own synthetic state, never real rows.
-- Every call is to pass a gate with a hard token budget, and its decision is to be recorded in
-  `decisions.ndjson`, which the run's digests already cover. The gate and the log exist today, and so does a client
-  for a model server on a loopback address (in `flux-engine-agentic`); no run calls them yet.
-- Each answer is to be stored under the call's seed path, the model's pin, the prompt's digest and the policy's
-  digest, so a replay reads it back without calling the model. This cache is designed
-  ([ADR 0004](../adr/0004-concordia-tinytroupe-adapt-the-pattern.md)), not built. Without recorded answers a rerun
+- Every call passes a gate with a hard token budget, and each tick of the clone binds the digest of its decisions.
+- Each answer is stored under the call's seed path, the model's pin, the prompt's digest and the policy's digest, so a
+  replay reads it back without calling the model
+  ([ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md)). Without recorded answers a rerun
   can differ: a model can answer the same prompt differently from one call to the next, even at temperature 0.
 
 | What you can rely on | Deterministic mode | Model-assisted mode |
@@ -363,10 +361,12 @@ Status: deterministic runs ship today, and so does the clock, for the history co
 (`fluxsim clone`, [ADR 0043](../adr/0043-a-living-clone-runs-a-world-forward-on-a-clock.md)), with checkpoints,
 `verify`, `export` and `fork`, a terminal view and an MCP server. A clone sends its ticks to Kafka, to brokers you
 name or to one that `clone up --local` starts in Docker for the run. Scenarios on a running clone are not built. The
-model-assisted mode is designed ([ADR 0004](../adr/0004-concordia-tinytroupe-adapt-the-pattern.md)) and partly in
-place. The core already has the propose-only model port, the gate with its token budgets, the decision log file and
-the sovereignty zones. No run calls the gate yet, and the answer cache is not built. No model adapter ships beyond a
-development stub, and today's engine refuses `fidelity: agentic` unless the separate package is installed.
+model-assisted mode is partly built and in no release
+([ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md)). The core has the gate with its token
+budgets and the sovereignty zones. A separate package, `flux-engine-agentic`, has the client for a model server on
+your own machine, the skill runner, the store of recorded answers and the first skills. That package is not
+published, no `fluxsim` command uses its skills yet, and today's engine refuses `fidelity: agentic` whether or not the
+package is installed.
 
 Borrowed patterns: Temporal replays a workflow by reading recorded results instead of calling out again.
 TinyTroupe caches model calls and simulation state so a rerun can skip calls it has already made. Concordia has a
@@ -381,9 +381,9 @@ and [0032](../adr/0032-a-generator-plugin-is-declared-graded-and-stored.md)).
    replays from its bundle and seed.
 2. **Deterministic mode: scenarios on a running clone.** Overlays could apply while the clone runs (a price change,
    an outage, a new product), and its forecasts could be scored against what it then produces.
-3. **Model-assisted mode: your SLM proposes, the engine decides.** A separate package could ship with an adapter for
-   a model you run yourself. Each proposal would stay within bounds the engine enforces, and each call would be
-   budgeted, gated and recorded.
+3. **Model-assisted mode: your SLM proposes, the engine decides (partly built, in no release).** A separate package
+   holds the client for a model you run yourself. Each proposal stays within bounds the engine enforces, and each call
+   is budgeted, gated and recorded.
 4. **Model-assisted mode: agents with memory and goals.** Entities could act as agents with their own memory and
    goals, in the style of Concordia. The same rules would hold: proposals only, a hard token budget, and a replay that
    reads the recorded answers.
