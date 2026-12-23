@@ -438,6 +438,35 @@ def require_known_slice_exposes(
         raise UnknownCommittedSliceExpose(unknown=unknown, known=known, flag=flag)
 
 
+def require_declared_for_documents(
+    receipt: Mapping[str, Any], boundary_state: Mapping[str, str]
+) -> None:
+    """Refuse (``FLX-5046``) a ``--boundary-state`` with no file, or for a table with no fidelity block.
+
+    Nothing about a table with no block is compared, so its document would never be opened: a missing file,
+    a forged one and a wrong owner key would all pass, and the caller would take the result for a
+    checked one.
+    """
+    from flux_engine.concordance.errors import FLX_5046
+
+    unnamed = sorted(expose_id for expose_id, path in boundary_state.items() if not path)
+    if unnamed:
+        raise FluxError(FLX_5046, f"--boundary-state names no file for {', '.join(unnamed)}")
+    emits = receipt.get("emits", {})
+    undeclared = sorted(
+        expose_id
+        for expose_id in boundary_state
+        if expose_id in emits and not emits[expose_id].get("declaresFidelity")
+    )
+    if undeclared:
+        raise FluxError(
+            FLX_5046,
+            f"--boundary-state names {', '.join(undeclared)}, which declares no fidelity block, so "
+            "nothing would be compared with the document; declare the block for it, or leave the "
+            "option out",
+        )
+
+
 def require_one_source_per_expose(
     committed_slice: Mapping[str, str],
     boundary_state: Mapping[str, str],
@@ -2259,12 +2288,15 @@ def _fidelity_leg(
     boundary_state: Optional[Mapping[str, str]] = None,
     trust_owner_key: Optional[bytes] = None,
     remembered: Optional[List[Any]] = None,
+    notes: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Each emit's fidelity check: against its committed slice, else against the pinned profile.
 
     *against* holds what the run's pinned profile found (:func:`_profile_legs`),
     so an emit with no slice reports that comparison, or, when nothing was
-    handed over to compare it with, the flag that runs one.
+    handed over to compare it with, the flag that runs one. *notes* gains, for each emit compared
+    with a state document, the sentence that says whose document it is, which is printed under the
+    emit's line and is not part of the outcome.
     """
     outcomes: Dict[str, Any] = {}
     for expose_id, entry in sorted(receipt.get("emits", {}).items()):
@@ -2283,6 +2315,7 @@ def _fidelity_leg(
                     document_path=document_path,
                     trust_owner_key=trust_owner_key,
                     remembered=remembered,
+                    notes=notes,
                 ),
             )
         elif slice_uri is not None:
@@ -2330,6 +2363,7 @@ def _run_fidelity_check(
     document_path: Optional[str] = None,
     trust_owner_key: Optional[bytes] = None,
     remembered: Optional[List[Any]] = None,
+    notes: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """One emit compared with the owner's slice, or with the owner's state document.
 
@@ -2346,10 +2380,10 @@ def _run_fidelity_check(
     attestation = _read_json(layout.seam_attestation_path(expose_id))
     fidelity_input_path = layout.fidelity_input_path(expose_id)
     if not is_regular_file(fidelity_input_path):
-        return {
-            "status": "declared, not checked",
-            "detail": f"no {fidelity_input_path.name} recorded for this run",
-        }
+        missing = f"no {fidelity_input_path.name} recorded for this run"
+        if document_path is not None:
+            return _failed_before_comparing(f"{missing}, so the state document was not checked")
+        return {"status": "declared, not checked", "detail": missing}
     fidelity_input = _read_json(fidelity_input_path)
     contract_document = fidelity_input["contract"]
     emit_entry = fidelity_input["emit"]
@@ -2369,7 +2403,14 @@ def _run_fidelity_check(
 
     if document_path is not None:
         return _run_document_check(
-            layout, expose_id, attestation, compiled, document_path, trust_owner_key, remembered
+            layout,
+            expose_id,
+            attestation,
+            compiled,
+            document_path,
+            trust_owner_key,
+            remembered,
+            notes,
         )
     assert slice_uri is not None
     rows, reference = read_slice(
@@ -2450,7 +2491,7 @@ def read_document_state(
     attestation = (
         check_owner_signature(document, trust_owner_key, where=where)
         if trust_owner_key is not None
-        else OwnerAttestation()
+        else OwnerAttestation(signed=document.signature is not None)
     )
     state = state_from_document(document, compiled, where=where, attestation=attestation)
     ConsumerLedger.for_state_dir(state_dir).refuse_stale(state, where=where)
@@ -2483,11 +2524,13 @@ def _run_document_check(
     document_path: str,
     trust_owner_key: Optional[bytes],
     remembered: Optional[List[Any]] = None,
+    notes: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """The document flow of :func:`_run_fidelity_check`: no store, the owner's ordinal, this clock.
 
     A document whose leg did not fail joins *remembered*, which :func:`verify` hands to the
-    consumer's ledger only once its verdict passed.
+    consumer's ledger only once its verdict passed. *notes* says whose document it was, once the
+    rows were read against it.
     """
     import time
 
@@ -2504,6 +2547,8 @@ def _run_document_check(
     evaluation = ClearStatistic(
         compiled=compiled, committed=state, synthetic_rows=synthetic_rows
     ).evaluate()
+    if notes is not None:
+        notes[expose_id] = f"checked against {state.attestation.describe()}"
     fresh, age_detail = state_age_check(
         state.committed_at_ms,
         time.time_ns() // 1_000_000,
@@ -2813,6 +2858,11 @@ def _shortfall_lines(
     ]
 
 
+def _document_note_lines(notes: Mapping[str, str]) -> List[str]:
+    """Whose word each emit checked against a state document rests on, where no leg is printed."""
+    return [f"  note: fidelity {expose_id} {note}" for expose_id, note in sorted(notes.items())]
+
+
 def _leg_lines(
     golden: Mapping[str, Any],
     artifact_mismatches: Sequence[str],
@@ -2820,6 +2870,7 @@ def _leg_lines(
     vector_failures: int,
     fidelity_outcomes: Mapping[str, Any],
     extra_lines: Sequence[str] = (),
+    document_notes: Optional[Mapping[str, str]] = None,
 ) -> List[str]:
     """One human line per leg, under the headline.
 
@@ -2828,7 +2879,9 @@ def _leg_lines(
     carried the reason each leg said what it said and the exact flag that
     turns "not checked" into a result. The human was given strictly less
     than the machine, and no next step. Both now come from the same
-    values, so neither can quietly say more than the other.
+    values, so neither can quietly say more than the other. The one addition is
+    *document_notes*: whose word an emit checked against a state document rests on, which
+    the envelope states as ``stateDocument.ownerAttestation``.
     """
     lines: List[str] = []
 
@@ -2865,6 +2918,8 @@ def _leg_lines(
         lines.append(f"  fidelity {expose_id}: {status}" + (f" -- {detail}" if detail else ""))
         lines.extend(f"    {line}" for line in _failure_lines(outcome))
         lines.extend(f"    note: {note}" for note in outcome.get("notes", ()))
+        if document_notes and expose_id in document_notes:
+            lines.append(f"    note: {document_notes[expose_id]}")
         record = outcome.get("record")
         if record:
             record_detail = record.get("detail")
@@ -3084,21 +3139,23 @@ def verify(
     if refused is not None:
         return refused
     if update_golden:
-        return _with_note(_update_golden_baseline(loaded, legs, reason=reason), written_note)
-    result = _verdict(
-        loaded,
-        legs,
-        bundle_directory,
-        reason=reason,
-        allow_declared_baseline_drift=allow_declared_baseline_drift,
-    )
-    if statement is not None:
+        result = _update_golden_baseline(loaded, legs, reason=reason)
+    else:
+        result = _verdict(
+            loaded,
+            legs,
+            bundle_directory,
+            reason=reason,
+            allow_declared_baseline_drift=allow_declared_baseline_drift,
+        )
+    if statement is not None and not update_golden:
         # The statement passed every rule; a reader still says what limits it (section 5).
         result._artifacts["statement"] = {"verified": True, "notes": statement_notes}
     if result.exit_code == 0 and legs.remembered:
         refused = _remember_documents(loaded.layout.state_dir, legs.remembered)
         if refused is not None:
-            return refused
+            written = "\nthe golden baseline was already written" if update_golden else ""
+            return replace(refused, stderr=refused.stderr + written)
     return _with_note(result, written_note)
 
 
@@ -3108,12 +3165,14 @@ def _require_documents(
     boundary_state: Dict[str, str],
     trust_owner_key: Optional[bytes],
 ) -> Optional[StageResult]:
-    """Step 2b: every ``--boundary-state`` names an emit of the run, each table takes one source,
-    and an owner key comes with a document (each a usage error, exit 2)."""
+    """Step 2b: every ``--boundary-state`` names an emit of the run that declares a fidelity block,
+    each table takes one source, and an owner key comes with a document (each a usage error, exit 2).
+    """
     refused = _require_known_slices(receipt, boundary_state, flag="--boundary-state")
     if refused is not None:
         return refused
     try:
+        require_declared_for_documents(receipt, boundary_state)
         require_one_source_per_expose(
             committed_slice, boundary_state, trust_owner_key=trust_owner_key
         )
@@ -3125,7 +3184,7 @@ def _require_documents(
 def _remember_documents(state_dir: Path, states: Sequence[Any]) -> Optional[StageResult]:
     """Remember each owner's document this verify checked, or the refusal of one (``FLX-5046``).
 
-    Only a verify whose verdict passed gets here, so a verify that fails, on a document's leg or
+    Only a verify whose verdict passed, or that wrote the golden baseline, gets here, so a verify that fails, on a document's leg or
     any other, leaves the consumer's ledger as it was.
     """
     from flux_engine.concordance.boundary.consumer import ConsumerLedger
@@ -3604,8 +3663,10 @@ class _Legs:
     #: (:func:`_refusal_code`); :func:`_verdict_code` ranks it below a golden regression.
     refusal_code: Optional[str]
     #: The owner's documents whose leg did not fail, remembered in the consumer's ledger only once
-    #: the verdict passed (:func:`_remember_documents`).
+    #: the verdict passed or the golden baseline was written (:func:`_remember_documents`).
     remembered: Tuple[Any, ...] = ()
+    #: Whose word each emit checked against a state document rests on, printed under its line.
+    document_notes: Mapping[str, str] = field(default_factory=dict)
 
 
 def _run_legs(
@@ -3704,6 +3765,7 @@ def _run_legs(
         )
     against = against.settled()
     remembered: List[Any] = []
+    document_notes: Dict[str, str] = {}
     fidelity_outcomes = _fidelity_leg(
         layout,
         receipt,
@@ -3715,6 +3777,7 @@ def _run_legs(
         boundary_state=boundary_state,
         trust_owner_key=trust_owner_key,
         remembered=remembered,
+        notes=document_notes,
     )
     fidelity_failed = [
         expose_id
@@ -3762,6 +3825,7 @@ def _run_legs(
         queries=queries,
         legs_ok=legs_ok,
         remembered=tuple(remembered),
+        document_notes=document_notes,
         error_code=RunArtifactsMoved(components=()).code.code if artifact_mismatches else None,
         min_children_code=(
             FLX_2124.code
@@ -4041,7 +4105,11 @@ def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[st
             "fidelity": legs.fidelity_outcomes,
             **scorecard_extra,
         },
-        stdout="golden baseline updated" if golden.get("updated") else "",
+        stdout=(
+            "\n".join(["golden baseline updated", *_document_note_lines(legs.document_notes)])
+            if golden.get("updated")
+            else ""
+        ),
         stderr="; ".join(golden.get("problems", [])) if not golden.get("updated") else "",
     )
 
@@ -4262,6 +4330,7 @@ def _verdict(
                     row_problems=row_problems,
                     vector_failures=vector_failures,
                     fidelity_outcomes=fidelity_outcomes,
+                    document_notes=legs.document_notes,
                     extra_lines=[
                         *_range_lines(range_problems, legs.ranges_not_checked),
                         *_min_children_lines(

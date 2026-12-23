@@ -328,24 +328,69 @@ def run_on_common_draws(
     )
 
 
-def _one_source_per_expose(
+def _emits_of(
+    bundle_directory: Union[str, Path], simulation_id: Optional[str]
+) -> Optional[Dict[str, Dict[str, bool]]]:
+    """Each emit a run of the bundle writes and whether it declares a fidelity block, as a receipt says it.
+
+    A hidden table is not one of them: no stream of it is written, so no document answers for it.
+    ``None`` when the bundle cannot be resolved: ``plan`` then refuses it, with its own words.
+    """
+    from flux_engine.runtime import resolve_cast
+    from flux_engine.seam.resolve import load_bundle, resolve_all_emits
+
+    try:
+        loaded = load_bundle(Path(bundle_directory))
+        cast = resolve_cast(loaded.flux_documents, simulation_id=simulation_id)
+        resolved = resolve_all_emits(loaded, simulation_id=cast.simulation_id)
+    except (FluxError, OSError):
+        return None
+    return {
+        emit.expose_id: {"declaresFidelity": emit.fidelity is not None}
+        for emit in resolved
+        if not emit.is_hidden_table
+    }
+
+
+def _refuse_documents(
+    bundle_directory: Union[str, Path],
+    simulation_id: Optional[str],
     committed_slice: Optional[Dict[str, str]],
     boundary_state: Optional[Dict[str, str]],
     trust_owner_key: Optional[bytes],
+    *,
+    compares: bool,
 ) -> Optional[StageResult]:
     """The usage error ``verify`` and ``ship`` would give, before a run is planned and written.
 
-    Both refusals need a state document or an owner key, so a run given neither returns at once and
-    never loads the verify stage it does not call.
+    Every refusal needs a state document or an owner key, so a run given neither returns at once and
+    never loads the verify stage it does not call. A run that neither verifies nor ships
+    (*compares* is false) would read no document, so it is refused one.
     """
     if not boundary_state and trust_owner_key is None:
         return None
-    from flux_engine.stages.verify import require_one_source_per_expose
+    from flux_engine.concordance.errors import FLX_5046
+    from flux_engine.stages.verify import (
+        require_declared_for_documents,
+        require_known_slice_exposes,
+        require_one_source_per_expose,
+    )
 
+    documents = boundary_state or {}
     try:
         require_one_source_per_expose(
-            committed_slice or {}, boundary_state or {}, trust_owner_key=trust_owner_key
+            committed_slice or {}, documents, trust_owner_key=trust_owner_key
         )
+        if not compares:
+            raise FluxError(
+                FLX_5046,
+                "--boundary-state is read by the verify and ship steps, and this run was asked for "
+                "neither; add --verify or --ship, or leave the option out",
+            )
+        emits = _emits_of(bundle_directory, simulation_id)
+        if emits is not None:
+            require_known_slice_exposes({"emits": emits}, documents, flag="--boundary-state")
+            require_declared_for_documents({"emits": emits}, documents)
     except FluxError as error:
         return StageResult(
             stage="run",
@@ -392,7 +437,14 @@ def _run(
         return StageResult(stage="run", exit_code=2, stderr="--ship requires --out-dir/-o")
     if sink is None and sink_options:
         return StageResult(stage="run", exit_code=2, stderr="--sink-opt needs --sink")
-    refused = _one_source_per_expose(committed_slice, boundary_state, trust_owner_key)
+    refused = _refuse_documents(
+        bundle_directory,
+        simulation_id,
+        committed_slice,
+        boundary_state,
+        trust_owner_key,
+        compares=verify or ship,
+    )
     if refused is not None:
         return refused
 
