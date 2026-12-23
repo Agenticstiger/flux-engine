@@ -313,5 +313,8 @@ output is checked and written by the engine.
 - `validate` and `plan` refuse (`FLX-3105`) a plugin on an expose that declares a `history`, and name the columns the plugin
   would generate. No pair is safe: where the contract makes both validity dates keys, the plugin still writes over the
   carried columns. Leave the plugin off a table that has a history.
+- A table made from a history by a `snapshots`, `events` or `periods` entry
+  ([ADR 0027](./0027-a-history-projects-snapshots-events-and-periods.md)) takes no plugin either, refused with the same code: its rows follow from the
+  history. The plugin's values were never used on a snapshot, while its plan recorded the plugin for the table.
 - A recorded plan that holds the pair applies and replays as it was made. `fluxsim run` plans the bundle again, so it is
   refused, over a committed run too.

@@ -2083,7 +2083,8 @@ class PlanEra:
     its projection, as it was made.
     *history_targets* is true for every recorded plan: a rule in it may set a column its history
     sets, which a new plan refuses (``FLX-6210``, EXPR-SPEC-2 section 8), and a generator plugin in
-    it may make the rows of a history, which a new plan refuses too (``FLX-3105``, ADR 0032 section 5).
+    it may stand on a history or a table made from one, which a new plan refuses too (``FLX-3105``,
+    ADR 0032 section 5).
     *emptied_keys* is true for every recorded plan: an ``events`` entry in it may empty the event's
     own key, which a new plan refuses (``FLX-3403``, ADR 0027, the amendments of 2026-12-22 and
     2026-12-23).
