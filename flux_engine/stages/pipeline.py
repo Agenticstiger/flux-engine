@@ -239,7 +239,7 @@ from flux_engine.runtime import (
     run_journeys,
 )
 from flux_engine.runtime.cast import strip_range
-from flux_engine.seam.asof import asof_entries_of
+from flux_engine.seam.asof import AsOfEntry, asof_entries_of
 from flux_engine.seam.bridges import bridge_entries_of
 from flux_engine.seam.conditions import (
     FLX_3643,
@@ -344,6 +344,7 @@ from flux_engine.stages._plugin_exposes import plugin_exposes, refuse_plugin_com
 from flux_engine.stages._prewarm import start_forkserver_early
 from flux_engine.stages._range_setters import (
     SetBy,
+    projected_columns,
     range_setter_notes,
     uncut_columns,
     validity_range,
@@ -1841,8 +1842,26 @@ def plan_emit_rules(
         asof=asof_entries_of(resolved.extension, resolved.expose_id),
         history_emits=resolved.history_emits,
         history_targets=history_targets,
-        linked_rows=linked_rows,
+        lone_asof=_lone_asof(resolved, emits) if linked_rows else (),
     )
+
+
+def _lone_asof(resolved: ResolvedEmit, emits: Sequence[ResolvedEmit]) -> Tuple[AsOfEntry, ...]:
+    """The as-of entries *resolved* keeps when it has no rule, for the rules of other emits.
+
+    Not one on a link whose key a projection sets: such a link reads the row the relationship drew
+    and not the one the cell names (ADR 0027), so the date would pick a version of another entity.
+    """
+    entries = asof_entries_of(resolved.extension, resolved.expose_id)
+    if not entries or resolved.keys is None:
+        return entries
+    held = projected_columns(resolved, emits)
+    drawn = {
+        link.name
+        for link in resolved.keys.relationships
+        if not any(nfc(column) in held for column in link.from_columns)
+    }
+    return tuple(entry for entry in entries if entry.relationship in drawn)
 
 
 def emit_not_generated(

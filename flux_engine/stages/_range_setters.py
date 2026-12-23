@@ -169,6 +169,22 @@ def _planned_setters(resolved: "ResolvedEmit", emits: Sequence["ResolvedEmit"]) 
     return found
 
 
+def projected_columns(resolved: "ResolvedEmit", emits: Sequence["ResolvedEmit"]) -> FrozenSet[str]:
+    """The columns of *resolved* its snapshot, events or periods entry sets; none for any other emit.
+
+    Every column of a snapshot is its history's, and so is taken every column of an emit whose
+    history is not among *emits*.
+    """
+    held = projection_of(resolved.extension, resolved.expose_id)
+    if held is None:
+        return frozenset()
+    source = _source_of(held[1], emits)
+    names = _column_names(resolved)
+    if held[0] != SNAPSHOTS_KEY and source is not None:
+        names = tuple(projected_cell_names(held[0], held[2], _column_names(source), names))
+    return frozenset(nfc(name) for name in names)
+
+
 def uncut_columns(resolved: "ResolvedEmit", emits: Sequence["ResolvedEmit"]) -> FrozenSet[str]:
     """The columns of *resolved* the cut leaves alone because a history or a projection sets them.
 

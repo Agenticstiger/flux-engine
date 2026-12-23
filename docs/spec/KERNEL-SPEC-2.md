@@ -1181,8 +1181,8 @@ A history with `arrivals` is refused (`FLX-3403`, naming the emit and the column
 not one a continued key may be (**Keys**, below); when a generator plugin or a `conditions` group sets a column of its
 emit; when its parent's foreign key declares a `nullFraction`; when the emit has another key than its surrogate and
 its natural one, a parent it is `one_to_one` with, a foreign key whose pick is not `declared`, `uniform` or `weighted`, a column drawn given one the
-history sets or given a column of its parent, a copula over a column the history sets, or a conditional or as-of link; and when a rule of
-the emit reads another row, the surrogate key or `spec.timeBounds.end`. So is an `R` above `10^6`. An `R` outside section 5.4's
+history sets or given a column of its parent, a copula over a column the history sets, a conditional link, or an as-of
+link beside a rule of its own; and when a rule of the emit reads another row, the surrogate key or `spec.timeBounds.end`. So is an `R` above `10^6`. An `R` outside section 5.4's
 bounds is `FLX-5021`, and a tick that expects more than `10^6` candidates is `FLX-3406`. The surrogate key is not drawn
 at row `N + m`, and a continued events emit does not carry it: the rows the history's own emit adds are numbered `N + p`
 by their place among its inserts (**Deltas** and **Keys**, below), which is another number than `N + m`.

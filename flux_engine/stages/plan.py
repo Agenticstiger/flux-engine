@@ -75,7 +75,7 @@ from flux_engine.evidence.register import (
 )
 from flux_engine.generator.associations import association_report
 from flux_engine.generator.periods import DEFAULT_PERIODIC_ROWS
-from flux_engine.generator.relations import ForeignKey, history_pick_of
+from flux_engine.generator.relations import ForeignKey, history_pick_of, reads_carried_key
 from flux_engine.generator.statistics import FLX_3402
 from flux_engine.generators import environment as _environment
 from flux_engine.lineage.emitter import dataset_for_expose
@@ -112,7 +112,6 @@ from flux_engine.stages._consumer_check import consumers_unchecked, unchecked_li
 from flux_engine.stages._grades import GRADE_KEY
 from flux_engine.stages._identifier_era import identifier_format_entries
 from flux_engine.stages._text_era import text_entries
-from flux_engine.stages._link_era import linked_row_entries
 from flux_engine.stages.errors import (
     ColumnProvenanceMoved,
     KernelNotImplemented,
@@ -518,6 +517,30 @@ def _projected_read_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any
     return {}
 
 
+#: ``plan.json``'s key for a plan in which a link reads the row it names (ADR 0017, the amendments of
+#: 2026-12-23): ``"named"``, the ``asOf`` entry of an emit with no rule dates what the rules of other
+#: emits read through its link, and a version row of a history reads, through a foreign key the
+#: history carries, the row that key names. Present only when something reads through such a link, so
+#: every other plan keeps its bytes and its planDigest. A recorded plan without it replays the reads
+#: it was made with (:func:`flux_engine.stages.apply.plan_linked_rows`).
+LINKED_ROWS_PLAN_KEY = "linkedRows"
+LINKED_ROWS_NAMED = "named"
+
+
+def _linked_row_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
+    """``linkedRows``, only when something reads through the entry of an emit with no rule, or a carried key.
+
+    The related plans keep such an entry, and mark such a key, only then
+    (:func:`flux_engine.generator.relations.relate_plans`).
+    """
+    if any(
+        (plan.rules is not None and plan.rules.only_dates) or reads_carried_key(plan)
+        for plan in _emit_plans(result)
+    ):
+        return {LINKED_ROWS_PLAN_KEY: LINKED_ROWS_NAMED}
+    return {}
+
+
 #: ``plan.json``'s key for a plan in which a dataset ``column-provenance.json`` names leaves out a
 #: credential its binding location carries (the user information of a URL, or the whole location
 #: when the credential cannot be dropped): ``"withoutCredentials"``. Present only when some name
@@ -656,7 +679,7 @@ def build_plan_document(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
         **_lineage_name_entries(result),
         **identifier_format_entries(_emit_plans(result)),
         **text_entries(_emit_plans(result)),
-        **linked_row_entries(_emit_plans(result)),
+        **_linked_row_entries(result),
         **(
             {
                 REFERENCES_PLAN_KEY: {

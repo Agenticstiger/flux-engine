@@ -84,7 +84,6 @@ from flux_engine.stages._grades import (
 )
 from flux_engine.stages._identifier_era import require_known_formats
 from flux_engine.stages._text_era import require_known_text, require_planned_faker
-from flux_engine.stages._link_era import LINKED_ROWS_NAMED, LINKED_ROWS_PLAN_KEY
 from flux_engine.stages.deliver import open_sink
 from flux_engine.stages.errors import (
     FLX_2101,
@@ -114,6 +113,8 @@ from flux_engine.stages.plan import (
     END_SHARE_PLAN_KEY,
     LINEAGE_NAMES_PLAN_KEY,
     LINEAGE_NAMES_WITHOUT_CREDENTIALS,
+    LINKED_ROWS_NAMED,
+    LINKED_ROWS_PLAN_KEY,
     MAX_ROWS_PLAN_KEY,
     PROJECTED_GIVENS_AFTER,
     PROJECTED_GIVENS_OVERRIDES,

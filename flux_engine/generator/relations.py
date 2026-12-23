@@ -2038,15 +2038,15 @@ class RelationReader:
         foreign key of one pick per row, a pick a drawn level of another column decides, or a
         pick that reads other rows.
         """
-        rows = self._picked_on(
+        numbers = self._picked_on(
             plan, _foreign_driver(plan, relationship), np.asarray(rows, dtype=np.int64)
         )
-        picks = self._picks_ahead(plan, relationship, rows)
+        picks = self._picks_ahead(plan, relationship, numbers)
         if picks is None:
             return None
         owner = owner_of(plan)
         key = (owner.sim_id, owner.expose_id, relationship)
-        picked: Dict[int, Tuple[bool, int]] = dict(zip(rows.tolist(), picks, strict=True))
+        picked: Dict[int, Tuple[bool, int]] = dict(zip(numbers.tolist(), picks, strict=True))
         _picked_ahead(self.root)[key] = (plan, picked)
         return [pick[1] for pick in picks if not pick[0]]
 
@@ -2058,10 +2058,10 @@ class RelationReader:
         The picks of :meth:`parents_ahead`, in the order of *rows* and as an array, and kept for
         no later read. ``None`` where :meth:`parents_ahead` is ``None``.
         """
-        rows = self._picked_on(
+        numbers = self._picked_on(
             plan, _foreign_driver(plan, relationship), np.asarray(rows, dtype=np.int64)
         )
-        picks = self._picks_ahead(plan, relationship, rows)
+        picks = self._picks_ahead(plan, relationship, numbers)
         if picks is None:
             return None
         return np.array([-1 if null else parent for null, parent in picks], dtype=np.int64)

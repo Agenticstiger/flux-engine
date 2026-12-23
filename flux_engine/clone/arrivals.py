@@ -510,8 +510,8 @@ def _check_givens(emit: str, plan: Any, away: FrozenSet[str]) -> None:
 def _check_rules(emit: str, plan: Any, keys: FrozenSet[str]) -> None:
     """Refuse a rule of the history's emit that reads more than the new entity's own first row."""
     rules = plan.rules
-    if rules is None:
-        return
+    if rules is None or rules.only_dates:
+        return  # the entries of an emit with no rule date what other emits read, and no cell of its own
     if rules.links or rules.asof:
         raise refuse(
             emit,

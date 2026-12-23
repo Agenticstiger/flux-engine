@@ -30,7 +30,7 @@ from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.replay import replay
 from flux_engine.stages.verify import verify
 
-from ._fleet import run_bundle
+from ._fleet import plan_refused, run_bundle
 from ._same_run import (
     assert_same_run_at_one_and_four_jobs,
     assert_shares_join_to_the_run,
@@ -208,6 +208,18 @@ def test_an_entry_on_the_first_of_two_links_dates_the_read(tmp_path: Path) -> No
     for row in paid:
         expected = None if row.valid is None else regions[row.valid["customer_id"]]
         assert row.invoice["region_then"] == expected
+
+
+@pytest.mark.parametrize("ruled", [False, True], ids=["no-rule", "a-rule"])
+def test_a_required_column_is_refused_where_a_date_finds_no_version(
+    tmp_path: Path, ruled: bool
+) -> None:
+    def edit(contracts: Dict[str, Any], namespace: Dict[str, Any]) -> None:
+        for column in contracts["payment"]["contract"]["schema"]:
+            column["required"] = column["required"] or column["name"] == "status_then"
+
+    refused = plan_refused(_case(tmp_path, ruled=ruled, edit=edit), tmp_path / "state")
+    assert "FLX-3202" in refused.stderr and "status_then" in refused.stderr
 
 
 # --- one run, however it is cut -----------------------------------------------------------------

@@ -101,7 +101,7 @@ def plans_with(
             "asof": tuple(entry for entry in asof if entry.emit == expose_id),
             "history_emits": (EMIT,),
             "flux_rules": texts if expose_id == "payment" else None,
-            "linked_rows": linked_rows,
+            **({} if linked_rows else {"lone_asof": ()}),
         }
 
     binding = {EMIT: HistoryBinding(held, ENTITIES, "valid_from", "valid_to")}
