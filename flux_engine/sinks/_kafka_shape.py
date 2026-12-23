@@ -364,8 +364,11 @@ def _shape_of(
             f"its key has {len(key_columns)} columns, which a string key cannot hold",
             "key-format=json",
         )
-    if settings.compact.get(expose_id, False):
-        _check_compactable(entry, role, key_columns)
+    entity = origin.natural if origin is not None else ()
+    shortens = compaction_shortens(entry, role, key_columns, entity)
+    compacted = role == "snapshot" or settings.compact.get(expose_id, False)
+    if compacted and shortens is not None:
+        raise _not_compactable(expose_id, role, shortens, entity, columns)
     timestamp_column, timestamp_default = _timestamp(
         entry, role, origin, snapshot, events, periods, kinds, settings
     )
@@ -386,13 +389,13 @@ def _shape_of(
         timestamp_column=timestamp_column,
         timestamp_default=timestamp_default,
         envelope=envelope,
-        compacted=role == "snapshot" or settings.compact.get(expose_id, False),
+        compacted=compacted,
         subject=subject,
         product_ref=entry.product_ref,
         simulation_id=simulation_id,
         contract_digest=entry.contract_digest.value,
         dataset=_dataset_of(entry),
-        compaction_shortens=compaction_shortens(entry, role, key_columns),
+        compaction_shortens=shortens,
     )
 
 
@@ -411,15 +414,25 @@ def _primary_of(entry: ResolvedEmit) -> List[str]:
     return [] if keys is None else [k.column for k in keys.entities if k.kind == "primary"]
 
 
+def _from_scenario(entry: ResolvedEmit) -> bool:
+    """Whether the expose's rows are the scenario's moments: nothing it declares draws them.
+
+    The engine lays a key out unique in the rows it generates, a fidelity block's or a plugin's,
+    and refuses a reference expose whose keys repeat. It checks no key of a scenario's rows.
+    """
+    return entry.fidelity is None and not (entry.generated_by_plugin or entry.is_reference)
+
+
 def compaction_shortens(
-    entry: ResolvedEmit, role: str, key_columns: Sequence[str]
+    entry: ResolvedEmit, role: str, key_columns: Sequence[str], entity: Sequence[str]
 ) -> Optional[str]:
     """Why log compaction would shorten the stream, or ``None`` when it would keep every record.
 
-    A compacted topic keeps the latest value of each key (Apache Kafka's log compaction): a
-    snapshot already holds one record per entity, and a table keyed by its whole primary entity
-    holds one row per key. An event history, or a table keyed by other columns, has keys that
-    repeat, and compaction would delete every value but the last of each.
+    A compacted topic keeps the latest value of each key (Apache Kafka's log compaction). A
+    snapshot holds one record per entity of its history, so it is safe when its key holds every
+    column of that *entity*, and a table when its key is its whole primary entity. An event
+    history, a snapshot or a table keyed by other columns, and a table whose rows the scenario
+    makes have keys that can repeat, and compaction would delete every value but the last of each.
     """
     if role in EVENT_ROLES:
         return (
@@ -427,7 +440,18 @@ def compaction_shortens(
             "deletes the rest of the stream"
         )
     if role == "snapshot":
-        return None
+        if entity and set(entity) <= set(key_columns):
+            return None
+        return (
+            f"is keyed by {', '.join(key_columns)}, without its history's whole entity "
+            f"({', '.join(entity) or 'none'}): a key that repeats keeps only its last row on a "
+            "compacted topic"
+        )
+    if _from_scenario(entry):
+        return (
+            "takes its rows from the scenario, since it declares no fidelity block, and nothing "
+            "keeps their keys unique: a key that repeats keeps only its last row on a compacted topic"
+        )
     primary = _primary_of(entry)
     if primary and set(key_columns) == set(primary):
         return None
@@ -443,15 +467,23 @@ def compaction_shortens(
     )
 
 
-def _check_compactable(entry: ResolvedEmit, role: str, key_columns: Sequence[str]) -> None:
-    """``FLX-3504`` unless the stream is a keyed entity stream that compaction cannot shorten."""
-    why = compaction_shortens(entry, role, key_columns)
-    if why is not None:
-        raise FluxError(
-            FLX_3504,
-            f"the option compact.{entry.expose_id} is for a keyed entity stream, and expose "
-            f"{entry.expose_id!r} {why}",
-        )
+def _not_compactable(
+    expose_id: str, role: str, why: str, entity: Sequence[str], columns: Sequence[str]
+) -> FluxError:
+    """``FLX-3504`` for a stream meant for a compacted topic that compaction would shorten.
+
+    A snapshot's topic is always compacted, and only the option ``key.EXPOSE`` gives it a key
+    without its *entity*. Any other stream is meant for one when ``compact.EXPOSE`` says so.
+    """
+    if role != "snapshot":
+        option, way = f"compact.{expose_id} is for a keyed entity stream", ""
+    else:
+        option = f"key.{expose_id} keys a compacted topic"
+        json_key = " with key-format=json" if len(entity) > 1 else ""
+        way = f"; use key.{expose_id}={','.join(entity)}{json_key}"
+        if not set(entity) <= set(columns):
+            way = f"; the snapshot needs the columns of its entity ({', '.join(entity)})"
+    return FluxError(FLX_3504, f"the option {option}, and expose {expose_id!r} {why}{way}")
 
 
 # ---------------------------------------------------------------------------
@@ -498,6 +530,14 @@ def _topic_of(entry: ResolvedEmit, settings: ShapeSettings) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _missing_entity(expose_id: str, role: str, natural: Sequence[str], column: str) -> FluxError:
+    """``FLX-3513`` for a stream that lacks *column* of its history's entity, its default key."""
+    what = f"the entity of its history is {', '.join(natural)}, and the expose has no column {column!r}"
+    if role == "snapshot":  # its topic is compacted, so no other key would do
+        return _refuse(expose_id, f"{what}, which the snapshot needs")
+    return _refuse(expose_id, what, f"key.{expose_id}=COLUMN")
+
+
 def _key_columns(
     entry: ResolvedEmit,
     role: str,
@@ -524,12 +564,7 @@ def _key_columns(
     if natural:
         missing = [column for column in natural if column not in columns]
         if missing:
-            raise _refuse(
-                expose_id,
-                f"the entity of its history is {', '.join(natural)}, and the expose has no "
-                f"column {missing[0]!r}",
-                f"key.{expose_id}=COLUMN",
-            )
+            raise _missing_entity(expose_id, role, natural, missing[0])
         return natural
     primary = _primary_of(entry)
     if primary and primary[0] in columns:
