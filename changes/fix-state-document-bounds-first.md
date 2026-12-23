@@ -1,3 +1,0 @@
-### Fixed
-
-- The reader of a state document holds each key and text to its bounds before it normalises it, and before the signature is checked: a key or a text longer than 65,536 characters is refused, and so is one that holds more than 30 combining marks (characters with a combining class other than 0) in a row, the limit of Unicode's Stream-Safe Text Format (`FLX-5044`). `fluxsim boundary commit` refuses to write a document with such a run, since no reader would take it. The reader of a counts document (`fluxsim boundary count`) applies the same rule under its own bound of 1,024 characters. Every other document reads as before, with the same digest and the same signed bytes.
