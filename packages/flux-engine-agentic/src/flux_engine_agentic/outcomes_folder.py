@@ -27,12 +27,14 @@ never taken as proof. No check says that a model gave an answer. Three values ar
 taken as they are. The replay finds a wrong run id and a wrong token budget. It finds a wrong tick length only when
 an event moves to another tick, so that one has to come with the head.
 
-**Sizes first.** Every file has a cap that is compared with the size the manifest or the index states
-before the file is opened, and no read goes past that size. The outcomes together have a cap too.
+**Sizes first.** The manifest is read up to its cap. Every other file has a cap that is compared with the size the
+manifest or the index states before the file is opened, and at most one byte past that size is read. The outcomes together
+have a cap too.
 
 **An import is for replay only.** The copy has no ``clone.json``, so it is not a clone directory and nothing resumes
 it, and neither function writes to a path that exists, so nothing is merged. Both build a hidden
-folder beside the target and rename it in one step: a failure or a kill leaves no folder at the target.
+folder beside the target and rename it in one step: a failure leaves nothing, and a kill leaves no folder at the target
+and the hidden one beside it.
 """
 
 from __future__ import annotations
@@ -106,7 +108,8 @@ MAX_MANIFEST_BYTES = 64 * 1024
 MAX_LEAVES_BYTES = 256 * 1024 * 1024
 MAX_LEAF_BYTES = 1024 * 1024
 MAX_STORE_BYTES = 4 * 1024 * 1024 * 1024
-#: The most bytes of each line file. A manifest that states more is refused before the file is opened.
+#: The most bytes of each line file. The schema holds the same numbers, so a manifest that states more is refused
+#: before the file is opened.
 _CAPS = {
     ENTRIES_FILE: entries_mod.MAX_LOG_BYTES,
     LEAVES_FILE: MAX_LEAVES_BYTES,
@@ -260,8 +263,8 @@ def export_outcomes(clone_dir: PathLike, out: PathLike) -> OutcomesFolder:
     exists. A directory that is not a clone, or a damaged one, is refused as every reader of it does.
     """
     source = Path(clone_dir)
-    target = _target(out, source, "the clone directory")
     directory = CloneDirectory.open(source)
+    target = _target(out, source, "the clone directory")
     if not asks_a_model(directory):
         raise _refuse(f"{source}: this clone asks no model, so it has no outcomes to move")
     if directory.committed_tick() < 1:
@@ -305,16 +308,18 @@ def import_outcomes(folder: PathLike, out: PathLike, *, assert_head: str) -> Out
     if not isinstance(assert_head, str) or DIGEST_PATTERN.fullmatch(assert_head) is None:
         raise _refuse("assert_head is sha256: and 64 lowercase hex digits")
     source = Path(folder)
-    target = _target(out, source, "the folder it is read from")
     _require_only(source, "", {MANIFEST_FILE, *_CAPS, OUTCOMES_DIR})
+    target = _target(out, source, "the folder it is read from")
     manifest = _read_manifest(source)
     if manifest["head"] != assert_head:
         raise _refuse(f"the folder is of the head {manifest['head']}, not of {assert_head}")
     data = {name: _read_listed(source, name, manifest["files"][name]) for name in sorted(_CAPS)}
 
-    leaves = _read_leaves(_lines(data[LEAVES_FILE], LEAVES_FILE, MAX_LEAF_BYTES))
-    if leaves.head != assert_head:
-        raise _refuse(f"the leaves hash to the head {leaves.head}, not to {assert_head}")
+    lines = _lines(data[LEAVES_FILE], LEAVES_FILE, MAX_LEAF_BYTES)
+    found_head = leaf_mod.head(lines)  # before a leaf is parsed: only the clone's own are
+    if found_head != assert_head:
+        raise _refuse(f"the leaves hash to the head {found_head}, not to {assert_head}")
+    leaves = _read_leaves(lines)
     for name, stated, found in (
         ("through", manifest["through"], leaves.through),
         ("runDigest", manifest["runDigest"], leaves.run_digest),
@@ -636,10 +641,8 @@ def _read_manifest(folder: Path) -> Dict[str, Any]:
 
 
 def _read_listed(folder: Path, name: str, listed: Mapping[str, Any]) -> bytes:
-    """The bytes of a line file, held to the cap, the size and the digest, in that order."""
+    """The bytes of a line file, held to the size, which the schema has capped, and then to the digest."""
     size = listed["size"]
-    if size > _CAPS[name]:
-        raise _refuse(f"{name}: the manifest states {size} bytes, above {_CAPS[name]}")
     data = _read(folder, name, size)
     if len(data) != size:
         raise _refuse(f"{name} does not have the {size} bytes the manifest states")

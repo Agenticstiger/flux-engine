@@ -553,6 +553,32 @@ def test_a_line_that_states_what_the_reply_does_not_hold_is_refused(
     _refused(folder, clone.head, "tick 1, skill 'scenario'", "line states")
 
 
+def test_a_call_that_got_no_answer_keeps_its_kind(recorded: Recorded, tmp_path: Path) -> None:
+    head = record(recorded, tmp_path / "c", Down())
+    folder = export_outcomes(tmp_path / "c", tmp_path / "folder").path
+
+    def rename(lines: List[bytes]) -> List[bytes]:
+        return [lines[0].replace(b'"kind":"timeout"', b'"kind":"transportError"'), *lines[1:]]
+
+    edit_lines(folder, "outcomes.ndjson", rename)
+    _refused(folder, head, "tick 1, skill 'scenario'", "not the transportError its line states")
+
+
+def test_calls_of_two_simulations_are_refused(clone: Any, folder: Path) -> None:
+    lines = (folder / "leaves.ndjson").read_bytes().split(b"\n")[:-1]
+    lines[1] = lines[1].replace(b'["sim","s",', b'["sim","t",', 1)
+    leaves = outcomes_folder._read_leaves(lines)
+    store = OutcomeStore.open(folder, writer=False)
+    with pytest.raises(FluxError, match="not all of one simulation"):
+        outcomes_folder._check(leaves, [], store.outcomes(), store.root, whole=True)
+
+
+def test_a_source_that_is_no_path_is_named_as_the_source(tmp_path: Path) -> None:
+    with pytest.raises(FluxError, match="cannot be listed") as caught:
+        import_outcomes("a\x00b", tmp_path / "out", assert_head="sha256:" + "0" * 64)
+    assert caught.value.code.code == "FLX-4124"
+
+
 def test_the_replay_refuses_a_token_budget_no_leaf_binds(
     clone: Any, recorded: Recorded, folder: Path
 ) -> None:
@@ -658,8 +684,8 @@ def _no_calls(lines: List[bytes]) -> List[bytes]:
 @pytest.mark.parametrize(
     ("change", "words"),
     [
-        (_another_verdict, ("hash to the head",)),
-        (lambda lines: lines[:-1], ("hash to the head",)),
+        (_another_verdict, ()),
+        (lambda lines: lines[:-1], ()),
         (lambda lines: [lines[0], *lines[2:]], ("line 2", "not the leaf of tick 1")),
         (lambda lines: lines[:1], ("one leaf or more after it",)),
         (_no_calls, ("tick 2 binds no calls",)),
@@ -671,7 +697,13 @@ def test_changed_leaves_are_refused(
     clone: Any, folder: Path, change: Callable[[List[bytes]], List[bytes]], words: Any
 ) -> None:
     edit_lines(folder, "leaves.ndjson", change)
-    _refused(folder, clone.head, *words)
+    held = (folder / "leaves.ndjson").read_bytes().split(b"\n")[:-1]
+    if max(map(len, held)) <= outcomes_folder.MAX_LEAF_BYTES:
+        _refused(folder, clone.head, "hash to the head")
+    if words:
+        # Under a head of their own, so that what refuses them is the leaves' own form.
+        reseal(folder, head=leaf_mod.head(held))
+        _refused(folder, leaf_mod.head(held), *words)
 
 
 @pytest.mark.parametrize(

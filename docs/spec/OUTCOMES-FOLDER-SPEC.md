@@ -75,7 +75,8 @@ size and sha256 of each line file, and a digest of its own other members. It hol
 It lists no blob: each is pinned by its line in `outcomes.ndjson`, and the two layout files are worked out from those lines.
 
 Both functions fill a hidden folder beside the target and rename it in one step, so a failure or a kill leaves no folder
-at the target. The folder and its files are for their owner alone (modes `0700` and `0600`).
+at the target. A failure removes the hidden folder. A kill or a power cut leaves it: it is named `.outcomes-<hex>.tmp`, can
+hold everything section 5 lists, and can be deleted. The folder and its files are for their owner alone (modes `0700` and `0600`).
 
 ## 3. What an import checks
 
@@ -96,7 +97,8 @@ Three values are in no leaf and no reply, and an import takes them as they are. 
 a wrong token budget of a line. **A wrong tick length can pass both.** The replay finds it only when an event falls in
 another tick, so take the tick length from the person who gives you the head.
 
-**Sizes come first.** Each size is held to its cap before the file is opened, and no read goes past the size stated.
+**Sizes come first.** The manifest is read up to its cap. Every other size is held to its cap before the file is opened,
+and at most one byte past the size stated is read, which shows a longer file.
 
 | What | Cap |
 |---|---|

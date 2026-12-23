@@ -90,7 +90,12 @@ def test_the_page_states_the_caps_the_code_holds_and_the_fields_the_result_has()
 def test_the_page_says_what_an_import_cannot_prove_and_the_index_lists_it() -> None:
     text = " ".join((SPEC / PAGE).read_text(encoding="utf-8").split())
     section = text.split("## 4. What an import cannot prove")[1].split("## 5.")[0]
-    for words in ("Who made the folder", "That a model answered", "That the replay will hold"):
+    for words in (
+        "Who made the folder",
+        "That a model answered",
+        "How long a tick was",
+        "That the replay will hold",
+    ):
         assert words in section
     assert "`assert_head` is therefore required" in section
     index = (SPEC / "README.md").read_text(encoding="utf-8")
