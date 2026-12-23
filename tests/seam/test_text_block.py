@@ -127,6 +127,7 @@ def test_a_block_that_cannot_be_read_is_refused(change: Any, said: str) -> None:
         ({"formatter": "suffix", "locales": {"en_GB": "1"}}, "'en_GB'"),
         ({"formatter": "catch_phrase", "locales": {"tl_PH": "1"}}, "'tl_PH'"),
         ({"formatter": "name", "locales": {"fr_QC": "1"}}, "'fr_QC'"),
+        ({"formatter": "country", "locales": {"pl_PL": "1"}}, "'pl_PL'"),
     ],
 )
 def test_an_entry_that_cannot_be_drawn_is_refused(entry: Any, said: str) -> None:
@@ -161,6 +162,6 @@ def test_the_table_allows_the_pairs_the_record_counts() -> None:
     assert len(FORMATTERS) == len(set(FORMATTERS)) == 25
     assert list(LOCALES) == sorted(set(LOCALES)) and len(LOCALES) == 110
     pairs: List[int] = [len(allowed_locales(formatter)) for formatter in FORMATTERS]
-    assert sum(pairs) == 2_599
+    assert sum(pairs) == 2_589
     assert "it_IT" not in allowed_locales("city") and "it_IT" in allowed_locales("name")
     assert not {"email", "free_email", "ssn", "date", "password"} & set(FORMATTERS)

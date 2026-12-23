@@ -125,6 +125,11 @@ def test_a_faker_in_the_current_directory_is_refused_and_never_run(
     _refused("installation folders" if has_metadata else "not the installed")
 
 
+def test_metadata_that_names_no_version_is_refused(monkeypatch: Any) -> None:
+    _installed(monkeypatch, version=None)
+    _refused("metadata of the installed Faker cannot be read")
+
+
 def test_metadata_that_cannot_be_read_is_refused(monkeypatch: Any) -> None:
     class _Damaged:
         @property
@@ -265,8 +270,18 @@ def test_a_length_is_read_as_its_type_states_it(declared: str, length: Any) -> N
     assert text_cells._length_of(column) == length
 
 
-@pytest.mark.parametrize("stated", ["0", "10 byte", "10, 2", "ten", "\u0661\u0660"])
-def test_a_length_that_could_not_be_held_is_refused(stated: str) -> None:
-    column = CompiledColumn("full_name", parse_logical_type("STRING"), True, f"varchar({stated})")
-    with pytest.raises(FluxError, match="FLX-3105.*'full_name'.*no whole number of characters"):
+@pytest.mark.parametrize(
+    "declared",
+    [
+        *(f"varchar({stated})" for stated in ("0", "10 byte", "10, 2", "ten", "\u0661\u0660")),
+        "char",
+        "NCHAR",
+        "character()",
+    ],
+)
+def test_a_length_that_could_not_be_held_is_refused(declared: str) -> None:
+    column = CompiledColumn("full_name", parse_logical_type("STRING"), True, declared)
+    with pytest.raises(
+        FluxError, match="FLX-3105.*'full_name'.*not given as a whole number of characters"
+    ):
         text_cells.refuse_text_column("reader", column, ColumnStatistics("full_name"), False)

@@ -114,8 +114,9 @@ _NO_USER = "az_AZ bg_BG mk_MK ru_RU"
 
 #: The locales each formatter leaves out: ``sample`` or ``uniform`` is called, which the engine's
 #: random source refuses; ``phone_number`` does not exist; every ``prefix`` or ``suffix`` is empty;
-#: ``city`` under ``it_IT`` moves with ``PYTHONHASHSEED``; and a Philippine ``catch_phrase`` is the
-#: template it should be written from.
+#: ``city`` under ``it_IT`` moves with ``PYTHONHASHSEED``; a Philippine ``catch_phrase`` is the
+#: template it should be written from; and ten lists of countries hold two names whose accents were
+#: decoded wrongly.
 _LEFT_OUT: Mapping[str, FrozenSet[str]] = {
     formatter: frozenset(locales.split())
     for formatter, locales in {
@@ -127,6 +128,7 @@ _LEFT_OUT: Mapping[str, FrozenSet[str]] = {
         "phone_number": "en_PH fil_PH tl_PH",
         "city": "it_IT",
         "catch_phrase": "fil_PH tl_PH",
+        "country": "ar_DZ en_IN en_PH fil_PH fr_DZ no_NO pl_PL ro_RO tl_PH vi_VN",
         "prefix": (
             "ar_DZ de_LI de_LU el_GR en_IN en_NZ en_PK fr_BE fr_CA fr_CH fr_DZ "
             "he_IL hr_HR hy_AM is_IS ja_JP ka_GE ko_KR lt_LT lv_LV nl_BE nl_NL ro_RO "

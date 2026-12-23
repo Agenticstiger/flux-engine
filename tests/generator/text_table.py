@@ -22,6 +22,8 @@ A pair is left out for the first of these that holds:
   column of empty strings is no text.
 * ``template``: a value still holds ``{{`` or ``}}``. The ``fil_PH`` and ``tl_PH`` catch phrases return
   the pattern they should be written from.
+* ``garbled``: a value holds UTF-8 that was once decoded as Latin-1, such as ``CÃ´te d'Ivoire``. Ten
+  locales' lists of countries hold two such names.
 * ``renamed``: Faker warns, when it loads the locale, that another has taken its place. The warning
   would reach a run's output, or stop it where warnings are errors.
 * ``unstable``: its values move with ``PYTHONHASHSEED``, so two processes disagree. ``it_IT`` builds
@@ -36,6 +38,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import warnings
@@ -48,15 +51,18 @@ from flux_engine.seam.text import FORMATTERS
 #: How many values of each pair are drawn. The rarest refused call showed within the first 60.
 ROWS = 400
 
-MISSING, REFUSED, EMPTY, TEMPLATE, RENAMED, UNSTABLE = REASONS = (
+MISSING, REFUSED, EMPTY, TEMPLATE, GARBLED, RENAMED, UNSTABLE = REASONS = (
     "missing",
     "refused",
     "empty",
     "template",
+    "garbled",
     "renamed",
     "unstable",
 )
 ROOT = Path(__file__).resolve().parents[2]
+#: The two characters that the two bytes of an accented Latin letter become when each is read alone.
+_GARBLED = re.compile("[\u00c2\u00c3][\u0080-\u00bf]")
 
 
 class Refused(Exception):
@@ -93,6 +99,8 @@ def probe(generator: Any, formatter: str) -> str:
             return REFUSED
         if "{{" in value or "}}" in value:
             return TEMPLATE
+        if _GARBLED.search(value):
+            return GARBLED
         filled = filled or bool(value.strip())
         digest.update(value.encode("utf-8") + b"\x00")
     return digest.hexdigest() if filled else EMPTY

@@ -47,13 +47,15 @@ stay Proposed.
 
 **Amended 2026-12-23**, with sections 5 and 6, the text cells:
 
-- **Pairs left out.** The table of section 5 is `text/1`: 2,599 of its 2,750 formatter and locale
-  pairs. Beside `city` under `it_IT`, five groups are out. Seventeen call `sample` or `uniform`,
+- **Pairs left out.** The table of section 5 is `text/1`: 2,589 of its 2,750 formatter and locale
+  pairs. Beside `city` under `it_IT`, six groups are out. Seventeen call `sample` or `uniform`,
   which section 6 refuses: `company` and `url` under `en_PH`, `es_CL`, `fil_PH` and `tl_PH`; `name`
   under `es_CL`; `safe_email` and `user_name` under `az_AZ`, `bg_BG`, `mk_MK` and `ru_RU`. Three do
   not exist: `phone_number` under `en_PH`, `fil_PH` and `tl_PH`. 103 `prefix` and `suffix`
   pairs only ever return an empty string. `catch_phrase` under `fil_PH` and `tl_PH` returns the
-  template it should be written from. And `fr_QC`, with 25 formatters, is a name Faker warns about;
+  template it should be written from. `country` under `ar_DZ`, `en_IN`, `en_PH`, `fil_PH`, `fr_DZ`,
+  `no_NO`, `pl_PL`, `ro_RO`, `tl_PH` and `vi_VN` draws from a list that holds two garbled names, such
+  as `CÃ´te d'Ivoire`. And `fr_QC`, with 25 formatters, is a name Faker warns about;
   `fr_CA` has taken its place. A cell that still reaches a refused method is refused.
 - **One Faker for one table.** The table was checked on Faker 40.54.0, so an engine refuses a bundle
   that pins another version even where that version is installed (`FLX-3423`).

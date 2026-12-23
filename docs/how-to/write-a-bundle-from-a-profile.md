@@ -344,7 +344,8 @@ The formatters are `name`, `first_name`, `last_name`, `prefix`, `suffix`, `compa
 - The report counts the locale shares as numbers no entry names. Give them a `parameters` entry with
   your reason, as for any number you choose.
 - `address`, `street_address` and `text` can hold a line break.
-- A value longer than its column's type, such as `varchar(40)`, stops the run and names the row.
+- A value longer than its column's type, such as `varchar(40)`, stops the run and names the row. A clone
+  goes on drawing, so give its columns room for the longest value the formatter can write.
 - The values are made up, and Faker keeps `safe_email` to reserved domains. A generated `url`,
   `phone_number` or name can still match a real one, so contact nobody with them.
 

@@ -130,6 +130,7 @@ def test_the_table_is_what_the_pinned_faker_gives() -> None:
         "refused": 17,
         "missing": 3,
         "template": 2,
+        "garbled": 10,
         "unstable": 1,
     }
 

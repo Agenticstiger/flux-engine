@@ -91,7 +91,8 @@ FLX_3424 = register(
     "A column listed under `text` takes each value from one call of a Faker formatter, and nothing "
     "of a value is repaired. The message names the expose, the column, the row, the formatter and "
     "the locale. A value longer than the length its column's type declares needs a longer type in "
-    "the contract, or a formatter with shorter values. A call the engine's random source gives no "
+    "the contract, or a formatter with shorter values; a clone draws rows that no plan saw, so it can "
+    "meet such a value at a later tick. A call the engine's random source gives no "
     "value to, more than 4,096 draws for one cell, or a value that is no text means that the "
     "installed Faker is not the one the engine's table was checked on: install the pinned one "
     "again, and report it if the refusal stays.",
@@ -138,9 +139,11 @@ def _checked_package(pin: str) -> Path:
     except importlib.metadata.PackageNotFoundError as error:
         raise _pin_refused(pin, "Faker is not installed") from error
     try:
-        version = str(dist.version)
-    except (OSError, ValueError) as error:
-        raise _pin_refused(pin, "the metadata of the installed Faker cannot be read") from error
+        version = dist.version
+    except (OSError, ValueError):
+        version = None
+    if version is None:  # no METADATA, or one that names no version
+        raise _pin_refused(pin, "the metadata of the installed Faker cannot be read")
     if version != pin:
         raise _pin_refused(pin, f"Faker {printable(version[:40])} is installed")
     holding = Path(str(dist.locate_file("")))
@@ -279,14 +282,18 @@ def _streams_of(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str) ->
 
 #: How a type states its length in characters: ``varchar(40)`` or ``varchar(40 char)``.
 _LENGTH = re.compile(r"0*([1-9][0-9]*)(?:\s+char)?")
+#: Types that SQL reads as one character when they state no length.
+_ONE_CHARACTER = frozenset({"char", "nchar", "character"})
 #: A length of more digits than this bounds nothing, and python refuses to read a very long number.
 _MOST_LENGTH_DIGITS = 18
 
 
 def _length_of(column: CompiledColumn) -> Optional[int]:
     """The most characters *column*'s type allows, ``None`` when it states none; ``ValueError`` for another form."""
-    parameters = split_type_params(column.declared_type.strip().lower())[1]
+    name, parameters = split_type_params(column.declared_type.strip().lower())
     if parameters is None or parameters.strip() in ("", "max"):
+        if name.strip() in _ONE_CHARACTER:
+            raise ValueError(name)
         return None
     found = _LENGTH.fullmatch(parameters.strip())
     if found is None:
@@ -352,8 +359,8 @@ def refuse_text_column(
         raise _refuse(
             expose_id,
             column.name,
-            f"has the type {printable(column.declared_type[:60])!r}, whose length is no whole number "
-            "of characters, so nothing would hold a text to it; write varchar(40) or varchar(40 char)",
+            f"has the type {printable(column.declared_type[:60])!r}, whose length is not given as a "
+            "whole number of characters, so nothing would hold a text to it; write varchar(40) or varchar(40 char)",
         ) from error
     others = (declared.max_cardinality, declared.family, declared.allocation)
     if draws or declared.identifier_length is not None or any(item is not None for item in others):

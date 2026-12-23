@@ -375,9 +375,9 @@ is repaired.
 So a value depends on Faker's code and data, which the declared version fixes, and on these words, which
 `tests/vectors/text-vectors.json` fixes. It does not depend on the Python version, whose `random` promises only
 `random()` across versions. A run under another Faker is refused (`FLX-3423`). The table `text/1` names the formatters
-and locales a column may use: 25 formatters and the 110 locales of Faker 40.54.0, 2,599 pairs. The other 151 are left
+and locales a column may use: 25 formatters and the 110 locales of Faker 40.54.0, 2,589 pairs. The other 161 are left
 out: 17 call `sample` or `uniform`, 3 do not exist, 25 are the renamed locale `fr_QC`, 2 `catch_phrase` pairs return
-their own template, 103 `prefix` and `suffix` pairs only ever return an empty string, and
+their own template, 10 `country` lists hold garbled names, 103 `prefix` and `suffix` pairs only ever return an empty string, and
 `city` under `it_IT` moves with `PYTHONHASHSEED`. A pair that is left in can still give an empty string on some rows,
 as `company_suffix` does under `zh_TW`.
 
