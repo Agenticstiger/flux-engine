@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Tuple
 
 import pytest
 
-from flux_engine.clone import ContinuedHistory, Hazard
+from flux_engine.clone import ContinuedHistory, Hazard, tilt
 from flux_engine.clone import law as law_mod
 from flux_engine.clone.continuation import (
     EXPECTED_STEPS_UNDER_ENTRY,
@@ -563,6 +563,31 @@ def test_a_stored_entry_past_the_window_cap_stays_in_the_law_so_the_window_shows
 def test_a_stored_line_outside_the_canonical_domain_is_an_entry_error(line: bytes) -> None:
     with pytest.raises(EntryError):
         entry_from_line(line)
+
+
+def test_some_row_is_always_the_bundles_own_and_a_row_a_little_off_is_not() -> None:
+    rare = {f"rare{place}": Fraction(1, 10**9) for place in range(6)}
+    pro = Fraction(2, 10**6)
+    bundle = {"team": 1 - pro - sum(rare.values()), "pro": pro, **rare}
+    ones = dict.fromkeys(rare, 1)
+    assert tilt.is_bundles_row({"team": 999_992, "pro": 2, **ones}, bundle)
+    assert not tilt.is_bundles_row({"team": 999_980, "pro": 14, **ones}, bundle)
+    thirds = dict.fromkeys(("a", "b", "c"), Fraction(1, 3))
+    assert tilt.is_bundles_row({"a": 333_333, "b": 333_334, "c": 333_333}, thirds)
+    assert not tilt.is_bundles_row({"a": 333_332, "b": 333_334, "c": 333_334}, thirds)
+
+
+def test_a_row_that_empties_many_small_states_is_not_the_bundles_own() -> None:
+    # Only the largest state gives up what the 150 rare ones are raised by, never the 150 small ones.
+    small = {f"small{place}": Fraction(40, 10**6) for place in range(150)}
+    rare = {f"rare{place}": Fraction(1, 10**9) for place in range(150)}
+    kept = 1 - sum(small.values()) - sum(rare.values())
+    bundle = {"top": kept, **small, **rare}
+    ones = dict.fromkeys(rare, 1)
+    own = {**dict.fromkeys(small, 40), **ones}
+    assert tilt.is_bundles_row({"top": 10**6 - sum(own.values()), **own}, bundle)
+    emptied = {**dict.fromkeys(small, 1), **dict.fromkeys(rare, 40)}
+    assert not tilt.is_bundles_row({"top": 10**6 - sum(emptied.values()), **emptied}, bundle)
 
 
 # -- the step cap ------------------------------------------------------------------------------------

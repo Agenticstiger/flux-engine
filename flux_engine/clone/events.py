@@ -51,7 +51,6 @@ from flux_engine.clone.continuation import (
     document_instant,
     start_cursor,
 )
-from flux_engine.clone.law import DWELL
 from flux_engine.clone.refusals import refuse, refuse_steps
 from flux_engine.core import kernel2
 from flux_engine.core.seedtree import key_label, path_key
@@ -338,7 +337,7 @@ def advance_events(
                 step.entity,
                 through,
                 max_steps,
-                sped_up=history.law.speeds_up(DWELL),
+                by_entry=history.law.may_add_steps(),
             )
         taken += 1
         steps = after

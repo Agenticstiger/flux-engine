@@ -726,7 +726,7 @@ def _add_entry_parser(
             "The kernel sets the author, the entry's place in the log and the tick it takes "
             "effect from, the first one not yet generated, and checks the entry against its "
             "bounds: a multiplier outside times, or past klPerDecision or klPerWindow, is refused, "
-            "and so is one on dwell.rate too fast for the clone's tick and lags, "
+            "and so is an entry that could take an entity past the cap on its steps in a tick, "
             "and a row past "
             "klPerDecision or what klPerWindow leaves is pulled back towards the bundle's row. The "
             "clone must be one no process runs. Exit 0 when the entry is written, accepted or "

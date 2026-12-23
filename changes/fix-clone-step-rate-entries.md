@@ -16,6 +16,4 @@
 
 - A bundle whose own dwell is short can still stop a clone at a tick with `FLX-3406`. The check at the start of a clone compares
   the expected number of steps in one tick with the cap. It leaves no room for chance, and it does not count a lag, or the
-  days before the first record when the records are dates and the tick is under a day. In such a bundle two
-  other entries, which are not held to the cap, can also bring a clone to it: one on a transition row, which can send entities to
-  the short dwell more often, and one that lowers `end.hazardPerYear`, under which entities go on that would have ended.
+  days before the first record when the records are dates and the tick is under a day.

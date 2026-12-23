@@ -410,7 +410,7 @@ def test_the_step_cap_refusal_is_flx_3406_naming_the_emit_the_entity_and_the_ins
     assert error.code.code == "FLX-3406"
     assert EXPOSE in str(error) and "entity 7" in str(error) and "12345" in str(error)
     assert "raise the dwell's mean" in str(error) and "entry" not in str(error)
-    sped_up = refuse_steps(EXPOSE, 7, 12345, 4096, sped_up=True)
-    assert "clone fork --at" in str(sped_up) and "tick 1" in str(sped_up)
-    assert "clone entry add" in str(sped_up) and "raise the dwell's mean" not in str(sped_up)
+    by_entry = refuse_steps(EXPOSE, 7, 12345, 4096, by_entry=True)
+    assert "clone fork --at" in str(by_entry) and "tick 1" in str(by_entry)
+    assert "clone entry add" in str(by_entry) and "raise the dwell's mean" in str(by_entry)
     assert refuse_rate(EXPOSE, "length", "x").code.code == "FLX-3406"

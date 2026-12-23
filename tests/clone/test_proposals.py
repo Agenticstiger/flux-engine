@@ -123,6 +123,32 @@ def test_a_models_rate_an_earlier_version_took_is_made_again_as_it_was(tmp_path:
     assert _run(fresh, JudgingBook(fresh), 2, [("basic", TOP)]) == ["refused"]
 
 
+def _bold(held: EntryBook, walk: JudgingBook, tick: int, path: Optional[Path]) -> Any:
+    """What a model is told at *tick* of a row far past its caps, which is pulled back."""
+    kernel = TickKernel(held, walk, (), tick, path)
+    row = {"pro": 999_999, "team": 1}
+    decision = kernel.propose("archetype", f"{EXPOSE}.transitions.plan", {"plan": "basic"}, row)
+    kernel.finish()
+    return decision
+
+
+def test_a_models_row_an_earlier_version_took_is_made_again_as_it_was(tmp_path: Path) -> None:
+    """A row the log holds, and the same answer of a later cadence, which wrote no line."""
+    book, log = _book(_cont()), tmp_path / "entries.ndjson"
+
+    judging = JudgingBook(book)
+    made = [_bold(book, judging, tick, log) for tick in (1, 2, 3)]
+    assert [item.entry is None for item in made] == [False, True, True]
+    narrow = _book(_cont(), window=EXPECTED_STEPS_UNDER_ENTRY * 60 + 1)
+    assert narrow.load(book.lines()) == []
+    walk = JudgingBook(narrow)
+    assert [_bold(narrow, walk, tick, None) for tick in (1, 2, 3)] == made
+    # A new one is refused.
+    fresh = _book(_cont(), window=EXPECTED_STEPS_UNDER_ENTRY * 60 + 1)
+    assert _bold(fresh, JudgingBook(fresh), 1, tmp_path / "new.ndjson").status == "refused"
+    assert not (tmp_path / "new.ndjson").exists()
+
+
 def test_an_entry_the_log_lacks_is_refused_and_never_written(tmp_path: Path) -> None:
     book, log = _book(_cont()), tmp_path / "entries.ndjson"
     judging = JudgingBook(book)
@@ -158,23 +184,15 @@ def test_a_log_that_cannot_be_written_is_the_directorys_error(tmp_path: Path) ->
 def test_a_row_that_comes_back_to_the_one_in_force_is_written_once(tmp_path: Path) -> None:
     book, log = _book(_cont()), tmp_path / "entries.ndjson"
     judging = JudgingBook(book)
-    row = f"{EXPOSE}.transitions.plan"
-    bold = {"pro": 999_999, "team": 1}
-
-    def judge(held: EntryBook, walk: JudgingBook, tick: int, path: Optional[Path]) -> Any:
-        kernel = TickKernel(held, walk, (), tick, path)
-        decision = kernel.propose("archetype", row, {"plan": "basic"}, bold)
-        kernel.finish()
-        return decision
 
     # Over its cap at every cadence, and pulled back to the same row: one line, not one a cadence.
-    first, *later = [judge(book, judging, tick, log) for tick in range(1, 6)]
+    first, *later = [_bold(book, judging, tick, log) for tick in range(1, 6)]
     assert first.status == "pulledBack" and first.entry is not None
     assert {(item.status, item.entry) for item in later} == {("pulledBack", None)}
     assert "in force already" in later[0].reason and len(book) == 1
     fresh = _again(book)
     walk = JudgingBook(fresh)
-    assert [judge(fresh, walk, tick, None) for tick in range(1, 6)] == [first, *later]
+    assert [_bold(fresh, walk, tick, None) for tick in range(1, 6)] == [first, *later]
 
 
 def test_a_value_the_scenario_keeps_is_not_replaced_by_an_archetype_at_the_same_tick(

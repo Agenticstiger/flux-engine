@@ -33,8 +33,8 @@ state the row leaves.
 
 **No composing.** The latest entry per group and parameter wins: by ``from``, then by author (a
 person over ``scenario`` over ``archetype``), then by ``seq``. Every value is measured from the
-bundle's own, never from another entry's. A multiplier outside ``times`` is refused; so is one on
-the dwell that could take an entity past the cap on its steps in a tick; a multiplier
+bundle's own, never from another entry's. A multiplier outside ``times`` is refused; so is an entry
+that could take an entity past the cap on its steps in a tick; a multiplier
 whose group divergences would pass ``klPerWindow`` is refused; a row over ``klPerDecision``, or over
 what ``klPerWindow`` leaves, is pulled back along the exponential tilt path (:mod:`.tilt`).
 
@@ -77,6 +77,7 @@ from flux_engine.clone.continuation import (
     EXPECTED_STEPS_UNDER_ENTRY,
     MAX_STEPS_PER_TICK,
     Continuation,
+    leaves_no_room,
     most_dwell_rate,
 )
 from flux_engine.clone.law import DWELL, HAZARD, TRANSITIONS, Schedule
@@ -509,7 +510,7 @@ class EntryBook:
         *boundary* gives, for a continuation and a tick, the first instant in the chain's unit that
         the law an entry sets at that tick holds from (:meth:`compile`). *spans* gives what one call
         can read from that tick on, in the same unit, each as the units before the law holds and
-        after: a multiplier on the dwell is held to the step cap over them (:meth:`propose`). A bound this engine cannot
+        after: an entry is held to the step cap over them (:meth:`propose`). A bound this engine cannot
         read makes its parameter take no entry; it never stops a clone.
         """
         spec = simulation.get("spec")
@@ -733,13 +734,13 @@ class EntryBook:
         return None
 
     def _too_many_steps(self, parameter: Parameter, entry: Entry) -> Optional[str]:
-        """Why a multiplier on the dwell could take an entity past the cap on its steps in a tick.
+        """Why an entry could take an entity past the cap on its steps in a tick.
 
         A tick past the cap is refused whole (``FLX-3406``), and every resume meets it again, so
-        such an entry would stop the clone there. A multiplier of 1 or less is always taken.
+        such an entry would stop the clone there. A multiplier of 1 or less on the dwell is always taken.
         """
         if parameter.path != DWELL:
-            return None
+            return self._adds_steps(parameter, entry)
         cont = parameter.cont
         assert cont is not None and cont.family is not None and isinstance(entry.value, int)
         most = most_dwell_rate(
@@ -756,6 +757,65 @@ class EntryBook:
             f"{EXPECTED_STEPS_UNDER_ENTRY} expected steps at most, to leave room for chance; the "
             f"largest value for this group is {int(most * tilt.THOUSANDTHS)} thousandths"
         )
+
+    def _adds_steps(self, parameter: Parameter, entry: Entry) -> Optional[str]:
+        """Why a hazard below the bundle's, or a row that is not the bundle's, could take an entity past the cap.
+
+        Neither changes a dwell. The first keeps an entity going that would have ended, and the second
+        can send it to a short dwell more often. Where every dwell leaves room for an entity that stays
+        in it, at each rate :meth:`_no_room` counts, both are taken. A value in force already changes no step.
+        """
+        cont = parameter.cont
+        assert cont is not None
+        if parameter.kind == _MULTIPLIER:
+            assert isinstance(entry.value, int)
+            if entry.value >= tilt.THOUSANDTHS:
+                return None
+            what, taken = f"{entry.value} thousandths lets", "a value of 1000 or more is"
+        else:
+            assert isinstance(entry.value, tuple)
+            source = dict(entry.group)[parameter.column or ""]
+            if tilt.is_bundles_row(dict(entry.value), parameter.rows[source]):
+                return None
+            if _tracked_place(cont, parameter.column or "") not in self._read_places(parameter):
+                return None
+            what, taken = "this row could let", "the bundle's own row is"
+        past = self.in_force(parameter, entry.from_tick - 1).get(self._group_key(parameter, entry))
+        if past is not None and past.value == entry.value:
+            return None
+        if not self._no_room(cont, entry.from_tick):
+            return None
+        return (
+            f"{what} an entity take more steps than the bundle does, and the shortest dwell leaves no "
+            f"room for that: an entity takes at most {MAX_STEPS_PER_TICK} steps in one tick, those a "
+            "lag held back among them, and one that stays in that dwell, at the bundle's rate or a "
+            f"faster one, is expected to take more than {EXPECTED_STEPS_UNDER_ENTRY}; {taken} still taken"
+        )
+
+    def _read_places(self, parameter: Parameter) -> Set[int]:
+        """The tracked places a dwell, a hazard or another parameter of *parameter*'s history reads."""
+        cont = parameter.cont
+        assert cont is not None
+        found = {place for place in (cont.family_place, cont.hazard_place) if place is not None}
+        for other in self.parameters.values():
+            if other is not parameter and other.cont is cont and other.problem is None:
+                found.update(other.places())
+        return found
+
+    def _no_room(self, cont: Continuation, tick: int) -> bool:
+        """Whether the rule finds a dwell, at *tick*, that is too short for an entity to stay in.
+
+        Each dwell counts at the bundle's rate, even where an entry slows it, since a multiplier of 1 is
+        always taken again. A faster rate of an earlier version counts too when the rule refuses it at
+        the tick it was given for, until another replaces it.
+        """
+        spans = self._spans(cont, tick)
+        if leaves_no_room(cont, spans):
+            return True
+        rate = self.parameters.get(f"{cont.expose_id}.{DWELL}")
+        if rate is None or rate.problem is not None:
+            return False
+        return any(self._too_many_steps(rate, held) for held in self._latest(rate).values())
 
     def _check_groups(self, parameter: Parameter, candidate: Entry) -> None:
         if len(self._latest(parameter, candidate)) > MOST_GROUPS:
@@ -779,7 +839,7 @@ class EntryBook:
         entry in the log.
 
         *held* is the entry the log holds for the proposal, when a tick is made again. An earlier
-        version did not judge a multiplier on the step cap, so one the log holds is taken as it was then.
+        version did not judge an entry on the step cap, so one the log holds is taken as it was then.
         """
         if author not in AUTHORS:
             raise EntryError(f"an author is one of {', '.join(AUTHORS)}")
@@ -818,9 +878,9 @@ class EntryBook:
             return _written(
                 Verdict(ACCEPTED, "accepted", entry, format(total, "f")), self._ends[-1]
             )
-        return _written(self._propose_row(declared, entry), self._ends[-1])
+        return _written(self._propose_row(declared, entry, held), self._ends[-1])
 
-    def _propose_row(self, parameter: Parameter, entry: Entry) -> Verdict:
+    def _propose_row(self, parameter: Parameter, entry: Entry, held: Optional[Entry]) -> Verdict:
         cap = self._row_cap(parameter, entry)
         source = dict(entry.group)[parameter.column or ""]
         assert isinstance(entry.value, tuple)
@@ -833,6 +893,9 @@ class EntryBook:
             )
         pulled = tuple(sorted(row.items())) != entry.value
         entry = dataclasses.replace(entry, value=tuple(sorted(row.items())))
+        over = None if entry == held else self._too_many_steps(parameter, entry)
+        if over is not None:
+            return Verdict(REFUSED, over)
         return Verdict(
             PULLED_BACK if pulled else ACCEPTED,
             (
@@ -861,7 +924,7 @@ class EntryBook:
         caps per decision and per window, and a row's divergence within what its caps leave. Only a
         damaged log breaks them, since an entry that passed them at acceptance passes them again.
         The step cap is not among them: it is judged only when an entry is proposed, since a log an
-        earlier version wrote may hold a multiplier past it, and its clone must still open to take
+        earlier version wrote may hold an entry past it, and its clone must still open to take
         the entry that lets it go on.
         The book keeps every entry that reads, so its tick's digest is the log's. An entry the law
         can apply is in the law even when it breaks a bound, so a window it takes past its cap

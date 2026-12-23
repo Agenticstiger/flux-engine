@@ -860,8 +860,35 @@ says of them.
 - **What stays.** The check at the start of a clone compares the bundle's own expected steps with the cap itself: it leaves no
   room for chance, and it counts neither a lag nor the days before the first record when a tick is under a day. So a bundle
   whose own rate is within the cap for one tick can still meet `FLX-3406` at some tick. Making it
-  as strict would refuse to resume clones that run today. Two other entries are not held to the cap either. They
-  change no dwell, but in a bundle of the kind above one on a transition row can send entities to the short dwell more often, and
-  one that lowers `end.hazardPerYear` keeps entities going that would have ended.
+  as strict would refuse to resume clones that run today. Two other entries change no dwell
+  and can add steps too: the next amendment holds them to the cap.
 - **Not changed.** No draw, row, leaf, head or digest, no format and no error code.
 - **Tests.** `tests/clone/test_entry_step_rate.py`, `tests/clone/test_entry_spans.py`, `tests/clone/test_law.py` and `tests/clone/test_proposals.py`.
+
+## Amendment of 2026-12-23: rows and hazards under the step cap
+
+- **What was missing.** Two entries change no dwell and can still take an entity past the 4,096 steps of a tick (`FLX-3406`). A
+  row of `transitions` can send an entity to a short dwell more often, or keep it among short ones. A multiplier below 1 on
+  `end.hazardPerYear` keeps an entity going that would have ended. Where a dwell is short enough, the clone ran only because
+  its entities left that dwell or ended, and such an entry stopped it at a tick no resume got past.
+- **The rule.** Both are judged on the bound of the amendment before this one, when they are proposed, for a person and a model
+  alike. They are refused where an entity that stays in the shortest dwell is expected to take more than 3,615 steps over what
+  one tick can read. Elsewhere an entity has room in whichever level it stays, so both are taken. Every dwell counts at the
+  bundle's rate, also where an entry slows it, since a rate of 1000 is always taken again. A faster rate that an earlier version
+  took and this rule refuses counts too, until another replaces it. A row is judged as it is held, after its caps in nats have pulled it back.
+- **What is always taken.** The bundle's own row and a hazard of 1000 thousandths or more, since they are how a clone is brought
+  back. A row of a column that no dwell, no hazard and no `by` of another open parameter reads, since it moves no rate. And a
+  value that is in force already, which changes nothing: a model that gives one answer at every cadence is answered as before.
+- **What the bound costs.** In a bundle with such a dwell no other row is taken, even one that sends fewer entities to it. Which rows are
+  safe there depends on every other row and dwell, and a row that sends an entity elsewhere can bring it back sooner. The start of
+  the clone is not refused instead: a clone that runs with no such entry keeps running.
+- **A clone that is already stopped.** As for the dwell: the log still opens and its ticks are made again as they were. The
+  bundle's own value for each group takes effect from the tick that was refused, a fork from before the entry
+  leaves out steps a lag held back, and the `FLX-3406` says both. The bundle's own dwell may be what passed the cap, so it
+  names the longer dwell and the shorter tick as well.
+- **What stays.** A dwell given in bins, and the history's own `length`, are judged by their mean, as at the start of a clone.
+  The bundle's own row is known by its whole millionths, and a state whose share is under one takes a whole one. In a row
+  of more than about 2,000 states, most of them that rare, no row may count as the bundle's own, or one that does may give a
+  state so much less than its share that the clone still stops.
+- **Not changed.** No draw, row, leaf, head or digest, no format and no error code.
+- **Tests.** `tests/clone/test_entry_spans.py`, `tests/clone/test_entry_step_rate.py` and `tests/clone/test_proposals.py`.

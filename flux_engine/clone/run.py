@@ -116,7 +116,6 @@ from flux_engine.clone.events import (
     start_events,
 )
 from flux_engine.clone.keys import Reach, check_reach, continued_key
-from flux_engine.clone.law import DWELL
 from flux_engine.clone.leaf import StreamTick
 from flux_engine.clone.plan_lines import CheckedStream, check_continuation, check_version_keys
 from flux_engine.clone.proposals import JudgingBook, TickKernel, cut_unbound
@@ -612,7 +611,7 @@ class _Stream:
                             entity,
                             through,
                             MAX_STEPS_PER_TICK,
-                            sped_up=self.cont.law.speeds_up(DWELL),
+                            by_entry=self.cont.law.may_add_steps(),
                         )
                     if held is None:
                         break

@@ -97,24 +97,25 @@ def refuse_rate(emit: str, key: Optional[str], message: str) -> FluxError:
 
 
 def refuse_steps(
-    emit: str, entity: int, through: int, max_steps: int, *, sped_up: bool = False
+    emit: str, entity: int, through: int, max_steps: int, *, by_entry: bool = False
 ) -> FluxError:
     """``FLX-3406`` for an entity that took more than *max_steps* steps in one call up to *through*.
 
     It names the history's emit, the entity and the instant (in the chain's unit), and the cap:
     nothing that depends on the records beyond *through*, such as how many steps were left.
-    *sped_up* says an entry has sped up the history's dwell, and the advice is then the two ways on. A
-    lower multiplier takes effect from the tick that was refused; it does not reach steps drawn before
+    *by_entry* says an entry may have added to the steps, and the advice then also names the two ways on. The
+    bundle's own value takes effect from the tick that was refused; it does not reach steps drawn before
     it that an event's lag held back, and a fork from before the entry does.
     """
-    advice = (
-        "an entry sped up its dwell: give each group it speeds up a lower multiplier with fluxsim "
-        "clone entry add (1000 is the bundle's own rate), and if this tick is still refused, go on "
-        "from a fork made with fluxsim clone fork --at the tick before that entry's, or start the "
-        "clone again when that entry is of tick 1"
-        if sped_up
-        else "raise the dwell's mean or take a tick of fewer units"
-    )
+    advice = "raise the dwell's mean or take a tick of fewer units"
+    if by_entry:
+        advice = (
+            "if an entry sped up its dwell, lowered its hazard of ending or changed a row of its "
+            "transitions, give each such group the bundle's own value with fluxsim clone entry add (1000 "
+            "for a rate, the bundle's weights for a row), and if this tick is still refused, go on from "
+            "a fork made with fluxsim clone fork --at the tick before that entry's, or start the clone "
+            f"again when that entry is of tick 1; if the bundle's own steps pass the cap, {advice}"
+        )
     return refuse_rate(
         emit,
         "steps",

@@ -178,12 +178,20 @@ class Law:
         """The table the group's latest row piece at *instant* gives, or ``None`` for the bundle's row."""
         return self.row_piece(path, levels, instant)[1]
 
-    def speeds_up(self, path: str) -> bool:
-        """Whether some group of *path* has, or had, a multiplier above 1."""
-        schedule = self._schedules.get(path)
-        if schedule is None:
-            return False
-        return any(value > 1 for pieces in schedule.groups.values() for _, value in pieces)
+    def may_add_steps(self) -> bool:
+        """Whether some entry, in force now or before, is of a kind that can give an entity more steps.
+
+        That is a multiplier above 1 on the dwell's rate, one below 1 on the hazard of ending, or a row.
+        It says only that an entry may be why a tick passed the cap: the bundle's own dwell may be.
+        """
+        return any(
+            (path == DWELL and value > 1)
+            or (path == HAZARD and value < 1)
+            or (path.startswith(TRANSITIONS) and value is not None)
+            for path, schedule in self._schedules.items()
+            for pieces in schedule.groups.values()
+            for _, value in pieces
+        )
 
     def paths(self) -> List[str]:
         return sorted(self._schedules)

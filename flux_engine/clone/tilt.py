@@ -176,6 +176,23 @@ def _to_grid(shares: Mapping[str, Decimal], allowed: Sequence[str]) -> Dict[str,
     return steps
 
 
+def is_bundles_row(row: Mapping[str, int], bundle: Mapping[str, Fraction]) -> bool:
+    """Whether *row*, in millionths, is *bundle*'s own row in whole weights.
+
+    Each weight is its share rounded up or down. A state whose share is under a step still takes a
+    whole one, so one state of the largest share may give up a step for each of those. A row can
+    lack such weights only when those states number in the thousands and outweigh the largest.
+    """
+    total = sum(bundle.values(), Fraction(0))
+    steps = {name: weight / total * GRID for name, weight in bundle.items() if weight > 0}
+    off = [name for name, share in steps.items() if abs(row.get(name, 0) - share) >= 1]
+    if len(off) != 1:
+        return not off
+    given = steps[off[0]] - row.get(off[0], 0)
+    raised = sum(share < 1 for share in steps.values())
+    return steps[off[0]] == max(steps.values()) and 0 < given < 1 + raised
+
+
 def _lowers(history: Sequence[Decimal]) -> Iterator[Decimal]:
     """The values the bisection's lower end took, the largest first."""
     return iter(sorted(set(history), reverse=True))

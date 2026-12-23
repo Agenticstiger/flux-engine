@@ -117,6 +117,7 @@ __all__ = [
     "continue_entity",
     "horizon_state",
     "horizon_states",
+    "leaves_no_room",
     "most_dwell_rate",
     "retime",
     "start_cursor",
@@ -622,6 +623,23 @@ def check_step_rate(
             )
 
 
+def _long(spans: Sequence[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """The stretches an entry holds in that can hold more steps than the cap: a step takes a unit at least."""
+    return [held for held in spans if held[1] > 0 and sum(held) > MAX_STEPS_PER_TICK]
+
+
+def leaves_no_room(continuation: Continuation, spans: Sequence[Tuple[int, int]]) -> bool:
+    """Whether the shortest dwell or length alone can pass :data:`EXPECTED_STEPS_UNDER_ENTRY` over a stretch.
+
+    *spans* are the stretches :func:`most_dwell_rate` reads. Where this holds, only the bundle's own
+    law keeps an entity's steps under the cap, since the entity leaves that level or ends, so no
+    entry may bring it there more often or keep it longer. Where it does not hold, an entity has room
+    in whichever level it stays.
+    """
+    quickest = max(Fraction(1), min(mean for _, mean in _means(continuation)))
+    return any(sum(held) > EXPECTED_STEPS_UNDER_ENTRY * quickest for held in _long(spans))
+
+
 def most_dwell_rate(
     continuation: Continuation,
     spans: Sequence[Tuple[int, int]],
@@ -647,13 +665,12 @@ def most_dwell_rate(
     if state is None and family.otherwise is not None:
         dwells.append(family.otherwise)
     mean = min(dwell.mean for dwell in dwells if isinstance(dwell, ExponentialDwell))
-    quickest = max(Fraction(1), min(held for _, held in _means(continuation)))
-    long = [held for held in spans if held[1] > 0 and sum(held) > MAX_STEPS_PER_TICK]
-    if any(sum(held) > EXPECTED_STEPS_UNDER_ENTRY * quickest for held in long):
+    if leaves_no_room(continuation, spans):
         return Fraction(1)
+    quickest = max(Fraction(1), min(held for _, held in _means(continuation)))
     limits = [
         (EXPECTED_STEPS_UNDER_ENTRY - before / quickest) * mean * continuation.day / after
-        for before, after in long
+        for before, after in _long(spans)
     ]
     return max(Fraction(1), min(limits)) if limits else None
 

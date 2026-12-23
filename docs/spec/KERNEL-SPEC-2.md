@@ -1324,7 +1324,11 @@ one stretch, so the fastest rate it can meet bounds its steps. The stretches are
 when the chain or the records are dates, since an event that waits holds its entity's later steps back; and, for an entry given by the first tick that
 reaches `G+`, all from `G` to the end that call reads to. A stretch of at most `4096` units is never past the cap. `3615` is
 the largest whole `n` with `n + 8 * sqrt(n) <= 4096`: steps come at random, and that leaves eight standard deviations of a
-Poisson count. A stored log is not held to this rule when it is read or made again.
+Poisson count. Two entries that change no dwell are held to it as well: a multiplier below 1 on the hazard of ending, and a row
+of `transitions` that is not the bundle's own (each share rounded up or down to a whole millionth, where one state of the largest share may give up a millionth for each state whose share is under one, since a row gives that state a whole one). Each is refused when
+`(b + a) / least > 3615` for a stretch, or when a multiplier in force on the dwell is one this rule refuses at the tick it was given for, since the entity
+may then stay in the shortest dwell for the whole stretch. A row of a column that no dwell, no hazard and no `by` of another open parameter
+reads is not refused, and neither is a value in force for its group the tick before. A stored log is not held to this rule when it is read or made again.
 
 **Section 12.** The `arrive` path is additive: the literal `arrive` stands after `exposeId` where no other shape has it,
 only a rule that declares `arrivals` reads it, nothing that exists moves, and `tests/vectors/kernel2-arrival-vectors.json` holds
