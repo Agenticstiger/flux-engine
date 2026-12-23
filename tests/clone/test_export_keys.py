@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Tuple
 import pytest
 
 from flux_engine.clone import continued_key, export_clone, fork_clone, start_clone, step_clone
+from flux_engine.clone import export as export_mod
 from flux_engine.clone.plan_lines import key_rule_of
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.verify import verify
@@ -128,3 +129,24 @@ def test_the_exported_run_verifies(tmp_path: Path) -> None:
     report = export_clone(clone, to=tmp_path / "out")
     result = verify(held.bundle, run_id=report.run_id, state_dir=tmp_path / "out")
     assert result.exit_code == 0, result.stderr
+
+
+def test_an_export_whose_added_versions_repeat_a_key_fails_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The history has versions, so no relationship counts its surrogate key: the key is checked on its own."""
+    held, clone = _started(tmp_path, **tracked_model())
+    made = export_mod.inserted_keys
+
+    def repeated(pair: Any) -> Any:
+        column, keys = made(pair)
+        return column, dict.fromkeys(keys, next(iter(keys.values())))
+
+    monkeypatch.setattr(export_mod, "inserted_keys", repeated)
+    report = export_clone(clone, to=tmp_path / "out")
+    table = rows(RunLayout.for_state_dir(tmp_path / "out", report.run_id), HISTORY)
+    distinct = len({row[KEY] for row in table})
+    assert distinct < len(table)
+    result = verify(held.bundle, run_id=report.run_id, state_dir=tmp_path / "out")
+    assert result.exit_code == 1
+    assert f"{HISTORY} key ({KEY}): unique {distinct} of {len(table)}" in result.stderr

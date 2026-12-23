@@ -6,7 +6,8 @@
 
 The rules of every emit's contract, and the bundle's own rules, are checked on the output as the
 share of rows that holds them (:mod:`flux_engine.concordance.rule_shares`), and every declared
-relationship as four shares (:mod:`flux_engine.concordance.integrity`).
+relationship as four shares (:mod:`flux_engine.concordance.integrity`). Every key the contract keeps
+unique on all rows of an emitted table is counted once: in the relationship that targets it, or on its own.
 
 The work is in three steps, so that it joins ``verify``'s single read of each emit
 (:func:`flux_engine.stages.verify._emit_pass`): :func:`plan_module_checks` reads the bundle once and says what
@@ -47,11 +48,13 @@ from flux_engine.concordance.history_checks import crosses_as_of, rows_as_of
 from flux_engine.concordance.integrity import (
     CHECK_WORDING,
     KeyColumns,
+    KeyIntegrity,
     LinkIntegrity,
     grouped_spread,
     key_columns,
     link_integrity,
     link_integrity_columns,
+    unique_key,
 )
 from flux_engine.concordance.projection_checks import projection_entry_of
 from flux_engine.concordance.rule_shares import (
@@ -86,6 +89,8 @@ from flux_engine.seam.history import HistoryEntry, history_entries_of
 from flux_engine.seam.identifiers import IDENTIFIERS_KEY
 from flux_engine.seam.keys import Relationship, compile_keys, declared_exposes
 from flux_engine.seam.links import link_entries_of
+from flux_engine.seam.projections import SnapshotEntry
+from flux_engine.stages._range_setters import uncut_columns
 from flux_engine.stages.layout import RunLayout
 
 if TYPE_CHECKING:
@@ -110,6 +115,8 @@ class ModuleChecks:
     rules: Tuple[RuleShare, ...] = ()
     #: Referential integrity of every declared relationship both of whose tables the run emits.
     links: Tuple[LinkIntegrity, ...] = ()
+    #: Each declared key no relationship above counts: how far it is unique in its table.
+    keys: Tuple[KeyIntegrity, ...] = ()
     #: The facts the Simulation declares: each rule's tolerance (ADR 0018).
     facts: Tuple[Fact, ...] = ()
     #: One line for each emit the checks could not read or evaluate, and why. Never a value.
@@ -128,10 +135,12 @@ class ModuleChecks:
     @property
     def empty(self) -> bool:
         """Whether there was nothing to check: no rule and no note."""
-        return not (self.rules or self.links or self.notes or self.skipped or self.not_scored)
+        return not (
+            self.rules or self.links or self.keys or self.notes or self.skipped or self.not_scored
+        )
 
     def failed(self) -> List[Tuple[str, str]]:
-        """What fails the stage: each rule off its band and each link not whole, as ``(exposeId, line)``."""
+        """What fails the stage: each rule off its band, each link not whole and each key that repeats, as ``(exposeId, line)``."""
         found = [
             (
                 share.expose_id,
@@ -154,6 +163,7 @@ class ModuleChecks:
             for link in self.links
             if not link.whole
         )
+        found.extend((key.expose_id, f"integrity {key.line()}") for key in self.keys if key.broken)
         found.extend((link.child, min_children_line(link)) for link in self.below_minimum())
         return found
 
@@ -205,6 +215,10 @@ class ModuleChecks:
                 parts.append(f"{share.rule_id} {share.holds.text()}{state}")
             out.append(f"  rules {expose_id}: " + "; ".join(parts))
         out.extend(f"  integrity {link.line()}" for link in self.links)
+        if self.keys:
+            repeated = [key.line() for key in self.keys if not key.unique.whole]
+            held = f"{len(self.keys) - len(repeated)} of {len(self.keys)} unique"
+            out.append(f"  integrity keys: {'; '.join([held, *repeated])}")
         out.extend(f"  facts: not scored -- {name}: {reason}" for name, reason in self.not_scored)
         out.extend(f"  checks: not run -- {note}" for note in self.notes)
         return out
@@ -248,11 +262,15 @@ class ModuleChecks:
             if (self.rules or self.notes or self.skipped or self.not_scored)
             else {}
         )
-        if self.links:
-            found["integrity"] = {
-                "ok": all(link.whole for link in self.links),
+        if self.links or self.keys:
+            integrity: Dict[str, Any] = {
+                "ok": all(link.whole for link in self.links)
+                and not any(key.broken for key in self.keys),
                 "relationships": [link.to_document() for link in self.links],
             }
+            if self.keys:
+                integrity["keys"] = [key.to_document() for key in self.keys]
+            found["integrity"] = integrity
         return found
 
 
@@ -320,6 +338,9 @@ class ModuleJob:
     expose_id: str
     rules: Optional[RuleJob] = None
     keys: Tuple[Tuple[str, ...], ...] = ()
+    #: The keys the contract keeps unique that no relationship's check counts, each with why nothing
+    #: holds it (:func:`_unheld`), or ``""``.
+    unique: Tuple[Tuple[Tuple[str, ...], str], ...] = ()
     #: The columns whose contract declares an identifier format (ADR 0030 section 4).
     formats: Tuple[FormatCheck, ...] = ()
 
@@ -331,6 +352,7 @@ class EmitModule:
     rules: Tuple[RuleShare, ...] = ()
     #: Each key (a tuple of column names) as decoded columns, or ``None`` when the row path must read it.
     keys: Mapping[Tuple[str, ...], Optional[KeyColumns]] = field(default_factory=dict)
+    unique: Tuple[KeyIntegrity, ...] = ()
     notes: Tuple[str, ...] = ()
     #: The facts over dates no row is covered by, each ``(name, reason)``.
     not_scored: Tuple[Tuple[str, str], ...] = ()
@@ -649,6 +671,89 @@ def _copy_texts(
     return made, unmade
 
 
+#: Why nothing holds a key (:func:`_unheld`).
+FOLLOWS_THE_SCENARIO = "its rows follow the scenario, which holds no key"
+FOLLOWS_A_HISTORY = "a history or a projection of one sets the key's columns"
+
+
+def _repeated_by_history(emit: Any, emits: Sequence[Any]) -> Set[str]:
+    """The columns of *emit* a history or an events or periods entry sets with no regard to a key.
+
+    A history sets its validity dates, and gives every version of an entity one natural key and one row
+    of each relationship. Any other key of its emit is laid out for each version, and a tracked, an
+    activation or an end column is refused as a key. A projected cell is a value of the version.
+    """
+    found = set(uncut_columns(emit, emits))
+    if history_entries_of(emit.extension, emit.expose_id) and emit.keys is not None:
+        found |= _natural(emit)
+        found.update(name for link in emit.keys.relationships for name in link.from_columns)
+    return found
+
+
+def _natural(emit: Any) -> Set[str]:
+    return {entity.column for entity in emit.keys.entities if entity.kind == "natural"}
+
+
+def _unheld(emit: Any, key: Tuple[str, ...], emits: Sequence[Any]) -> str:
+    """Why nothing makes the rows of *emit* hold *key*, or ``""`` when something does.
+
+    An emit generated from statistics lays each key out from the row index, the engine derives the key
+    columns of a plugin's expose, and a reference expose has the owner's published rows. An emit with none of
+    these takes its rows from the run's moments, and one subject has as many rows as moments.
+
+    A history and its projections write over that layout (:func:`_repeated_by_history`). A snapshot is
+    the last version of each entity, column by column of the same name, so it holds the keys that include the
+    natural entity or a key its history holds.
+    """
+    if not (emit.fidelity is not None or emit.generated_by_plugin or emit.is_reference):
+        return FOLLOWS_THE_SCENARIO
+    projection = projection_entry_of(emit.extension, emit.expose_id)
+    if isinstance(projection, SnapshotEntry):
+        source = next((other for other in emits if other.expose_id == projection.of), None)
+        if source is None or source.keys is None:
+            return FOLLOWS_A_HISTORY
+        held = [set(own) for own in source.keys.keys if not _unheld(source, own, emits)]
+        whole = any(own and own <= set(key) for own in (_natural(source), *held))
+        return "" if whole else FOLLOWS_A_HISTORY
+    return FOLLOWS_A_HISTORY if _repeated_by_history(emit, emits) & set(key) else ""
+
+
+def _plan_unique(
+    resolved: Sequence[Any], emitted: Mapping[str, Any], links: Sequence[PlannedLink]
+) -> Dict[str, Tuple[Tuple[Tuple[str, ...], str], ...]]:
+    """The keys of each emitted table that its contract keeps unique on every row and no planned link counts.
+
+    A link counts the key it targets, unless the target has versions, and the key a ``one_to_one``
+    child holds. What is left is the key of a table nothing emitted points to, a second key of one
+    that something does, and a surrogate key beside versions, each with why nothing holds it. One set of
+    columns is one key, in whatever order two relationships name them. A key that is unique only at each
+    instant is the history checks' to hold.
+    """
+    counted: Set[Tuple[str, FrozenSet[str]]] = set()
+    for planned in links:
+        link = planned.link
+        if not planned.parent_versioned:
+            counted.add((link.target, frozenset(link.to_columns)))
+        if link.cardinality == "one_to_one":
+            counted.add((link.source, frozenset(link.from_columns)))
+    found: Dict[str, List[Tuple[Tuple[str, ...], str]]] = {}
+    for emit in resolved:
+        expose_id = emit.expose_id
+        if emit.is_hidden_table or expose_id not in emitted:
+            continue
+        try:
+            keys = compile_keys(emit.contract_document)
+        except FluxError:
+            continue
+        declared = keys.expose(expose_id).keys if keys is not None else ()
+        for key in declared:
+            if (expose_id, frozenset(key)) in counted:
+                continue
+            counted.add((expose_id, frozenset(key)))
+            found.setdefault(expose_id, []).append((key, _unheld(emit, key, resolved)))
+    return {expose_id: tuple(keys) for expose_id, keys in found.items()}
+
+
 def plan_module_checks(
     bundle_directory: Union[str, Path],
     layout: RunLayout,
@@ -751,14 +856,16 @@ def plan_module_checks(
         _plan_links(emit, emitted, notes, links, key_columns_of)
         if counter_based:
             _plan_formats(emit, emitted, layout, notes, formats_of)
+    unique_of = _plan_unique(resolved, emitted, links)
     jobs = {
         expose_id: ModuleJob(
             expose_id,
             rule_jobs.get(expose_id),
             tuple(dict.fromkeys(key_columns_of.get(expose_id, ()))),
+            unique_of.get(expose_id, ()),
             formats_of.get(expose_id, ()),
         )
-        for expose_id in sorted({*rule_jobs, *key_columns_of, *formats_of})
+        for expose_id in sorted({*rule_jobs, *key_columns_of, *unique_of, *formats_of})
     }
     return ModulePlan(
         jobs=jobs,
@@ -811,6 +918,28 @@ def _format_shares(
         )
     cells = getattr(table, "cells", None) or (lambda name: [row[name] for row in table])
     return tuple(format_share(expose_id, check, cells(check.column)) for check in checks), ()
+
+
+def _unique_keys(
+    reader: Any, expose_id: str, job: ModuleJob
+) -> Tuple[Tuple[KeyIntegrity, ...], Tuple[str, ...]]:
+    """How far each key of *job* is unique in the emit, or a note when the emit's rows cannot be read."""
+    if not job.unique:
+        return (), ()
+    table, problem = reader.table(expose_id)
+    try:
+        if problem is not None:
+            raise ValueError("rows unreadable")
+        types = _types_of(reader.layout, expose_id)
+        return (
+            tuple(
+                KeyIntegrity(expose_id, key, unique_key(table, key, types), unheld)
+                for key, unheld in job.unique
+            ),
+            (),
+        )
+    except _UNREADABLE:
+        return (), (f"{expose_id}: its rows cannot be read, so its keys are not checked",)
 
 
 def _types_of(layout: RunLayout, expose_id: str) -> Dict[str, str]:
@@ -875,8 +1004,9 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
             keys[columns] = (
                 key_columns(table, columns, types) if problem is None and types else None
             )
+    unique, unkeyed = _unique_keys(reader, expose_id, job)
     shares, unread = _format_shares(reader, expose_id, job.formats)
-    return EmitModule(found + shares, keys, (*notes, *unread), not_scored)
+    return EmitModule(found + shares, keys, unique, (*notes, *unkeyed, *unread), not_scored)
 
 
 #: Why a date within an as-of link's lifetime is not scored when it covers no row of an emit with rows.
@@ -926,8 +1056,10 @@ def finish_module_checks(
         )
     notes = list(plan.notes)
     rules: List[RuleShare] = list(plan.reference_rules)
+    keys: List[KeyIntegrity] = []
     for expose_id in sorted(results):
         rules.extend(results[expose_id].rules)
+        keys.extend(results[expose_id].unique)
         notes.extend(results[expose_id].notes)
     rows: Dict[str, Tuple[List[str], List[List[Any]]]] = {}
 
@@ -1003,6 +1135,7 @@ def finish_module_checks(
     return ModuleChecks(
         rules=tuple(rules),
         links=tuple(links),
+        keys=tuple(keys),
         facts=plan.facts,
         notes=tuple(notes),
         counts=plan.counts,

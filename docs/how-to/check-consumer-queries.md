@@ -221,6 +221,7 @@ reproducible: not checked | validity: not asserted
   rfc-04 vectors: 0 failure(s)
   fidelity subscriptions: passed -- 2 of 2 declared properties within the margin against the pinned profile
   parameters: 31 declared -- 18 from the pinned profile, 2 from the contract, 8 assumed, 3 default; 9 statistics of the profile unused
+  integrity keys: 1 of 1 unique
   scorecard: overall 0.9920 against profile sha256:... (covers 2 of 7 columns, 0 of 0 relationships)
     dimensions: marginals 0.9841, queries 1; not measured: structure, joint, crossTable, temporal, invariants, defects
     table subscriptions: 0.9841 (2 of 2 properties scored); covers 2 of 7 columns, 0 of 0 relationships
