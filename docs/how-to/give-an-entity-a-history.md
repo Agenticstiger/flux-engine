@@ -444,6 +444,7 @@ Every refusal comes before a row exists.
   - with `parent.lifetime: true`, a parent whose lifetime leaves room for not even one version of an entity, and a parent emit that declares a history whose versions can differ in the lifetime columns: a column the history does not carry, an end that a `duration` draws, or a date that a `within` entry sets;
   - `dayBefore` on TIMESTAMP columns;
   - a primary key other than one column, or the natural entity's columns and the start;
+  - a primary or `unique` column that is the foreign key of a relationship too, since every version of an entity copies it and the versions would share the key. Declare the key on a column of the version's own, and the relationship as `many_to_one`. A history that gives each entity one version may keep such a key;
   - an `activation`, tracked or end column that is a key or a validity column, a tracked column that is not categorical, and an `end.value` that appears anywhere but the last version;
   - a DATE or TIMESTAMP column of the emit that declares no range, since it would be drawn inside the window and move with it, and a range or bin outside the window, which is only a warning on another table;
   - an `asOf` entry whose relationship does not point at a history, and a required column that a rule sets through an `asOf` link (above).

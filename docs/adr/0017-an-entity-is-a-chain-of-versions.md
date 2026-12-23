@@ -270,7 +270,9 @@ leaves every entity one version, none ends.
   version's key, the parent's key, a validity column, the activation, a tracked column or the end column) and
   that no rule sets takes, on every version, the value its own cell draws on the entity's first version row.
   The later rows' cells are never drawn. A foreign key other than the parent's is picked on the first version
-  row and carried too. A carried column drawn `given` a tracked column is `FLX-3403`, since its value would have
+  row and carried too. So a primary or `unique` column that is a foreign key as well is `FLX-3403`, where an entity
+  can have more than one version: its versions would share the key. A recorded plan runs as it was made. A carried
+  column drawn `given` a tracked column is `FLX-3403`, since its value would have
   to change with a column that changes.
 - **No exact allocation.** A column of a history's emit under `allocation: exact` is `FLX-3403`, since its values
   follow the entity, not the row.

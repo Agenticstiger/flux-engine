@@ -3255,6 +3255,7 @@ def relate_plans(
         )  # it reads this module
 
         refuse_unnamed_versions(linked, keys, asof_links)
+        _refuse_copied_keys(linked, keys, histories)
     if linked_rows:
         linked = _with_named_rows(linked, keys)
     _check_foreign_rules(linked, keys)
@@ -3471,6 +3472,35 @@ def readable_without_asof(plan: "_rows.GeneratorPlan", keys: ContractKeys) -> Fr
     if entry.end is not None and entry.end.column is not None:
         held.discard(entry.end.column)
     return frozenset(held)
+
+
+def _refuse_copied_keys(
+    related: Mapping[str, "_rows.GeneratorPlan"],
+    keys: ContractKeys,
+    histories: Mapping[str, HistoryBinding],
+) -> None:
+    """Refuse (``FLX-3403``) a history whose primary or unique column is a foreign key.
+
+    The history copies a foreign key on every version of an entity (ADR 0017 section 6), so its versions
+    would share the key. A history that gives each entity one version repeats nothing.
+    """
+    for expose_id in sorted(histories):
+        plan = related[expose_id]
+        pick = history_pick_of(plan)
+        if pick is None or plan.relations is None:
+            continue
+        if largest_count(pick.entities, pick.laid_rows, pick.entry.versions) <= 1:
+            continue
+        for entity in keys.expose(expose_id).entities:
+            driver = plan.relations.driver(entity.column)
+            if entity.kind in ("primary", "unique") and isinstance(driver, ForeignKey):
+                raise _refuse(
+                    f"history ({expose_id}): the {entity.kind} entity {entity.name!r} is the column "
+                    f"{entity.column!r}, which is the foreign key of relationship "
+                    f"{driver.relationship!r} too; every version of an entity copies it, so the "
+                    f"versions would share the key. Declare the {entity.kind} entity on a column of the "
+                    "version's own that no relationship sets, and the relationship as many_to_one"
+                )
 
 
 def names_one_version(
