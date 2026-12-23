@@ -58,8 +58,8 @@ against the [sources](#sources) at the end. They are checked again at each FLUX 
 - **Not evidence, and not a privacy tool by itself.** The rows reproduce the scenario you describe, not the real
   world. Only a P3 run carries a formal privacy guarantee: the profiler adds the noise, and FLUX checks the stated
   budget.
-- **Unfinished parts.** A bundle asking for `fidelity: stochastic` is refused, and the agentic tier is not
-  built. Plain `validate` still reads no profile, so it passes a bundle that `plan`
+- **Unfinished parts.** A bundle asking for `fidelity: stochastic` is refused, and so is `fidelity: agentic`:
+  the model-assisted mode is in no release. Plain `validate` still reads no profile, so it passes a bundle that `plan`
   refuses for the profile the bundle pins. `validate --profile FILE` (added in 0.12.0) refuses what `plan` refuses
   about that profile; `validate --contract FILE --profile FILE` (added in 0.16.0), with no bundle, checks the grade
   floor of the contract's labelled columns before a bundle exists. See [`validate`](../reference/cli/validate.md). A profile that a private release published
@@ -340,7 +340,8 @@ and only the engine changes the world's state (`fidelity: agentic`).
 - The model is yours, and pinned. FLUX ships no model and calls no hosted service unless you name one; run the
   model locally and the clone stays offline.
 - Prompts carry the contract and the clone's own synthetic state, never real rows.
-- Every call passes a gate with a hard token budget, and each tick of the clone binds the digest of its decisions.
+- Every call a skill makes passes a gate with a hard token budget, and each tick with a call due binds the digest of
+  its decisions.
 - Each answer is stored under the call's seed path, the model's pin, the prompt's digest and the policy's digest, so a
   replay reads it back without calling the model
   ([ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md)). Without recorded answers a rerun
