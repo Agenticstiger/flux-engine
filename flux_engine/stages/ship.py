@@ -198,6 +198,7 @@ from flux_engine.stages.verify import (
     packed_emit,
     read_document_state,
     recompute_input_digest,
+    require_declared_for_documents,
     require_known_slice_exposes,
     require_one_source_per_expose,
     run_calendar_checks,
@@ -210,6 +211,7 @@ from flux_engine.stages.verify import (
 if TYPE_CHECKING:
     from fractions import Fraction
 
+    from flux_engine.concordance.boundary.consumer import OwnerAttestation
     from flux_engine.concordance.calendar_lines import CalendarChecks
     from flux_engine.concordance.queries import QueriesDimension
     from flux_engine.concordance.scorecard import PropertyScore, Scorecard
@@ -914,19 +916,26 @@ def _remember_documents(
     return None
 
 
-def _documents_checked(outcomes: Mapping[str, EmitOutcome]) -> Dict[str, str]:
-    """Each emit checked against the owner's state document, and the owner key that signed it, if checked."""
-    found: Dict[str, str] = {}
-    for expose_id, outcome in outcomes.items():
-        if outcome.document is None:
-            continue
-        key_id = outcome.document.attestation.key_id
-        found[expose_id] = (
-            f"signed by owner key `{key_id}`"
-            if key_id is not None
-            else "not checked against an owner key, so attributed to nobody"
-        )
-    return found
+def _documents_checked(outcomes: Mapping[str, EmitOutcome]) -> Dict[str, "OwnerAttestation"]:
+    """Each emit checked against a state document, and who the document was found signed by."""
+    return {
+        expose_id: outcome.document.attestation
+        for expose_id, outcome in sorted(outcomes.items())
+        if outcome.document is not None
+    }
+
+
+def _document_lines(
+    decisions: Mapping[str, GateDecision], documents: Mapping[str, "OwnerAttestation"]
+) -> List[str]:
+    """What a terminal is told of each emit a ship checked against a state document, as ``verify`` says it."""
+    lines: List[str] = []
+    for expose_id, attestation in documents.items():
+        evaluation = decisions[expose_id].evaluation
+        status = "not scored" if evaluation is not None and evaluation.unscored else "passed"
+        lines.append(f"  fidelity {expose_id}: {status}")
+        lines.append(f"    note: checked against {attestation.describe()}")
+    return lines
 
 
 def _decide_against_profile(
@@ -1580,7 +1589,7 @@ def _fidelity_summary_text(
     decisions: Dict[str, GateDecision],
     profiled: Collection[str] = frozenset(),
     earlier_records: Collection[str] = frozenset(),
-    documents: Optional[Mapping[str, str]] = None,
+    documents: Optional[Mapping[str, "OwnerAttestation"]] = None,
 ) -> str:
     """One line per emit, for ``EVIDENCE.md``'s Fidelity section.
 
@@ -1592,8 +1601,8 @@ def _fidelity_summary_text(
     withheld was not scored, and the line says how many were.
     *earlier_records* names the emits whose run directory holds a fidelity
     record this ship did not write, and each one's line says so, whether or
-    not the emit declares a fidelity block. *documents* names the emits checked against the
-    owner's state document, and who signed it.
+    not the emit declares a fidelity block. *documents* names the emits checked against a
+    state document, and whose document it is.
     """
     if not decisions:
         return "This run declared no exposes."
@@ -1603,14 +1612,19 @@ def _fidelity_summary_text(
             decisions[expose_id],
             profiled=expose_id in profiled,
             unwritten=_UNWRITTEN_RECORD if expose_id in earlier_records else "",
-            document=(documents or {}).get(expose_id, ""),
+            document=(documents or {}).get(expose_id),
         )
         for expose_id in sorted(decisions)
     )
 
 
 def _fidelity_line(
-    expose_id: str, decision: GateDecision, *, profiled: bool, unwritten: str, document: str = ""
+    expose_id: str,
+    decision: GateDecision,
+    *,
+    profiled: bool,
+    unwritten: str,
+    document: Optional["OwnerAttestation"] = None,
 ) -> str:
     """One emit's line under ``EVIDENCE.md``'s Fidelity section (:func:`_fidelity_summary_text`)."""
     if decision.evaluation is None:
@@ -1622,11 +1636,11 @@ def _fidelity_line(
             f"- `{expose_id}`: fidelity not scored, the block declares no property, "
             f"so nothing about this table is verified{unwritten}"
         )
-    if document:
+    if document is not None:
         return (
-            f"- `{expose_id}`: fidelity checked against the owner's state document ({document}; "
-            f"its statistic and its time are the owner's word), {count} declared {properties} "
-            f"within tolerance{unwritten}"
+            f"- `{expose_id}`: fidelity checked against {document.describe()} (its statistic and "
+            f"its time are {document.whose_word()}), {count} declared {properties} within "
+            f"tolerance{unwritten}"
         )
     if not profiled:
         return f"- `{expose_id}`: fidelity checked, {count} declared {properties} within tolerance"
@@ -2101,7 +2115,7 @@ def _write_evidence_report(
     held_out_grade: Optional[Pattern] = None,
     copulas: Sequence[CopulaEmit] = (),
     store_blobs: Sequence[Mapping[str, Any]] = (),
-    documents: Optional[Mapping[str, str]] = None,
+    documents: Optional[Mapping[str, "OwnerAttestation"]] = None,
 ) -> None:
     """Write ``EVIDENCE.md`` into the run directory, ahead of packing.
 
@@ -2127,7 +2141,7 @@ def _write_evidence_report(
     "Reproducibility".
     *injected* is the paragraph of violations the run injected on purpose
     (:func:`_injected_violations_text`), empty for a run with none.
-    *documents* names each emit checked against the owner's state document, and who signed it
+    *documents* names each emit checked against a state document, and whose document it is
     (:func:`_documents_checked`).
     """
     report = render_evidence_report(
@@ -2430,6 +2444,7 @@ def ship(
     try:
         require_known_slice_exposes(receipt, slices)
         require_known_slice_exposes(receipt, documents, flag="--boundary-state")
+        require_declared_for_documents(receipt, documents)
         require_one_source_per_expose(slices, documents, trust_owner_key=trust_owner_key)
     except FluxError as error:
         return StageResult(
@@ -2698,11 +2713,12 @@ def ship(
 
     run_digest = digest_of_document(run_digest_document, subject="runDigest")
     generated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    documents_checked = _documents_checked(outcomes)
 
     try:
         _write_evidence_report(
             layout,
-            documents=_documents_checked(outcomes),
+            documents=documents_checked,
             bundle_name=bundle_name,
             kernel_version=kernel.version,
             run_digest=run_digest,
@@ -2786,6 +2802,7 @@ def ship(
             for line in (
                 pack_output.getvalue().rstrip("\n"),
                 _register_line(summary),
+                *_document_lines(decisions, documents_checked),
                 f"shipped {result.archive}",
             )
             if line

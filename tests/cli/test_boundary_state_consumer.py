@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Tuple
 
 import pytest
 
+import flux_engine
 from flux_engine.cli import main
 from flux_engine.concordance.boundary.state_document import owner_key_id
 from flux_engine.concordance.record import Ed25519Signer
@@ -533,6 +534,102 @@ def test_two_ships_of_one_signed_document_in_two_invocations_agree_and_keep_one_
     assert len(_ledger_entries(state)) == 1
 
 
+def _whose_document(signed: bool, with_key: bool) -> Tuple[str, str]:
+    """How a person is told whose document it was, and whose word its statistic is."""
+    if with_key:
+        key = owner_key_id(_public(OWNER_SEED))
+        return (
+            f"the owner's state document, signed by the trusted owner key {key}",
+            "the owner's word",
+        )
+    why = (
+        "its signature was not checked, because no owner key was given"
+        if signed
+        else "it carries no signature"
+    )
+    return f"a state document attributed to nobody: {why}", "the word of whoever wrote it"
+
+
+@pytest.mark.parametrize(
+    ("signed", "with_key"),
+    [(True, True), (True, False), (False, False)],
+    ids=["signed", "signed-no-key", "unsigned"],
+)
+@pytest.mark.parametrize("command", ["verify", "ship", "run"])
+def test_a_note_under_the_fidelity_line_says_whose_document_it_was(
+    parties: Dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    signed: bool,
+    with_key: bool,
+) -> None:
+    document = tmp_path / "state.json"
+    _commit(capsys, parties, document, signed=signed)
+    state, run_id = _consumer(tmp_path)
+    argv = [command, str(FIXTURE_BUNDLE), "--state-dir", str(state)]
+    argv += ["--verify"] if command == "run" else ["--run-id", run_id]
+    argv += ["-o", str(tmp_path / "out")] if command == "ship" else []
+    argv += ["--boundary-state", f"{EXPOSE_ID}={document}"]
+    argv += ["--trust-owner-key", str(parties["owner_key"])] if with_key else []
+    code, out, err = _main(capsys, argv)
+    assert code == 0, err
+    lines = out.splitlines()
+    at = lines.index(f"  fidelity {EXPOSE_ID}: passed")
+    whose, _ = _whose_document(signed, with_key)
+    assert lines[at + 1] == f"    note: checked against {whose}"
+    assert out.count("note: checked against") == 1
+
+
+@pytest.mark.parametrize(
+    ("signed", "with_key"),
+    [(True, True), (True, False), (False, False)],
+    ids=["signed", "signed-no-key", "unsigned"],
+)
+def test_the_json_of_verify_keeps_its_members(
+    parties: Dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    signed: bool,
+    with_key: bool,
+) -> None:
+    document = tmp_path / "state.json"
+    _commit(capsys, parties, document, signed=signed)
+    state, run_id = _consumer(tmp_path)
+    key = ["--trust-owner-key", str(parties["owner_key"])] if with_key else []
+    code, out, err = _verify(capsys, state, run_id, document, *key)
+    assert code == 0, err
+    assert "checked against a state document" not in out and "trusted owner key" not in out
+    fidelity = _fidelity(out)
+    assert set(fidelity) == {"status", "refusals", "outside", "stateDocument"}
+    named = fidelity["stateDocument"]
+    assert set(named) == {"stateOrdinal", "documentDigest", "ownerAttestation", "age"}
+    public = _public(OWNER_SEED)
+    assert named["ownerAttestation"] == (
+        {"keyId": owner_key_id(public), "publicKey": public.hex()} if with_key else "none"
+    )
+
+
+def test_a_golden_update_says_whose_document_it_was_and_remembers_it(
+    parties: Dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    document = tmp_path / "state.json"
+    _commit(capsys, parties, document)
+    state, run_id = _consumer(tmp_path)
+    argv = ["verify", str(FIXTURE_BUNDLE), "--run-id", run_id, "--state-dir", str(state)]
+    argv += ["--boundary-state", f"{EXPOSE_ID}={document}"]
+    argv += ["--trust-owner-key", str(parties["owner_key"])]
+    argv += ["--update-golden", "--reason", "first baseline"]
+    code, out, err = _main(capsys, argv)
+    assert code == 0, err
+    whose, _ = _whose_document(True, True)
+    assert out.splitlines()[:2] == [
+        "golden baseline updated",
+        f"  note: fidelity {EXPOSE_ID} checked against {whose}",
+    ]
+    assert len(_ledger_entries(state)) == 1
+
+
 @pytest.mark.parametrize(
     ("signed", "with_key"),
     [(True, True), (True, False), (False, False)],
@@ -554,19 +651,18 @@ def test_evidence_says_which_emit_was_checked_against_the_owners_document_and_wh
     code, _, err = _ship(capsys, state, run_id, document, tmp_path / "out", *extra)
     assert code == 0, err
     report = (state / "runs" / run_id / "EVIDENCE.md").read_text(encoding="utf-8")
-    who = (
-        f"signed by owner key `{owner_key_id(_public(OWNER_SEED))}`"
-        if with_key
-        else "not checked against an owner key, so attributed to nobody"
-    )
+    whose, word = _whose_document(signed, with_key)
     pattern = (
         re.escape(
-            f"- `{EXPOSE_ID}`: fidelity checked against the owner's state document ({who}; "
-            "its statistic and its time are the owner's word), "
+            f"- `{EXPOSE_ID}`: fidelity checked against {whose} (its statistic and its time are {word}), "
         )
         + r"\d+ declared propert(?:y|ies) within tolerance"
     )
     assert re.search(pattern, report), report
+    (line,) = [
+        line for line in report.splitlines() if line.startswith(f"- `{EXPOSE_ID}`: fidelity")
+    ]
+    assert ("the owner's" in line) is with_key
 
 
 @pytest.mark.parametrize("command", ["verify", "ship", "run"])
@@ -658,3 +754,94 @@ def test_an_owner_key_file_of_32_raw_bytes_is_accepted(
         _fidelity(out)["stateDocument"]["ownerAttestation"]["publicKey"]
         == _public(OWNER_SEED).hex()
     )
+
+
+#: A bundle whose one table declares no fidelity block.
+UNDECLARED_BUNDLE = Path(flux_engine.__file__).parent / "starter" / "bundle"
+
+
+@pytest.mark.parametrize("with_key", [True, False], ids=["key", "no-key"])
+@pytest.mark.parametrize("command", ["verify", "ship", "run"])
+def test_a_document_for_a_table_with_no_fidelity_block_is_a_usage_error(
+    parties: Dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    with_key: bool,
+) -> None:
+    """The file does not exist: a command that never opens it must not pass."""
+    state, out_dir = tmp_path / "state", tmp_path / "out"
+    argv = [command, str(UNDECLARED_BUNDLE), "--state-dir", str(state)]
+    argv += ["--boundary-state", f"{EXPOSE_ID}={tmp_path / 'missing.json'}"]
+    argv += ["--trust-owner-key", str(parties["owner_key"])] if with_key else []
+    if command == "run":
+        argv += ["--verify", "--ship", "-o", str(out_dir)]
+    else:
+        applied = apply(UNDECLARED_BUNDLE, state_dir=state)
+        assert applied.success, applied.stderr
+        argv += ["--run-id", str(applied.artifacts["run_id"])]
+        argv += ["-o", str(out_dir)] if command == "ship" else []
+    code, out, err = _main(capsys, argv)
+    assert code == 2 and "FLX-5046" in err, out + err
+    assert f"names {EXPOSE_ID}, which declares no fidelity block" in err
+    assert not out_dir.exists()
+    if command == "run":
+        assert not state.exists()
+
+
+def test_a_run_that_neither_verifies_nor_ships_takes_no_document(
+    parties: Dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state = tmp_path / "state"
+    argv = ["run", str(FIXTURE_BUNDLE), "--state-dir", str(state)]
+    argv += ["--boundary-state", f"{EXPOSE_ID}={tmp_path / 'missing.json'}"]
+    code, out, err = _main(capsys, argv)
+    assert code == 2 and "FLX-5046" in err and "--verify or --ship" in err, out + err
+    assert not state.exists()
+
+
+def test_a_run_given_a_document_for_a_table_it_does_not_emit_plans_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state = tmp_path / "state"
+    argv = ["run", str(FIXTURE_BUNDLE), "--verify", "--state-dir", str(state)]
+    argv += ["--boundary-state", f"not_a_table={tmp_path / 'missing.json'}"]
+    code, out, err = _main(capsys, argv)
+    assert code == 2 and "FLX-2111" in err and "--boundary-state" in err, out + err
+    assert not state.exists()
+
+
+def test_a_run_of_a_bundle_that_does_not_resolve_is_refused_by_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = ["--state-dir", str(tmp_path / "state"), "--verify"]
+    argv = ["run", str(tmp_path / "nowhere"), *missing]
+    code, out, err = _main(capsys, argv)
+    with_document = [*argv, "--boundary-state", f"{EXPOSE_ID}={tmp_path / 'missing.json'}"]
+    assert _main(capsys, with_document) == (code, out, err)
+    assert code != 0
+
+
+def test_a_run_directory_that_lost_the_fidelity_block_fails_a_document(
+    parties: Dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    document = tmp_path / "state.json"
+    _commit(capsys, parties, document)
+    state, run_id = _consumer(tmp_path)
+    RunLayout.for_state_dir(state, run_id).fidelity_input_path(EXPOSE_ID).unlink()
+    code, out, err = _verify(capsys, state, run_id, document)
+    assert code == 1, out + err
+    fidelity = _fidelity(out)
+    assert fidelity["status"] == "failed"
+    assert "so the state document was not checked" in fidelity["detail"]
+
+
+@pytest.mark.parametrize("path", ["", None])
+def test_the_python_api_refuses_a_document_with_no_path(tmp_path: Path, path: Any) -> None:
+    from flux_engine.stages.verify import verify
+
+    state, run_id = _consumer(tmp_path)
+    result = verify(
+        FIXTURE_BUNDLE, run_id=run_id, state_dir=state, boundary_state={EXPOSE_ID: path}
+    )
+    assert result.exit_code == 2 and result.error_code == "FLX-5046", result.stderr

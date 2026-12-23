@@ -101,16 +101,33 @@ class OwnerAttestation:
 
     ``key_id`` names the trusted key the signature verified against; ``None`` means no key was
     given, so the document is attributed to nobody, whether or not it carries a signature.
+    ``signed`` is whether it carries one, which only the sentences for a person say.
     """
 
     key_id: Optional[str] = None
     public_key: Optional[bytes] = None
+    signed: bool = False
 
     def to_document(self) -> Union[str, Dict[str, str]]:
         """``"none"``, or the key the signature verified against (its name and its public half)."""
         if self.key_id is None or self.public_key is None:
             return "none"
         return {"keyId": self.key_id, "publicKey": self.public_key.hex()}
+
+    def describe(self) -> str:
+        """The document in a sentence for a person: the owner's only when a trusted key signed it."""
+        if self.key_id is not None:
+            return f"the owner's state document, signed by the trusted owner key {self.key_id}"
+        why = (
+            "its signature was not checked, because no owner key was given"
+            if self.signed
+            else "it carries no signature"
+        )
+        return f"a state document attributed to nobody: {why}"
+
+    def whose_word(self) -> str:
+        """Whose word the document's statistic and time are, which no check here can go behind."""
+        return "the owner's word" if self.key_id is not None else "the word of whoever wrote it"
 
 
 @dataclass(frozen=True)
@@ -185,7 +202,7 @@ def check_owner_signature(
         failure = "carries an owner signature that does not verify against the owner key given"
     if failure is not None:
         raise _refuse(where, failure)
-    return OwnerAttestation(key_id=expected, public_key=bytes(trusted_key))
+    return OwnerAttestation(key_id=expected, public_key=bytes(trusted_key), signed=True)
 
 
 def state_from_document(
