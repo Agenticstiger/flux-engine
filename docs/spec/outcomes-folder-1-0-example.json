@@ -1,0 +1,25 @@
+{
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/outcomes-folder/1-0-0/FluxOutcomesFolder.json",
+  "digest": "sha256:c5068d094865b1b66e232df6539e8b4817850af6a034cfd67dc3b1455356e66c",
+  "files": {
+    "entries.ndjson": {
+      "sha256": "2527220bde7c41ee3138cca75683106a0a536d2fe287f9731cefe64e40df27f7",
+      "size": 3011
+    },
+    "leaves.ndjson": {
+      "sha256": "cbd4728a2a9692d28296510b7ee3ba03a74db2c85f3d8bb48df606d96145acad",
+      "size": 5261
+    },
+    "outcomes.ndjson": {
+      "sha256": "f406d6026c0b7b4d260f035fa3ff4e9e56ff9d4089fa835f3a1b874d24a7f4be",
+      "size": 4059
+    }
+  },
+  "formatVersion": "1-0-0",
+  "head": "sha256:c8d972c11f0aec63a77bb03782c670d736576c27976a61ae0ebe0daa9785e324",
+  "runDigest": "sha256:7dcdc6fc214b8f95a1d557622cc176ecf163a7a647506ac8362e5a87bf343ede",
+  "runId": "8f0b8721ad475a52",
+  "simulationId": "s",
+  "through": 7,
+  "tickMs": 86400000
+}

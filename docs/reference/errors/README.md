@@ -264,6 +264,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4121](./FLX-4121.md) | a skill call is refused before a request is built |
 | [FLX-4122](./FLX-4122.md) | a clone that asks a model is refused by a command that does not read its outcomes yet |
 | [FLX-4123](./FLX-4123.md) | the entries log of a model-assisted clone does not hold what its stored outcomes yield |
+| [FLX-4124](./FLX-4124.md) | a folder of a clone's outcomes cannot be written, or does not hold what it says |
 
 ## 5000: numerics
 

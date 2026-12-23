@@ -25,6 +25,8 @@ What it holds so far:
   :mod:`flux_engine_agentic.driver` and :mod:`flux_engine_agentic.skills`: the skill runner, the
   store of every call's outcome, the driver a clone asks for each tick's calls, and the scenario
   and archetype skills. No ``fluxsim`` command uses them yet.
+* :mod:`flux_engine_agentic.outcomes_folder`: a clone's recorded outcomes in a folder, to replay the
+  clone on another machine.
 * :mod:`flux_engine_agentic.cli`: ``fluxsim models``.
 
 It imports the Python standard library and the engine, nothing else. It contacts a loopback
