@@ -25,6 +25,7 @@ constraint suggestions (Apache-2.0), each with the rule and the value behind it.
 
 from __future__ import annotations
 
+import re
 import tempfile
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
@@ -3354,22 +3355,18 @@ def _check_histories(
     pinned: Any,
     histories: _Histories,
     projections: Projected,
-    declined: Optional[str],
     overlay: Optional[Tuple[str, Mapping[str, Any]]] = None,
     declared: Optional[DeclaredHistory] = None,
-    windowed: bool = False,
 ) -> None:
-    """Check the files as :func:`_check` does; a bundle refused with projections or histories is written again without.
+    """Check the files as :func:`_check` does; a bundle refused with projections or histories is written again.
 
     A bundle written with a history file is never written again without it: its refusal is
-    :class:`_DeclaredRefused`, which names the file and keeps the refusal's code. A bundle written
-    with a ``--window`` is the same when it holds histories or projections: the window decides the
-    rows they are laid over, so its refusal is reported, naming the window.
+    :class:`_DeclaredRefused`, which names the file and keeps the refusal's code.
 
     The plan refuses a history the layout cannot place (a natural entity that is also a foreign key,
     say), which no statistic of the profile shows, and a projection its history cannot feed. The
-    first refusal raises :class:`_ProjectionRefused` when the bundle holds one, and
-    :class:`_HistoryRefused` otherwise, which :func:`author_bundle` answers by writing without.
+    refusal of a bundle that holds either is :class:`_LayersRefused`, which
+    :func:`_author_with_fallbacks` answers by leaving out what the refusal names.
     """
     try:
         _check(files, pinned.document, pinned.profile.references, overlay=overlay)
@@ -3381,17 +3378,12 @@ def _check_histories(
                 f"the bundle written with the history of {declared.name} is refused: {error}",
                 code,
             ) from error
-        if windowed and (projections.emits or (declined is None and histories.entries)):
-            cause = error.__cause__
-            code = cause.code.code if isinstance(cause, FluxError) else None
-            raise _DeclaredRefused(
-                f"the bundle written with the window given with --window is refused: {error}",
-                code,
+        if projections.emits or histories.entries:
+            raise _LayersRefused(
+                error,
+                [str(entry["emit"]) for entry in histories.entries],
+                {emit: projections.carried[emit][0] for emit in projections.emits},
             ) from error
-        if projections.emits:
-            raise _ProjectionRefused(str(error)) from error
-        if declined is None and histories.entries:
-            raise _HistoryRefused(str(error)) from error
         raise
 
 
@@ -3417,7 +3409,7 @@ def _projections(
     planned: _Planned,
     histories: _Histories,
     published: Published,
-    declined: Optional[str],
+    declined: Mapping[str, str],
     window: Tuple[str, str],
     pairs: Optional[Mapping[str, Any]] = None,
 ) -> Projected:
@@ -3425,8 +3417,8 @@ def _projections(
 
     Each expose without a validity window is read against each expose that has a history
     (:func:`flux_engine.author.projection.project`); a periods entry also reads its emit's
-    profile table, the run's *window* and the *pairs* a plan counted. With *declined*, the reason
-    plan refuses the bundle that holds them, none is written and the note says so.
+    profile table, the run's *window* and the *pairs* a plan counted. *declined* is each emit
+    whose projection the plan refuses, with the reason: none is written for it and a note says so.
     """
     exposes, keys, contract = planned.authored, planned.keys, planned.contract
     tables = planned.reading.tables
@@ -3469,16 +3461,22 @@ def _projections(
         and expose.skipped is None
         and not keys.expose(expose.expose_id).versioned
     ]
-    found = project(
-        sources,
-        targets,
-        {expose.expose_id: expose.kinds for expose in exposes},
-    )
-    if declined is not None:
-        why = (
-            f"the bundle written with these projections is refused, so none is written: {declined}"
+    kinds = {expose.expose_id: expose.kinds for expose in exposes}
+    found = project(sources, targets, kinds)
+    refused = [
+        (
+            f"{emit}: projection",
+            "the bundle written with these projections is refused, so none is written: "
+            f"{declined[emit]}",
         )
-        return Projected(notes=[(f"{emit}: projection", why) for emit in sorted(found.emits)])
+        for emit in sorted(found.emits)
+        if emit in declined
+    ]
+    if refused:
+        if len(refused) == len(found.emits):
+            return Projected(notes=refused)
+        found = project([s for s in sources if s.expose_id not in declined], targets, kinds)
+        found.notes.extend(refused)
     _unshape_released(found.released, published.spread)
     freed = release_counts(found, histories.entries, keys.expose, published)
     reading = PeriodReading(tables, pairs or {}, planned.reading.fractional_bits)
@@ -3647,16 +3645,16 @@ def _histories(
     minimum_cell: int,
     fractional_bits: int,
     published: Published,
-    declined: Optional[str] = None,
+    declined: Mapping[str, str],
     rounding_base: int = 1,
 ) -> _Histories:
     """Write the ``history`` entry of each written expose whose profile table publishes one.
 
     ADR 0017 section 13: :func:`flux_engine.author.history.write_history` reads the table's
     history. An expose it writes an entry for also gives each date column that declares no range
-    the window as its range, which a history's emit needs (ADR 0017 section 11). With *declined*,
-    the reason plan refuses the bundle that holds them, no entry is written and each statistic is
-    unused for that reason.
+    the window as its range, which a history's emit needs (ADR 0017 section 11). *declined* is
+    each expose whose history the plan refuses, with the reason: no entry is written for it and each
+    statistic of its history is unused for that reason.
     """
     result = _Histories([], [], [], [], {}, [], [])
     reads = HistoryReads(exposes, published)
@@ -3685,7 +3683,8 @@ def _histories(
             catalogues=reads.catalogues(held),
             orders=_orders_of_versions(exposes, keys, contract, tables, expose),
         )
-        written = write_history(source) if declined is None else decline_history(source, declined)
+        why = declined.get(expose.expose_id)
+        written = write_history(source) if why is None else decline_history(source, why)
         if written.entry is None:
             _refuse_an_unset_open_end(expose, written)
         if written.entry is not None:
@@ -4421,8 +4420,38 @@ def _gaps(
 # ---------------------------------------------------------------------------
 
 
-class _HistoryRefused(AuthorError):
-    """The bundle is refused once its histories are written: it is written again without them."""
+class _LayersRefused(AuthorError):
+    """The bundle is refused once its histories or projections are written: one of them is left out.
+
+    ``histories`` is the emits of the histories the bundle holds and ``projections`` each projected
+    emit with the history it follows, so that :func:`_leave_out` can tell which the refusal names.
+    """
+
+    def __init__(
+        self,
+        refusal: AuthorError,
+        histories: Sequence[str],
+        projections: Mapping[str, str],
+    ) -> None:
+        super().__init__(str(refusal))
+        self.histories = tuple(histories)
+        self.projections = dict(projections)
+        cause = refusal.__cause__
+        self.code = cause.code.code if isinstance(cause, FluxError) else None
+
+
+@dataclass(frozen=True)
+class _LeftOut:
+    """The histories and the projections a bundle is written without, by emit, each with the refusal of the plan.
+
+    ``refused`` holds the emits the refusals named: a projection that went with its history is not
+    in it. ``named`` is false once a refusal named none, so that every one of a kind was left out.
+    """
+
+    histories: Mapping[str, str] = field(default_factory=dict)
+    projections: Mapping[str, str] = field(default_factory=dict)
+    refused: FrozenSet[str] = frozenset()
+    named: bool = True
 
 
 class _DeclaredRefused(AuthorError):
@@ -4431,10 +4460,6 @@ class _DeclaredRefused(AuthorError):
     def __init__(self, message: str, code: Optional[str] = None) -> None:
         super().__init__(message)
         self.code = code
-
-
-class _ProjectionRefused(AuthorError):
-    """The bundle is refused once its projections are written: it is written again without them."""
 
 
 class _RangesWidened(Exception):
@@ -4538,7 +4563,7 @@ class AuthorInputs:
     continued: FrozenSet[str] = frozenset()
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Fallbacks:
     """What the passes of :func:`author_bundle` leave out or widen, each keyed by its exposeId and column."""
 
@@ -4551,6 +4576,10 @@ class _Fallbacks:
     #: The (version, period) pairs per entity a plan of the bundle holds, by periodic emit, or
     #: why the plan could not count them.
     pairs: Dict[str, Any] = field(default_factory=dict)
+    #: The histories and the projections the bundle is written without.
+    left_out: _LeftOut = _LeftOut()
+    #: With ``--window``, what init leaves out without it: worked out once, when a refusal asks.
+    without_window: Optional[_LeftOut] = None
 
 
 def author_bundle(inputs: AuthorInputs) -> AuthoredBundle:
@@ -4585,12 +4614,17 @@ def author_bundle(inputs: AuthorInputs) -> AuthoredBundle:
     document that is not a profile ``FLX-5036``, a contract past the read's
     bounds ``FLX-3105``, and an integer in it too long to read ``FLX-1003``).
     """
+    return _author_settled(inputs)[0]
+
+
+def _author_settled(inputs: AuthorInputs) -> Tuple[AuthoredBundle, _LeftOut]:
+    """:func:`author_bundle`, with the histories and projections the bundle is written without."""
     fallbacks = _Fallbacks({}, {}, {}, {})
     last_was_trial = False
     asked: Mapping[Tuple[str, str], Tuple[int, int]] = {}
     for _ in range(_MOST_WIDENINGS):
         try:
-            return _author_counting_pairs(inputs, fallbacks)
+            return _author_counting_pairs(inputs, fallbacks), fallbacks.left_out
         except _WithinDeclined as fewer_dates:
             last_was_trial = True
             _leave_undated(fallbacks, fewer_dates.reasons)
@@ -4685,22 +4719,118 @@ def _widen_to_hold(
 
 
 def _author_with_fallbacks(inputs: AuthorInputs, fallbacks: _Fallbacks) -> AuthoredBundle:
-    """:func:`author_bundle` once, writing without the projections or the history the plan refuses."""
-    if inputs.history is not None or inputs.window is not None:
-        # The history file and the window are the person's: a refusal is theirs to read, not a
-        # reason to drop the layers.
+    """:func:`author_bundle` once, writing without each projection and each history the plan refuses."""
+    if inputs.history is not None:
+        # The history file is the person's: a refusal is theirs to read, not a reason to drop it.
         return _author_bundle(inputs, fallbacks)
+    if inputs.window is not None:
+        return _author_in_a_window(inputs, fallbacks)
+    left_out = _LeftOut()
+    while True:  # each pass leaves out one more, and a bundle that holds none raises another error
+        try:
+            written = _author_bundle(inputs, fallbacks, left_out)
+        except _LayersRefused as refused:
+            left_out = _leave_out(left_out, refused)
+        else:
+            fallbacks.left_out = left_out
+            return written
+
+
+def _author_in_a_window(inputs: AuthorInputs, fallbacks: _Fallbacks) -> AuthoredBundle:
+    """:func:`_author_with_fallbacks` with ``--window``, which decides the rows the histories are laid over.
+
+    A refusal can be the window's, which is the person's to read, so it is reported and names the
+    window. When it names a history or a projection that a refusal without the window names too, it
+    is no doing of the window: that one is left out, for the reason the plan gives here, and the
+    others are written in the window as long as the plan takes them there.
+    """
+    while True:  # as in _author_with_fallbacks: each pass leaves out one more
+        try:
+            return _author_bundle(inputs, fallbacks, fallbacks.left_out)
+        except _LayersRefused as refused:
+            if fallbacks.without_window is None:
+                fallbacks.without_window = _refused_without_the_window(inputs)
+            if not _blames(refused, fallbacks.without_window):
+                raise _DeclaredRefused(
+                    f"the bundle written with the window given with --window is refused: {refused}",
+                    refused.code,
+                ) from refused
+            fallbacks.left_out = _leave_out(fallbacks.left_out, refused)
+
+
+def _blames(refused: _LayersRefused, left_out: _LeftOut) -> bool:
+    """Whether the refusal names what a refusal behind *left_out* named, and asks no more than was left out there.
+
+    A history with a projection left loses the projections first, which is no more than *left_out*
+    has; one with none left goes itself, so it has to be gone there as well.
+    """
+    for emit in _named_in(str(refused), (*refused.histories, *refused.projections))[:1]:
+        first = emit in refused.projections or emit in refused.projections.values()
+        return emit in left_out.refused and (first or emit in left_out.histories)
+    return False
+
+
+def _refused_without_the_window(inputs: AuthorInputs) -> _LeftOut:
+    """What init leaves out of the bundle it writes without ``--window``: nothing unless refusals name all of it."""
     try:
-        return _author_bundle(inputs, fallbacks)
-    except _ProjectionRefused as refused:
-        projection = str(refused)
-    except _HistoryRefused as refused:
-        # The bundle holds no projection, so the history is the layer the plan refuses.
-        return _author_bundle(inputs, fallbacks, str(refused))
-    try:
-        return _author_bundle(inputs, fallbacks, None, projection)
-    except _HistoryRefused as refused:
-        return _author_bundle(inputs, fallbacks, str(refused), projection)
+        left_out = _author_settled(replace(inputs, window=None))[1]
+    except (AuthorError, FluxError):
+        return _LeftOut()
+    return left_out if left_out.named else _LeftOut()
+
+
+def _leave_out(left_out: _LeftOut, refused: _LayersRefused) -> _LeftOut:
+    """*left_out* with what the refusal names as well: a history's projections first, then the history.
+
+    A refusal that names none of them leaves out every projection, or every history when the bundle
+    holds no projection.
+    """
+    reason = str(refused)
+    named = _named_in(reason, (*refused.histories, *refused.projections))
+    if refused.projections:
+        of_it = [
+            emit
+            for emit, history in refused.projections.items()
+            if named and (named[0] in (emit, history))
+        ]
+        more = dict.fromkeys(of_it or (refused.projections if not named else ()), reason)
+        if more:
+            return replace(
+                left_out,
+                projections={**left_out.projections, **more},
+                refused=left_out.refused.union(named[:1]),
+                named=left_out.named and bool(named),
+            )
+    more = dict.fromkeys(named[:1] or refused.histories, reason)
+    return replace(
+        left_out,
+        histories={**left_out.histories, **more},
+        refused=left_out.refused.union(named[:1]),
+        named=left_out.named and bool(named),
+    )
+
+
+#: How a refusal names the history at fault, the most telling first: as the history itself, as the
+#: table that declares it, then as an expose or emit.
+_NAMES_A_LAYER = (
+    r"history \({0}\)",
+    r"'{0}',? (?:which )?declares a history",
+    r"(?:expose|emit) '{0}'",
+    r"['(]{0}[')]",
+)
+
+
+def _named_in(reason: str, emits: Sequence[str]) -> List[str]:
+    """The *emits* a refusal names in the most telling way it names any, in the order it does."""
+    for form in _NAMES_A_LAYER:
+        found = {
+            emit: match.start()
+            for emit in emits
+            if (match := re.search(form.format(re.escape(emit)), reason)) is not None
+        }
+        if found:
+            return sorted(found, key=lambda emit: found[emit])
+    return []
 
 
 @dataclass(frozen=True)
@@ -5498,16 +5628,13 @@ def _starter_files(
 def _author_bundle(
     inputs: AuthorInputs,
     fallbacks: _Fallbacks,
-    declined_history: Optional[str] = None,
-    declined_projection: Optional[str] = None,
+    left_out: _LeftOut = _LeftOut(),
 ) -> AuthoredBundle:
-    """:func:`author_bundle`, writing no history when *declined_history* is why plan refuses the bundle.
+    """:func:`author_bundle`, writing none of the histories and projections of *left_out*.
 
     Each range in ``fallbacks.widened`` (milliseconds, per exposeId and column) is declared in place
     of the one the profile gives. When the plan would refuse a date's range, :class:`_RangesWidened`
     says which ranges it accepts.
-
-    With *declined_projection*, the reason plan refuses it with its projections, none is written.
 
     A date of ``fallbacks.undated`` (per exposeId and column, with its reason) is dated by no
     ``within`` entry. When no range repairs a date's entry, or a widened range leaves the expose no
@@ -5522,7 +5649,7 @@ def _author_bundle(
     """
     declared = inputs.history
     planned, window, (window_note, given_window), (histories, projections) = _laid_out(
-        inputs, fallbacks, (declined_history, declined_projection)
+        inputs, fallbacks, left_out
     )
     team, owner_note = _owner(planned.contract)
     exact_notes = allot_small_tables(
@@ -5560,10 +5687,8 @@ def _author_bundle(
         planned.pinned,
         histories,
         projections,
-        declined_history,
         planned.scoped.citing,
         declared,
-        inputs.window is not None,
     )
     _count_pairs(files, projections, histories, Path(inputs.profile_path))
     _refuse_unless_reproduced(
@@ -5648,7 +5773,7 @@ class _Drafted(NamedTuple):
 def _laid_out(
     inputs: AuthorInputs,
     fallbacks: _Fallbacks,
-    declined: Tuple[Optional[str], Optional[str]],
+    left_out: _LeftOut,
 ) -> Tuple[
     _Planned,
     Tuple[str, str],
@@ -5659,7 +5784,7 @@ def _laid_out(
 
     A relationship into a table with a history is laid out by no entry, but only a history that is
     written holds one back. The history of a table is not written when the plan refuses it
-    (*declined* names the reason), or when its profile gives no history init writes. Then the
+    (it is in *left_out*), or when its profile gives no history init writes. Then the
     relationships held back for it are counted as they are for any other table, so the run plans
     again with that table's history unwritten. Each pass leaves out one table at least, so the
     passes end: one for each table with a history and a last that leaves none out. A run that
@@ -5682,7 +5807,7 @@ def _laid_out(
         _hold_derived_ranges(planned.authored, planned.contract)
         if given_window is not None:
             _refuse_a_window_that_misses_ranges(planned, window, inputs, declared)
-        written = _histories_and_projections(planned, window, declared, declined, fallbacks.pairs)
+        written = _histories_and_projections(planned, window, declared, left_out, fallbacks.pairs)
         gone = planned.held - {str(entry["emit"]) for entry in written[0].entries}
         if not gone:
             return planned, window, (window_note, given_window), written
@@ -5937,12 +6062,12 @@ def _histories_and_projections(
     planned: _Planned,
     window: Tuple[str, str],
     declared: Optional[DeclaredHistory],
-    declined: Tuple[Optional[str], Optional[str]],
+    left_out: _LeftOut,
     pairs: Optional[Mapping[str, Any]] = None,
 ) -> Tuple[_Histories, Projected]:
     """The histories and the projections: the history file's, or those the profile and the contract give.
 
-    *declined* is the reason plan refuses the histories, and the reason it refuses the projections.
+    None of *left_out* is written.
     """
     authored, keys, contract = planned.authored, planned.keys, planned.contract
     if declared is not None and keys is not None:
@@ -5970,10 +6095,10 @@ def _histories_and_projections(
         minimum_cell=planned.reading.minimum_cell,
         fractional_bits=planned.reading.fractional_bits,
         published=published,
-        declined=declined[0],
+        declined=left_out.histories,
         rounding_base=_rounding_base(planned.reading.profile),
     )
-    projections = _projections(planned, histories, published, declined[1], window, pairs)
+    projections = _projections(planned, histories, published, left_out.projections, window, pairs)
     return histories, projections
 
 
