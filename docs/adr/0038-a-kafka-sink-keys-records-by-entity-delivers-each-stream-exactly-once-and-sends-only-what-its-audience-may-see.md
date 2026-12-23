@@ -30,6 +30,9 @@ or a table whose keys repeat is refused on a compacted topic, `retention` applie
 be left out on a compacted one, a large stream on one partition is logged, and records may name the run's lineage job
 and dataset (`lineage-headers`) (see the amendment of that date).
 
+**Amended 2026-12-23:** a snapshot whose key leaves out a column of its history's entity is refused, and so is a table whose
+rows come from the scenario on a compacted topic (see the amendment of that date).
+
 ## Context
 
 A simulation lands in files, databases, Iceberg and Delta through the sinks of `flux_engine.sinks`. Kafka is where
@@ -597,3 +600,26 @@ Prior art for this amendment: Apache Kafka's log compaction and KIP-71 (`compact
 protocol binding, which carries an event's attributes as headers under one prefix (`ce_`), as the sink carries its own
 under `flux.`; OpenLineage's naming of jobs and datasets, whose Kafka transport keys its own messages by the job and
 run but defines no record headers.
+
+## Amendment of 2026-12-23: a compacted topic takes only a key that cannot repeat
+
+The amendment of 2026-12-22 left two ways to lose rows to compaction with no message.
+
+**A snapshot's key.** Its topic is always compacted, and its key was not looked at, so `key.EXPOSE` on a column whose values
+repeat kept one record of each value. A snapshot has one row per entity of its history, so its key must now hold every
+column of that entity, alone or with more columns. Any other key is `FLX-3504`, and the message names the key to use. A
+snapshot that lacks one of those columns is told that it needs it.
+
+**A table of the scenario's rows.** The engine lays a primary entity out unique in the rows it generates, from a fidelity
+block or with a generator plugin, and refuses a reference expose whose keys repeat. A table that declares none of the
+three takes its rows from the scenario, one for each moment, and nothing checks their keys: a subscriber with two moments
+has two rows. Such a table is refused on a compacted topic whatever its key.
+
+**Why not every key a contract declares unique.** A contract's `unique` entity is a claim about the owner's data. The
+engine does not hold every row to it: a history's version carries a unique foreign key over, a history writes its own validity
+columns, and a snapshot copies both. The check rests on what cannot repeat by construction, and is stricter than
+needed for some keys that happen not to.
+
+**When.** `FLX-3504` stops a delivery before anything is sent. `FLX-3514`, for an existing topic that compacts, comes as the
+stream's own topic is checked: no record of that stream is sent, but the streams of a run are sent one after another,
+and an earlier one may have been delivered. Every stream still accepted keeps its bytes.

@@ -587,6 +587,28 @@ def test_a_missing_topic_is_created_and_a_snapshot_topic_is_compacted(kept: Kept
     assert {r.partition for r in broker.read("sim.reading")} <= {0, 1}
 
 
+@pytest.mark.parametrize("existing", [False, True], ids=["created", "existing"])
+@pytest.mark.parametrize("compact", [{}, {"compact.device_current": "true"}], ids=["", "compact"])
+def test_a_snapshot_keyed_by_a_column_that_repeats_is_refused_before_any_call(
+    kept: Kept, reference: Mapping[str, List[Stored]], existing: bool, compact: Mapping[str, str]
+) -> None:
+    """A snapshot's topic is compacted, so a repeated key would keep one entity's record of many."""
+    broker = FakeBroker()
+    if existing:
+        broker.add_topic("sim.device_current", cleanup_policy="compact")
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {"key.device_current": "firmware", **compact})
+        sent = broker.read("sim.device_current")
+        kept_by_compaction = {record.key for record in sent}
+        assert len(kept_by_compaction) == len(
+            sent
+        ), "compaction deletes the records of repeated keys"
+    assert caught.value.code.code == "FLX-3504"
+    text = str(caught.value)
+    assert "key.device_current" in text and "firmware" in text and "device_id" in text
+    assert broker.calls == [] and visible(broker) == {}
+
+
 def test_an_existing_topic_is_used_as_it_is(kept: Kept) -> None:
     broker = FakeBroker()
     broker.add_topic("sim.reading", partitions=5)

@@ -11,27 +11,39 @@ with the same fingerprint (``test_a_delivery_without_the_options_is_unchanged``)
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
+import itertools
 import json
 import logging
-from typing import Dict, List, Mapping
+import re
+import shutil
+from pathlib import Path
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import pytest
+import yaml
 
+import flux_engine
+from flux_engine.core.digest import digest_of_contract
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks import kafka
 from flux_engine.sinks._kafka_records import lineage_headers
 from flux_engine.sinks._kafka_shape import ShapeSettings, stream_shapes
 from flux_engine.sinks.kafka import KafkaSettings, settings_fingerprint
+from flux_engine.stages.layout import RunLayout
+from flux_engine.stages.run import run
 
-from ._kafka_fakes import FakeBroker, Stored
+from ._kafka_fakes import FakeBroker, FakeClock, Stored
 from .test_kafka_sink import (
     BOOTSTRAP,
     DEVICES,
     INTERNAL,
+    PROFILE,
     SIMULATION,
     TOPICS,
+    WALL_2026,
     Kept,
     _kept,
     clean_delivery,
@@ -267,6 +279,260 @@ def test_a_table_keyed_by_its_primary_entity_on_a_compacted_topic_is_accepted(
     broker.add_topic("sim.site", cleanup_policy="compact")
     deliver(kept, broker)
     assert broker.read("sim.site") == reference["sim.site"]
+
+
+# -- which keys a compacted topic takes ------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["device_id", "device_id,firmware"])
+def test_a_snapshot_key_that_holds_its_entity_is_taken_and_no_record_is_lost(
+    kept: Kept, reference: Mapping[str, List[Stored]], key: str
+) -> None:
+    options = {"key.device_current": key, "key-format": "json" if "," in key else "string"}
+    for more in ({}, {"compact.device_current": "true"}):
+        broker = FakeBroker()
+        broker.add_topic("sim.device_current", cleanup_policy="compact")
+        deliver(kept, broker, {**options, **more})
+        sent = broker.read("sim.device_current")
+        assert len({record.key for record in sent}) == len(sent) == 60
+        assert len(sent) == len(reference["sim.device_current"])
+
+
+def _rows(stored: Sequence[Stored]) -> List[Dict[str, object]]:
+    rows = [json.loads(record.value) for record in stored if record.value is not None]
+    return [row["after"] if set(row) >= {"after", "op"} else row for row in rows]
+
+
+def test_no_accepted_key_of_one_or_two_columns_repeats_in_the_streams_rows(
+    reference: Mapping[str, List[Stored]],
+) -> None:
+    """The rule against the rows themselves: a key it calls safe never repeats, for any stream."""
+    rows = {topic.removeprefix("sim."): _rows(stored) for topic, stored in reference.items()}
+    for refused in ("device_version", "device_change", "device_month"):
+        del rows[refused]  # an event history: refused whatever its key
+    choices = {
+        expose: [
+            key
+            for size in (1, 2)
+            for key in itertools.combinations(sorted(found[0]), size)
+            if all(row[column] is not None for row in found for column in key)
+        ]
+        for expose, found in rows.items()
+    }
+    accepted = 0
+    for place in range(max(map(len, choices.values()))):
+        keys = {expose: held[place] for expose, held in choices.items() if place < len(held)}
+        for expose, key in keys.items():
+            if expose != "device_current":
+                continue
+            settings = ShapeSettings(keys={expose: key}, key_format="json")
+            try:
+                stream_shapes(DEVICES, SIMULATION, settings, only=[expose])
+            except FluxError as error:
+                assert error.code.code == "FLX-3504"
+                keys = {name: held for name, held in keys.items() if name != expose}
+        shapes = stream_shapes(
+            DEVICES, SIMULATION, ShapeSettings(keys=keys, key_format="json"), only=list(keys)
+        )
+        for expose, key in keys.items():
+            if shapes[expose].compaction_shortens is None:
+                seen = [tuple(str(row[column]) for column in key) for row in rows[expose]]
+                assert len(set(seen)) == len(seen), (expose, key)
+                accepted += 1
+    assert accepted == 6  # site_id, reading_id, and device_id alone and with each other column
+
+
+def _edited(
+    tmp_path: Path, expose: str, *edits: Tuple[str, str], bundle: Optional[Path] = None
+) -> Path:
+    """The devices bundle, or *bundle*, with *expose*'s contract edited and each emit's digest new."""
+    if bundle is None:
+        bundle = tmp_path / "bundle"
+        shutil.copytree(DEVICES, bundle)
+    contract, simulation = bundle / "devices.fluid.yml", bundle / "simulation.flux.yml"
+    head, mark, tail = contract.read_text(encoding="utf-8").partition(f"  - exposeId: {expose}\n")
+    for old, new in edits:
+        assert old in tail
+        tail = tail.replace(old, new, 1)
+    text = head + mark + tail
+    contract.write_text(text, encoding="utf-8")
+    digest = digest_of_contract(yaml.safe_load(text), subject="the contract").value
+    pinned = re.sub(
+        r'contractDigest: "sha256:[0-9a-f]+"',
+        f'contractDigest: "{digest}"',
+        simulation.read_text(encoding="utf-8"),
+    )
+    simulation.write_text(pinned, encoding="utf-8")
+    return bundle
+
+
+@pytest.mark.parametrize("keys", [{}, {"device_current": ("firmware",)}], ids=["default", "named"])
+def test_a_snapshot_without_its_entitys_column_is_told_so_and_not_to_pick_a_key(
+    tmp_path: Path, keys: Mapping[str, Tuple[str, ...]]
+) -> None:
+    """No key of such a snapshot is safe on its compacted topic, so no key is suggested."""
+    bundle = _edited(
+        tmp_path,
+        "device_current",
+        ("        - { name: device_id, type: INT, required: true }\n", ""),
+        (
+            "name: device, type: primary, expr: device_id",
+            "name: device, type: primary, expr: status",
+        ),
+    )
+    with pytest.raises(FluxError) as caught:
+        stream_shapes(bundle, SIMULATION, ShapeSettings(keys=keys))
+    text = str(caught.value)
+    assert "device_id" in text and "the snapshot needs" in text and "--sink-opt" not in text
+    assert "use key." not in text
+
+
+def _with_a_card(root: Path) -> Kept:
+    """The devices run with one card per device: a unique foreign key each version carries over."""
+    bundle = root / "bundle"
+    shutil.copytree(DEVICES, bundle)
+    contract = yaml.safe_load((bundle / "devices.fluid.yml").read_text(encoding="utf-8"))
+    simulation = yaml.safe_load((bundle / "simulation.flux.yml").read_text(encoding="utf-8"))
+    exposes = {expose["exposeId"]: expose for expose in contract["exposes"]}
+    card = copy.deepcopy(exposes["site"])
+    card["exposeId"] = card["binding"]["location"]["table"] = "card"
+    card["contract"]["schema"] = [
+        {"name": "card_id", "type": "INT", "required": True},
+        {"name": "issued_on", "type": "DATE", "required": True},
+    ]
+    card["semantics"] = {
+        "entities": [{"name": "card", "type": "primary", "expr": "card_id"}],
+        "dimensions": [{"name": "issued_on", "type": "time"}],
+    }
+    contract["exposes"].append(card)
+    for name in ("device_version", "device_current"):
+        exposes[name]["contract"]["schema"].append(
+            {"name": "card_id", "type": "INT", "required": True}
+        )
+    semantics = exposes["device_version"]["semantics"]
+    semantics["entities"].append({"name": "card", "type": "unique", "expr": "card_id"})
+    semantics["relationships"].append(
+        {
+            "name": "card",
+            "to": "card",
+            "fromColumns": ["card_id"],
+            "toColumns": ["card_id"],
+            "cardinality": "many_to_one",
+            "joinType": "inner",
+        }
+    )
+    digest = digest_of_contract(contract, subject="the contract").value
+    simulation["spec"]["emits"].append(
+        {"productRef": "fleet.devices", "exposeId": "card", "fluidVersion": "0.7.7"}
+    )
+    for emit in simulation["spec"]["emits"]:
+        emit["provenance"] = {"contractDigest": digest}
+    emits = simulation["extensions"]["com.agentics.flux/1"]["emits"]
+    emits["card"] = {**copy.deepcopy(emits["site"]), "rows": 300}
+    ids = {"range": {"min": "1", "max": "300"}}
+    dates = {"range": {"min": "2023-01-01", "max": "2025-12-31"}}
+    emits["card"]["fidelity"]["columns"] = {"card_id": ids, "issued_on": dates}
+    emits["card"]["fidelity"]["properties"][0]["column"] = "card_id"
+    for name in ("device_version", "device_current"):
+        emits[name]["fidelity"]["columns"]["card_id"] = ids
+    for name, document in (("devices.fluid.yml", contract), ("simulation.flux.yml", simulation)):
+        (bundle / name).write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    result = run(bundle, state_dir=root / "state", profile=PROFILE)
+    assert result.success, result.stderr
+    return Kept(bundle, RunLayout.for_state_dir(root / "state", result.artifacts["plan"]["run_id"]))
+
+
+def _with_a_copied_start(root: Path) -> Kept:
+    """The devices run with a snapshot that holds its version's start, which the history calls unique."""
+    entity = "        - { name: device, type: natural, expr: device_id }\n"
+    claim = "        - { name: started, type: unique, expr: valid_from }\n"
+    bundle = _edited(root, "device_version", (entity, entity + claim))
+    schema = "        - { name: device_id, type: INT, required: true }\n"
+    column = "        - { name: valid_from, type: DATE, required: true }\n"
+    bundle = _edited(root, "device_current", (schema, schema + column), bundle=bundle)
+    result = run(bundle, state_dir=root / "state", profile=PROFILE)
+    assert result.success, result.stderr
+    return Kept(bundle, RunLayout.for_state_dir(root / "state", result.artifacts["plan"]["run_id"]))
+
+
+@pytest.mark.parametrize(
+    ("made", "key"), [(_with_a_card, "card_id"), (_with_a_copied_start, "valid_from")]
+)
+def test_a_snapshot_keyed_by_a_column_its_history_calls_unique_is_refused(
+    tmp_path: Path, made: Callable[[Path], Kept], key: str
+) -> None:
+    """Only the entity is unique by construction in a snapshot, whatever a contract says."""
+    kept = made(tmp_path)
+    broker = FakeBroker()
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {"key.device_current": key})
+        sent = broker.read("sim.device_current")
+        assert len({record.key for record in sent}) == len(sent), "a key repeats"
+    assert caught.value.code.code == "FLX-3504"
+    assert "use key.device_current=device_id" in str(caught.value)
+    assert broker.calls == []
+    deliver(kept, broker, {"key.device_current": f"device_id,{key}", "key-format": "json"})
+    sent = broker.read("sim.device_current")
+    assert len({record.key for record in sent}) == len(sent) == 60
+
+
+def _scenario_run(root: Path) -> Kept:
+    """The starter bundle's run, its table keyed by a primary entity and its profile pinned.
+
+    The table declares no fidelity block, so its rows are the scenario's moments: a subscriber has
+    as many as it had moments, whatever the contract calls the column.
+    """
+    bundle = root / "bundle"
+    shutil.copytree(Path(flux_engine.__file__).parent / "starter" / "bundle", bundle)
+    contract = bundle / "payment-recovery.fluid.yml"
+    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    document["fluidVersion"] = "0.7.7"
+    (expose,) = document["exposes"]
+    expose["semantics"] = {
+        "defaultAggTimeDimension": "aborted_at",
+        "entities": [{"name": "subscriber", "type": "primary", "expr": "subscriber_id"}],
+        "dimensions": [{"name": "aborted_at", "type": "time"}],
+    }
+    contract.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    path = bundle / "simulation.flux.yml"
+    simulation = yaml.safe_load(path.read_text(encoding="utf-8"))
+    (emit,) = simulation["spec"]["emits"]
+    emit["fluidVersion"] = "0.7.7"
+    digest = digest_of_contract(document, subject="the contract").value
+    emit["provenance"] = {"contractDigest": digest}
+    devices = yaml.safe_load((DEVICES / "simulation.flux.yml").read_text(encoding="utf-8"))
+    pinned = devices["extensions"]["com.agentics.flux/1"]["profile"]
+    simulation["extensions"] = {"com.agentics.flux/1": {"profile": pinned}}
+    path.write_text(yaml.safe_dump(simulation, sort_keys=False), encoding="utf-8")
+    result = run(bundle, state_dir=root / "state", profile=PROFILE)
+    assert result.success, result.stderr
+    return Kept(bundle, RunLayout.for_state_dir(root / "state", result.artifacts["plan"]["run_id"]))
+
+
+def test_a_table_whose_rows_the_scenario_makes_is_refused_on_a_compacted_topic(
+    tmp_path: Path,
+) -> None:
+    """Nothing keeps such a table's keys unique, so its whole primary entity may repeat."""
+    expose, topic = "payment_recovery_moment", "sim.billing.payment-recovery.v1"
+    kept = _scenario_run(tmp_path)
+    later = FakeClock(WALL_2026 + 400 * 86_400_000)
+    broker = FakeBroker()
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {f"compact.{expose}": "true"}, clock=later)
+        sent = broker.read(topic)
+        assert len({record.key for record in sent}) == len(sent), "a key repeats"
+    assert caught.value.code.code == "FLX-3504" and "the scenario" in str(caught.value)
+    assert broker.calls == []
+    broker.add_topic(topic, cleanup_policy="compact")
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, clock=later)
+    assert caught.value.code.code == "FLX-3514" and "the scenario" in str(caught.value)
+    assert broker.read(topic) == []
+    # On a topic that deletes it is sent as before, repeated keys and all.
+    broker = FakeBroker()
+    deliver(kept, broker, clock=later)
+    sent = broker.read(topic)
+    assert 0 < len({record.key for record in sent}) < len(sent)
 
 
 # -- one partition ---------------------------------------------------------------------------

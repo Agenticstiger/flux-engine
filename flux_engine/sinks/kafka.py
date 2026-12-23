@@ -764,7 +764,8 @@ def checked_topic(
     there is refused (``FLX-3514``) when it would drop the records it is given: a size limit, or
     a ``LogAppendTime`` that replaces each record's event time, or too weak a durability, a
     compacted stream on a topic that is not compacted, and a stream compaction would shorten (an
-    event history, or a table not keyed by its whole primary entity) on a topic that is.
+    event history, a table not keyed by its whole primary entity, or one whose rows the scenario
+    makes) on a topic that is.
     """
     info = broker.describe(shape.topic)
     created = info is None

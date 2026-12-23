@@ -95,7 +95,13 @@ A missing topic is created with the broker's default partitions and replication,
 
 ### Compact a keyed entity stream
 
-`--sink-opt compact.EXPOSE=true` writes a table that holds one row per entity to a compacted topic, where a reader keeps each key's latest value, as a table read from a change stream would. A topic the sink creates gets `cleanup.policy=compact` and keeps every record by time and size; a topic that exists must compact (`compact` or `compact,delete`), else `FLX-3514`, and one that also deletes is held to its retention as below. The stream must be keyed by its whole primary entity: the default key of a table whose primary entity is one column, or a `key.EXPOSE` that names exactly its primary columns (with `key-format=json` for more than one): a key that repeats keeps only its last row on a compacted topic, so the option is `FLX-3504` for a table keyed by other columns and for an event history (`history`, `events`, `periods`), whose earlier events compaction would delete. A snapshot's topic is compacted already. A stream that compaction would shorten (an event history, or a table not keyed by its whole primary entity) sent to an existing topic that compacts is `FLX-3514` before anything is sent, with or without the option.
+`--sink-opt compact.EXPOSE=true` writes a table that holds one row per entity to a compacted topic, where a reader keeps each key's latest value, as a table read from a change stream would. A topic the sink creates gets `cleanup.policy=compact` and keeps every record by time and size; a topic that exists must compact (`compact` or `compact,delete`), else `FLX-3514`, and one that also deletes is held to its retention as below. A key that repeats keeps only its last row on a compacted topic, so what the topic takes depends on the stream:
+
+- **A table** is taken when its key is its whole primary entity: the default key of a table whose primary entity is one column, or a `key.EXPOSE` that names exactly its primary columns (with `key-format=json` for more than one). A table whose rows come from the scenario (it declares no fidelity block, no generator plugin and no reference rows) is refused whatever its key, since nothing keeps a key unique there.
+- **A snapshot** is always written to a compacted topic, with one record per entity of its history. Its key must hold every column of that entity, as the default key does, and may hold more columns (with `key-format=json`).
+- **An event history** (`history`, `events`, `periods`) is refused whatever its key, since compaction would delete its earlier events.
+
+`compact.EXPOSE=true` on a stream that is not taken is `FLX-3504`, and so is a `key.EXPOSE` that leaves out a column of a snapshot's entity; both stop the delivery before anything is sent. A table or an event history that is not taken, sent to an existing topic that compacts, is `FLX-3514` before a record of that stream is sent. The streams of a run are sent one after another, so an earlier stream may have been delivered by then.
 
 ### A topic of one partition
 
@@ -310,7 +316,7 @@ The two files are given together. They are looked at when a stream starts, and o
 | `topic-prefix`, `topic.EXPOSE` | the topic's prefix and a stream's name |
 | `key.EXPOSE`, `key-format` | the key columns, and `string` or `json` |
 | `timestamp.EXPOSE` | the timestamp column |
-| `compact.EXPOSE` | `true` to write a stream keyed by its whole primary entity to a compacted topic; not for an event history |
+| `compact.EXPOSE` | `true` to write a table keyed by its whole primary entity to a compacted topic; not for an event history, nor for a table whose rows come from the scenario |
 | `lineage-headers` | `true` to add the run's lineage job and dataset to each record's headers; internal audience only |
 | `value-format` | `json` for a derived JSON Schema instead of Avro |
 | `pace`, `commit-every` | `max`, `realtime` or `xN` (N at least 0.001); and the seconds between transactions (at least 0.1; 1 by default for a paced stream, and for an unpaced one a third of `transaction-timeout`, at most 30 (20 at the default); `never` keeps an unpaced stream in one transaction) |
