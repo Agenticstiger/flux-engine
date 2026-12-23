@@ -19,4 +19,6 @@
   the column it reads declares the same one. With `--clone`, an identifier of the continued
   history's versions or of its events is left out too, and the report says so: a clone adds rows
   past the run, and a format has values for the run's rows alone. The history's natural key and
-  every other table keep theirs.
+  every other table keep theirs, except a column that copies one of those identifiers (a foreign
+  key, or a snapshot of the history): it has no format either, and the report does not name it
+  when it declares the same format.
