@@ -2643,8 +2643,12 @@ def generate_rows_at(
         rows = _with_end_values(plan, 0, drawn, streams, array)
         if plan.rules is None or not (plan.rules.order or plan.rules.links):
             return rows
-        from flux_engine.generator.relations import RelationReader, make_parents_ahead
-        from flux_engine.generator.rules import apply_rules, apply_rules_at
+        from flux_engine.generator.relations import (
+            RelationReader,
+            make_named_ahead,
+            make_parents_ahead,
+        )
+        from flux_engine.generator.rules import _Pass, apply_rules, apply_rules_at
 
         set_together = apply_rules_at(plan, rows, indices, root)
         if set_together is not None:
@@ -2652,6 +2656,7 @@ def generate_rows_at(
         reader = RelationReader(root)
         reader.know(plan)
         make_parents_ahead(plan, indices, reader)
+        make_named_ahead(_Pass(plan, root), rows)
         out: List[Tuple[Any, ...]] = []
         for first, stop in _runs(indices):
             out.extend(apply_rules(plan, rows[first:stop], indices[first], root=root))

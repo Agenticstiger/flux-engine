@@ -239,7 +239,7 @@ def refuse_unnamed_versions(
 
     A path is ``FLX-6106``, a parent's lifetime ``FLX-3403`` and a linked given ``FLX-3402``.
     *asof_links* is the ``(exposeId, relationship)`` pairs the Simulation declares an ``asOf`` entry
-    for: the plan of an emit that has no rule holds none of its entries.
+    for: the plan of an emit with no rule holds only the entries a rule of another emit reads through.
     """
     versions = _Versions(related, keys, asof_links)
     found: List[UnnamedVersion] = []

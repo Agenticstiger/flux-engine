@@ -515,7 +515,7 @@ def plan_linked_rows(plan_document: Mapping[str, Any]) -> bool:
     """Whether a recorded plan's links read the rows they name, or the refusal (``FLX-2102``).
 
     A plan with ``linkedRows`` says ``"named"`` (ADR 0017, the amendments of 2026-12-23). A plan
-    without it reads through no ``asOf`` entry of an emit with no rule and no key a history carries,
+    without it reads through no such ``asOf`` entry and no key a history carries or a dependency sets,
     or was made by an engine that read another row there; it is run that way, so it keeps its bytes.
     Any other value is refused as ``historyEndShare`` is.
     """

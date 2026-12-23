@@ -5706,6 +5706,8 @@ class _Pass:
         #: What each row of a date fact came to, when the caller counts (ADR 0024 section 7).
         self.tally = tally
         self.memo: Dict[Tuple[str, str, str], Any] = {}
+        #: The parent row each key of a dependency drew for a foreign key, as :attr:`memo` keeps values.
+        self._named: Dict[Tuple[str, str, str], Optional[int]] = {}
         #: The key of each dependency for the row being set, which its columns share, and
         #: which of its ``to`` columns are NULL in the row when it draws them per row.
         self.row_keys: Dict[str, str] = {}
@@ -5767,7 +5769,7 @@ class _Pass:
         with an as-of entry reads the version of the picked row's entity valid on the row's date.
         """
         reader = self.reader()
-        parent = reader.parent_row(plan, relationship, row, values)
+        parent = self._named_row(plan, row, values, relationship)
         if parent is None:
             return None
         target = self._target(plan, relationship)
@@ -5781,6 +5783,73 @@ class _Pass:
             if parent is None:
                 return None
         return _Followed(self, target, parent, reader.final_row(target, parent), index)
+
+    def _named_row(
+        self, plan: "GeneratorPlan", row: int, values: Sequence[Any], relationship: str
+    ) -> Optional[int]:
+        """The row *relationship*'s key names at *row*, or ``None`` for a NULL key.
+
+        The relationship's own pick, but for a key a dependency sets: that is the row the dependency
+        draws for the values it depends on, on the stream the key was drawn on. A row with a NULL
+        among them is not covered, and keeps its own pick (EXPR-SPEC-2 section 8).
+        """
+        step = self._dependency_of(plan, relationship)
+        if step is not None and values[step.position] is not None:
+            named = self._drawn_row(plan, step, values)
+            if named is not None:
+                return named
+        return self.reader().parent_row(plan, relationship, row, values)
+
+    def _dependency_of(self, plan: "GeneratorPlan", relationship: str) -> Optional[_Step]:
+        """The step that sets *relationship*'s key from a dependency, or ``None`` for any other key."""
+        from flux_engine.generator.relations import _foreign_driver
+
+        driver = _foreign_driver(plan, relationship)
+        if driver is None or not driver.by_dependency:
+            return None
+        assert plan.rules is not None  # relate_plans marks a key one of its dependencies sets
+        return next(
+            step
+            for step in plan.rules._compiled(plan).steps
+            if isinstance(step, _Step) and step.column == driver.from_columns[0]
+        )
+
+    def _drawn_row(
+        self, plan: "GeneratorPlan", step: _Step, values: Sequence[Any]
+    ) -> Optional[int]:
+        """The parent row *step*'s dependency draws for *values*, or ``None`` with a NULL among its sources."""
+        from flux_engine.generator.paths import dependency_stream
+
+        dependency = step.dependency
+        assert dependency is not None and dependency.driver is not None
+        sources = [values[position] for position in dependency.positions]
+        if any(value is None for value in sources):
+            return None
+        key = key_text(dependency.kinds, sources)
+        memo_key = (dependency.reference, key, step.column)
+        if memo_key not in self._named:
+            if len(self._named) >= _KEY_CACHE_LIMIT:
+                self._named.clear()
+            stream = dependency_stream(
+                _run_root(self), plan.sim_id, dependency.reference, key, step.column
+            )
+            self._named[memo_key] = self.reader().row_on_stream(
+                step.plan, dependency.driver, stream, skip_null=dependency.null_rows is not None
+            )
+        return self._named[memo_key]
+
+    def named_ahead(self, relationship: str, cells: Sequence[Sequence[Any]]) -> List[int]:
+        """The rows a dependency-set *relationship* names from *cells*, rows no rule has set yet.
+
+        None when a rule or a conditional link sets a source: its cell is not the value the key is drawn for.
+        """
+        step, rules = self._dependency_of(self.plan, relationship), self.plan.rules
+        assert step is not None and step.dependency is not None and rules is not None
+        ruled = rules.determined | {name for link in rules.links for name in link.columns}
+        if ruled & set(step.dependency.rule.from_columns):
+            return []
+        found = {self._drawn_row(self.plan, step, row) for row in cells}
+        return sorted(row for row in found if row is not None)
 
     def previous(self, plan: "GeneratorPlan", row: int) -> Optional[_Followed]:
         """The previous version of row *row* of *plan*, or ``None`` on its entity's first version.

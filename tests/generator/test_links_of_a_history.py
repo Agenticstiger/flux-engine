@@ -18,7 +18,7 @@ import pytest
 
 from flux_engine.generator import columns
 from flux_engine.generator.history import HistoryBinding
-from flux_engine.generator.relations import RelationReader, reads_carried_key
+from flux_engine.generator.relations import RelationReader, reads_named_row
 from flux_engine.generator.rows import GeneratorPlan, generate_row_slice, generate_rows
 
 from ._history_plans import plans_of
@@ -128,10 +128,10 @@ def plans_with(
             "copies": shared,
         }
 
-    binding = {
-        EMIT: HistoryBinding(held, ENTITIES, "valid_from", "valid_to", linked_rows=linked_rows)
-    }
-    return plans_of(document, declared, binding, emit=EMIT, rules_for=rules_for)
+    binding = {EMIT: HistoryBinding(held, ENTITIES, "valid_from", "valid_to")}
+    return plans_of(
+        document, declared, binding, emit=EMIT, rules_for=rules_for, linked_rows=linked_rows
+    )
 
 
 def agents(plans: Mapping[str, GeneratorPlan]) -> Dict[Any, Dict[str, Any]]:
@@ -253,7 +253,7 @@ def test_the_picks_read_ahead_are_the_picks_read_one_by_one() -> None:
 
 def test_a_key_nothing_reads_through_leaves_the_plan_as_it_was() -> None:
     plan = plans_with()[EMIT]
-    assert not reads_carried_key(plan)
+    assert not reads_named_row(plan)
     assert plan.digest() == plans_with(linked_rows=False)[EMIT].digest()
 
 
@@ -261,14 +261,14 @@ def test_a_carried_column_given_the_agent_leaves_the_plan_as_it_was() -> None:
     # It is drawn on the first version alone, whose pick is the stored key's.
     plans = plans_with(toned=True)
     held = agents(plans)
-    assert not reads_carried_key(plans[EMIT])
+    assert not reads_named_row(plans[EMIT])
     for row in rows_of(plans, EMIT):
         assert row["tone"] == {"red": "r", "blue": "b"}[held[row["v_agent"]]["a_kind"]]
 
 
 def test_a_plan_recorded_before_reads_the_version_rows_own_pick() -> None:
     before, after = _every_reader(linked_rows=False), _every_reader()
-    assert not reads_carried_key(before[EMIT]) and reads_carried_key(after[EMIT])
+    assert not reads_named_row(before[EMIT]) and reads_named_row(after[EMIT])
     assert before[EMIT].digest() != after[EMIT].digest()
     held = agents(before)
     versions = rows_of(before, EMIT)

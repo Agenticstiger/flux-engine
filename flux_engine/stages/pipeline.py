@@ -2116,8 +2116,8 @@ class PlanEra:
     *linked_rows* is false for a plan without ``linkedRows`` (ADR 0017, the amendment of
     2026-12-23): the ``asOf`` entry of an emit with no rule of its own dates nothing, and a read
     through its link reaches the version the key picked, as it was made; and a version's read through
-    a foreign key its history carries reaches the row picked on the version's own row, not the one
-    the stored key names.
+    a foreign key its history carries, or a row's through one a dependency sets, reaches the row
+    picked on the row itself, not the one the stored key names.
     *projected_links* is true for every recorded plan: something in it may read through a projected
     emit's link whose key the projection sets, which a new plan refuses (``FLX-3403``, ADR 0027, the
     third amendment of 2026-12-23).
@@ -4501,6 +4501,7 @@ def _relate_group(
             if era.unnamed_versions
             else asof_links_of([resolved_emits[index] for index in indexes])
         ),
+        linked_rows=era.linked_rows,
     )
     for index in indexes:
         planned = planned_emits[index]
@@ -4556,7 +4557,6 @@ def _histories_of(
             None if parent_lifetime is None and validity is None else emit.declared_row_count,
             tracked_levels=era.tracked_levels,
             validity_range=validity,
-            linked_rows=era.linked_rows,
         )
     return found
 

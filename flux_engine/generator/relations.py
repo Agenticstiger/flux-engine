@@ -891,6 +891,9 @@ class ForeignKey:
     #: reads the row the entity's first version picked, the one the stored key names (ADR 0017,
     #: the amendment of 2026-12-23). False for every other key.
     carried: bool = False
+    #: Whether something reads through this key and a contract dependency sets it: the link then
+    #: reads the row the dependency drew for the key (EXPR-SPEC-2 section 8). False for every other.
+    by_dependency: bool = False
 
     def target_of(self, column: str) -> str:
         return self.to_columns[self.from_columns.index(column)]
@@ -916,6 +919,8 @@ class ForeignKey:
             }
         if self.carried:
             document["linkedRow"] = "firstVersion"
+        if self.by_dependency:
+            document["linkedRow"] = "dependency"
         return document
 
 
@@ -1445,6 +1450,26 @@ class RelationReader:
     ) -> Any:
         """The value a one-column foreign key takes when its draws are read from *stream*.
 
+        That of the parent row :meth:`row_on_stream` draws.
+        """
+        parent_row = self.row_on_stream(column_plan, driver, stream, skip_null=skip_null)
+        if parent_row is None:
+            return None
+        with localcontext(_rows._KERNEL_CONTEXT):
+            return self.view_value(
+                driver.parent, driver.target_of(column_plan.column.name), parent_row
+            )
+
+    def row_on_stream(
+        self,
+        column_plan: "_rows.ColumnPlan",
+        driver: ForeignKey,
+        stream: DrawStream,
+        *,
+        skip_null: bool = False,
+    ) -> Optional[int]:
+        """The parent row a one-column foreign key takes when its draws are read from *stream*, or ``None``.
+
         What :meth:`cell` does for the key, with the stream chosen by the caller instead of
         the cell's own: the null draw first when the column declares a ``nullFraction``, then
         the declared draw and the parent's nearest key (a ``declared`` pick) or a parent row
@@ -1468,14 +1493,8 @@ class RelationReader:
             if driver.pick == "declared":
                 assert driver.grid is not None  # relate_plans sets it for this pick
                 drawn = _rows._draw_value(column_plan, stream, None)
-                parent_row = None if is_null else driver.grid.row_near(drawn)
-            else:
-                parent_row = None if is_null else bounded_uint(stream, driver.parent.rows)
-            if parent_row is None:
-                return None
-            return self.view_value(
-                driver.parent, driver.target_of(column_plan.column.name), parent_row
-            )
+                return None if is_null else driver.grid.row_near(drawn)
+            return None if is_null else bounded_uint(stream, driver.parent.rows)
 
     def declared_given(
         self,
@@ -2709,7 +2728,7 @@ def read_ahead(
     through.
     """
     plan = context.plan
-    if len(rows) < _AHEAD_FLOOR or context.root is None or not followed_relationships(plan):
+    if len(rows) < _AHEAD_FLOOR or context.root is None or not _followed(plan):
         return rows
     return _reading_ahead(context, rows, start)
 
@@ -2721,6 +2740,7 @@ def _reading_ahead(
     for first in range(0, len(rows), step):
         stop = min(len(rows), first + step)
         make_parents_ahead(context.plan, range(start + first, start + stop), context.reader())
+        make_named_ahead(context, rows[first:stop])
         yield from rows[first:stop]
 
 
@@ -2746,8 +2766,39 @@ def make_parents_ahead(
             continue  # the row's own read raises what it always raised, where it always did
 
 
+def make_named_ahead(context: Any, cells: Sequence[Tuple[Any, ...]]) -> None:
+    """Make the final rows the keys a dependency sets name for *cells*, together, and keep them.
+
+    :func:`make_parents_ahead` for the links it leaves out: the row is the dependency's, a function of
+    the cells of a pass (*context*) before its rules, and not of the row's number.
+    """
+    for relationship, driver in _followed(context.plan).items():
+        if driver is None or not driver.by_dependency:
+            continue
+        try:
+            parents = context.named_ahead(relationship, cells)
+            if parents:
+                context.reader().final_rows(_reached_plan(context.plan, relationship), parents)
+        except MemoKeyMismatch:
+            raise  # a defect of the engine, not an error the row meets again where it reads
+        except Exception:
+            continue  # the row's own read raises what it always raised, where it always did
+
+
 def followed_relationships(plan: "_rows.GeneratorPlan") -> Tuple[str, ...]:
-    """The relationships a rule of *plan* follows first from the row, to read a parent's final row.
+    """The relationships a rule of *plan* follows from the row by their own pick (:func:`_followed`).
+
+    One whose key a dependency sets is left out: its row is the dependency's (:func:`make_named_ahead`).
+    """
+    return tuple(
+        name
+        for name, driver in _followed(plan).items()
+        if driver is None or not driver.by_dependency
+    )
+
+
+def _followed(plan: "_rows.GeneratorPlan") -> Dict[str, Optional[ForeignKey]]:
+    """The relationships a rule of *plan* follows first from the row, to read a parent's final row, with their keys.
 
     Those of a ``within`` entry, and the first of each path a rule's text reads through a link. A
     rule that reads the previous version is left out (a path it lists may start from that version),
@@ -2755,7 +2806,7 @@ def followed_relationships(plan: "_rows.GeneratorPlan") -> Tuple[str, ...]:
     """
     rules = plan.rules
     if rules is None or not plan.counter_based:
-        return ()
+        return {}
     found: Dict[str, None] = {}
     for rule in rules.rules:
         if rule.within is not None and rule.within.relationship:
@@ -2764,7 +2815,7 @@ def followed_relationships(plan: "_rows.GeneratorPlan") -> Tuple[str, ...]:
             for path in rule.paths:
                 if path:
                     found.setdefault(path[0])
-    return tuple(name for name in found if rules.asof_date(name) is None)
+    return {name: _foreign_driver(plan, name) for name in found if rules.asof_date(name) is None}
 
 
 def _reached_plan(plan: "_rows.GeneratorPlan", relationship: str) -> "_rows.GeneratorPlan":
@@ -2954,10 +3005,11 @@ def carried_columns(plan: "_rows.GeneratorPlan") -> FrozenSet[str]:
     return frozenset(carried)
 
 
-def reads_carried_key(plan: "_rows.GeneratorPlan") -> bool:
-    """Whether something reads through a foreign key the history of *plan*'s emit carries."""
+def reads_named_row(plan: "_rows.GeneratorPlan") -> bool:
+    """Whether something reads through a foreign key of *plan* that its history carries or a dependency sets."""
     return plan.relations is not None and any(
-        isinstance(driver, ForeignKey) and driver.carried for _, driver in plan.relations.drivers
+        isinstance(driver, ForeignKey) and (driver.carried or driver.by_dependency)
+        for _, driver in plan.relations.drivers
     )
 
 
@@ -3102,6 +3154,7 @@ def relate_plans(
     namespace: Optional[Mapping[str, Any]] = None,
     histories: Optional[Mapping[str, HistoryBinding]] = None,
     asof_links: Optional[Collection[Tuple[str, str]]] = frozenset(),
+    linked_rows: bool = True,
 ) -> Dict[str, "_rows.GeneratorPlan"]:
     """The plans of one contract's generator-driven exposes, with their relations.
 
@@ -3147,6 +3200,9 @@ def relate_plans(
     statistics, has no ``timeBounds`` or no natural entity, a natural entity another key or a
     relationship also sets, a layout of no entity for its rows or of no parent for its entities,
     and an empty first-start interval. Kernel 0.1.0 refuses it (``FLX-3105``).
+
+    *linked_rows* is false for a recorded plan whose links read another row than the stored key names
+    (:func:`_with_named_rows`).
 
     An ``associations`` entry of *namespace* pairs both relationships of its emit on the counted
     layout (ADR 0039, :func:`_paired_shapes` says what it refuses).
@@ -3199,7 +3255,8 @@ def relate_plans(
         )  # it reads this module
 
         refuse_unnamed_versions(linked, keys, asof_links)
-    linked = _with_carried_reads(linked, keys, histories)
+    if linked_rows:
+        linked = _with_named_rows(linked, keys)
     _check_foreign_rules(linked, keys)
     return _attach_sums(_attach_reads(linked, keys))
 
@@ -3486,38 +3543,31 @@ def _crossed_links(
     }
 
 
-def _with_carried_reads(
-    related: Dict[str, "_rows.GeneratorPlan"],
-    keys: ContractKeys,
-    histories: Mapping[str, HistoryBinding],
+def _with_named_rows(
+    related: Dict[str, "_rows.GeneratorPlan"], keys: ContractKeys
 ) -> Dict[str, "_rows.GeneratorPlan"]:
-    """*related*, each foreign key a history carries marked where something reads through it (ADR 0017 section 6).
+    """*related*, each foreign key whose link would pick another row than it names marked where something reads it.
 
-    Every version stores the key its entity's first version picked, so a read through the link picks
-    on that row too. A rule reads through a link its path crosses, and so does a column drawn
-    ``given`` a column of the linked row when the column is drawn on each version; a carried one is
-    drawn on the first version, whose pick is its own. A key nothing reads through stays as it was,
-    and so does every key of a recorded plan that read another row (``linked_rows``).
+    Two keys are not the row's own pick. Every version of a history stores the key its entity's first
+    version picked (ADR 0017 section 6), and a contract dependency draws its key once for each value it
+    depends on (EXPR-SPEC-2 section 8). A rule reads through a link its path crosses, and so does a
+    column drawn ``given`` a column of the linked row when it is drawn on each version; a carried one
+    is drawn on the first version, whose pick is its own, and none is drawn over a key a dependency
+    sets. A key nothing reads through stays as it was.
     """
-    held = [name for name, binding in histories.items() if binding.linked_rows and name in related]
-    if not held:
-        return related
     crossed = _crossed_links(related, keys)
     marked = dict(related)
-    for expose_id in held:
-        plan = related[expose_id]
+    for expose_id, plan in related.items():
         if plan.relations is None:
             continue
-        columns = carried_columns(plan)
+        carried, drawn = carried_columns(plan), _dependency_keys(plan)
         read = {name for source, name in crossed if source == expose_id} | {
-            given.relationship for given in plan.relations.givens if given.column not in columns
+            given.relationship for given in plan.relations.givens if given.column not in carried
         }
         drivers = tuple(
             (
-                (name, replace(driver, carried=True))
-                if isinstance(driver, ForeignKey)
-                and driver.relationship in read
-                and name in columns
+                (name, replace(driver, carried=name in carried, by_dependency=name in drawn))
+                if isinstance(driver, ForeignKey) and driver.relationship in read
                 else (name, driver)
             )
             for name, driver in plan.relations.drivers
@@ -3525,6 +3575,12 @@ def _with_carried_reads(
         if drivers != plan.relations.drivers:
             marked[expose_id] = replace(plan, relations=replace(plan.relations, drivers=drivers))
     return marked
+
+
+def _dependency_keys(plan: "_rows.GeneratorPlan") -> FrozenSet[str]:
+    """The foreign keys of *plan*'s emit that a contract dependency draws; none that a layout holds."""
+    rules = () if plan.rules is None else plan.rules.rules
+    return frozenset(name for rule in rules if not rule.by_layout for name in rule.foreign_columns)
 
 
 def _check_asof_reads(related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys) -> None:

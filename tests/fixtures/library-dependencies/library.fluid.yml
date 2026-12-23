@@ -1,0 +1,193 @@
+# A lending library in which one column decides a foreign key: a genre its branch, a channel and a
+# weekday their desk, a desk its branch, an age group its desk, a membership plan its desk. The
+# contract states each as a dependency, and reads the row the key names.
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: library.desks
+name: Library Desks
+metadata:
+  owner:
+    team: reading-room
+exposes:
+  - exposeId: branch
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: branch, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: branch_id, type: INT, required: true }
+        - { name: code, type: INT, required: true }
+        - { name: quarter, type: STRING, required: true }
+        - { name: opened_on, type: DATE, required: true }
+        - { name: closed_on, type: DATE, required: true }
+    semantics:
+      entities:
+        - { name: branch, type: primary, expr: branch_id }
+  - exposeId: desk
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: desk, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: desk_id, type: INT, required: true }
+        - { name: label, type: INT, required: true }
+    semantics:
+      entities:
+        - { name: desk, type: primary, expr: desk_id }
+  # One source column, NULL on some rows: such a row picks its branch by its own draw. The branch's
+  # quarter is a shared column, copied through the same link.
+  - exposeId: book
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: book, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: book_id, type: INT, required: true }
+        - { name: genre, type: STRING, required: false }
+        - { name: branch_id, type: INT, required: true }
+        - { name: branch_code, type: INT, required: false }
+        - { name: quarter, type: STRING, required: false }
+      invariants:
+        - { id: branch_of_genre, dependency: { from: [genre], to: [branch_id] } }
+        - { id: code_of_branch, derive: branch_code, expr: "branch.code" }
+    semantics:
+      entities:
+        - { name: book, type: primary, expr: book_id }
+      relationships:
+        - name: branch
+          to: branch
+          fromColumns: [branch_id]
+          toColumns: [branch_id]
+          cardinality: many_to_one
+          joinType: inner
+          sharedColumns: [quarter]
+  # Two source columns, and a chain: the desk decides the branch.
+  - exposeId: loan
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: loan, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: loan_id, type: INT, required: true }
+        - { name: channel, type: STRING, required: true }
+        - { name: weekday, type: STRING, required: true }
+        - { name: desk_id, type: INT, required: true }
+        - { name: branch_id, type: INT, required: true }
+        - { name: desk_label, type: INT, required: false }
+        - { name: branch_code, type: INT, required: false }
+        - { name: loaned_on, type: DATE, required: true }
+      invariants:
+        - { id: desk_of_channel, dependency: { from: [channel, weekday], to: [desk_id] } }
+        - { id: branch_of_desk, dependency: { from: [desk_id], to: [branch_id] } }
+        - { id: label_of_desk, derive: desk_label, expr: "desk.label" }
+        - { id: loan_branch_code, derive: branch_code, expr: "branch.code" }
+    semantics:
+      entities:
+        - { name: loan, type: primary, expr: loan_id }
+      relationships:
+        - name: desk
+          to: desk
+          fromColumns: [desk_id]
+          toColumns: [desk_id]
+          cardinality: many_to_one
+          joinType: inner
+        - name: branch
+          to: branch
+          fromColumns: [branch_id]
+          toColumns: [branch_id]
+          cardinality: many_to_one
+          joinType: inner
+  # The source column is set by a rule, some keys are NULL by the dependency's band, and the Simulation
+  # puts a condition and a sentinel on the link.
+  - exposeId: visit
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: visit, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: visit_id, type: INT, required: true }
+        - { name: age, type: INT, required: true }
+        - { name: age_group, type: STRING, required: true }
+        - { name: desk_id, type: INT, required: false }
+        - { name: desk_label, type: INT, required: false }
+      invariants:
+        - id: group_of_age
+          derive: age_group
+          expr: "CASE WHEN age < 12 THEN 'child' WHEN age < 18 THEN 'youth' ELSE 'adult' END"
+        - id: desk_of_group
+          dependency: { from: [age_group], to: [desk_id] }
+          mustBeLessOrEqualTo: 20
+          unit: percent
+        - { id: visit_desk_label, derive: desk_label, expr: "desk.label" }
+    semantics:
+      entities:
+        - { name: visit, type: primary, expr: visit_id }
+      relationships:
+        - name: desk
+          to: desk
+          fromColumns: [desk_id]
+          toColumns: [desk_id]
+          cardinality: many_to_one
+          joinType: left
+  # A history: the plan of each version decides its desk, so the key changes with the plan.
+  - exposeId: member_version
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: member_version, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: member_sk, type: INT, required: true }
+        - { name: member_id, type: INT, required: true }
+        - { name: valid_from, type: DATE, required: true }
+        - { name: valid_to, type: DATE, required: false }
+        - { name: plan, type: STRING, required: true }
+        - { name: desk_id, type: INT, required: true }
+        - { name: desk_label, type: INT, required: false }
+      invariants:
+        - { id: desk_of_plan, dependency: { from: [plan], to: [desk_id] } }
+        - { id: member_desk_label, derive: desk_label, expr: "desk.label" }
+    semantics:
+      entities:
+        - { name: member_version, type: primary, expr: member_sk }
+        - { name: member, type: natural, expr: member_id }
+      dimensions:
+        - { name: valid_from, type: time, typeParams: { validityParams: { isStart: true } } }
+        - { name: valid_to, type: time, typeParams: { validityParams: { isEnd: true } } }
+      relationships:
+        - name: desk
+          to: desk
+          fromColumns: [desk_id]
+          toColumns: [desk_id]
+          cardinality: many_to_one
+          joinType: inner
+  # A change event holds its version's desk and label.
+  - exposeId: member_change
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: member_change, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: event_id, type: INT, required: true }
+        - { name: member_id, type: INT, required: true }
+        - { name: op, type: STRING, required: true }
+        - { name: changed_at, type: DATE, required: true }
+        - { name: recorded_at, type: DATE, required: true }
+        - { name: desk_id, type: INT, required: false }
+        - { name: desk_label, type: INT, required: false }
+    semantics:
+      entities:
+        - { name: event, type: primary, expr: event_id }

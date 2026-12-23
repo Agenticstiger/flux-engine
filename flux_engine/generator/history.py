@@ -1432,9 +1432,6 @@ class HistoryBinding:
     #: contract declares on the validity columns and on the projected columns that copy them (ADR
     #: 0024, the amendment of 2026-11-25); ``None`` for none, or a plan that does not hold them.
     validity_range: Optional[Tuple[Optional[int], Optional[int]]] = None
-    #: Whether a link of a version row reads the row its stored key names (false replays a recorded
-    #: plan that picked another for a carried key; ADR 0017, the amendment of 2026-12-23).
-    linked_rows: bool = True
 
 
 def _unmet(
