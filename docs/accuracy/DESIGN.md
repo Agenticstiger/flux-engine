@@ -639,8 +639,8 @@ test run, and no record of it is kept in the repository.
   exist yet.
 - **Privacy and re-identification resistance**: S is aggregate by
   construction, and its privacy is outside this program.
-- **The agentic tier and the stochastic sweep executor** are not built. The
-  engine refuses them, and the existing suite tests those refusals.
+- **The agentic tier and the stochastic sweep executor**: the first is in no
+  release and the second is not built. The engine refuses them, and the existing suite tests those refusals.
 - **Joint structure in generated data**: without `given`, the generator
   draws each column independently, and Family 1 measures the shortfall in
   ContingencySimilarity and CorrelationSimilarity. With `given`, Family 1

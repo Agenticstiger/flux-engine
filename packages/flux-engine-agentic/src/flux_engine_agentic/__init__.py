@@ -21,6 +21,10 @@ What it holds so far:
   :mod:`flux_engine_agentic.conformance`: the model client (a schema on every call, one deadline,
   a token budget, typed records of what did not answer) and the check a server passes before a
   clone would start.
+* :mod:`flux_engine_agentic.runner`, :mod:`flux_engine_agentic.outcomes`,
+  :mod:`flux_engine_agentic.driver` and :mod:`flux_engine_agentic.skills`: the skill runner, the
+  store of every call's outcome, the driver a clone asks for each tick's calls, and the scenario
+  and archetype skills. No ``fluxsim`` command uses them yet.
 * :mod:`flux_engine_agentic.cli`: ``fluxsim models``.
 
 It imports the Python standard library and the engine, nothing else. It contacts a loopback

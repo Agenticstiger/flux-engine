@@ -32,7 +32,7 @@ Each line answers one question:
 
 The engine's own capabilities are always on, because their code comes in the same package. A few more depend on a separate package, and are on only when it is there:
 
-- `agentic` needs the separate `flux-engine-agentic` package, installed and checked by the engine.
+- `agentic` needs the separate `flux-engine-agentic` package, installed and checked by the engine. That package is not published and does not provide the mode yet, so this one is off even where it is installed.
 - `calibrate_abc` needs `pyabc` to be installed.
 - `lineage_transport` needs `openlineage` to be installed.
 
