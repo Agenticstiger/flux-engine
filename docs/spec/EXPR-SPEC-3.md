@@ -2,7 +2,8 @@
 
 **Status: accepted 2026-11-18 ([ADR 0013](../adr/0013-flux-expr-3-date-parts-date-arithmetic-and-concatenation.md)). The
 engine implements the language (`flux_engine.expr2`, with `language="flux-expr/3"`), reads FLUX-side rules written in
-it from a bundle, and generates from those that read only their own row. A bundle that declares no FLUX-side rule
+it from a bundle, and generates from its `derive` rules and from a `check` whose `generates` names a column, as
+EXPR-SPEC-2 §6 says. A bundle that declares no FLUX-side rule
 does not change.**
 
 flux-expr/3 is [flux-expr/2](EXPR-SPEC-2.md) plus three extensions, and everything this page does not say is
@@ -19,7 +20,7 @@ extensions is a parse error (`FLX-6103`). A form that FLUID SQL comes to cover i
 `EXTRACT` and `||` are FLUX's, and never sit in a contract. A text uses them only as a FLUX-side rule that declares
 `language: flux-expr/3`. `ADD_DAYS`, `ADD_MONTHS` and `ADD_YEARS` are also FLUID SQL/1's: a contract's text takes them, with
 the meaning of §4, and only a FLUX-side text under `flux-expr/2` refuses them. A contract's texts are FLUID SQL/1 and carry no language key. The engine generates a column
-from such a rule (a `derive` whose reads stay in the row), as EXPR-SPEC-2 §1 and §6 say.
+from such a rule, a `derive` or a `check` whose `generates` names the column, as EXPR-SPEC-2 §1 and §6 say.
 
 - Under `language: flux-expr/2`, each new form is `FLX-6103`, exactly as any word outside the grammar is now. In a
   core (contract) text `EXTRACT` and `||` are `FLX-6103`, and the three `ADD_` functions parse.

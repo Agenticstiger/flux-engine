@@ -80,6 +80,11 @@ drawn to match one that shaped nothing.
 
 **Built:** step 1 (reference dimensions) and step 2 (one-way dependencies); step 3's rules over a relationship, with its bounds forms and shares below 100 %, on kernel 0.2.0; and its statistics side, in profile format `1-8-0`, with the check before the tables leave, and the fidelity check on them; and a rule that determines a one-column foreign key, as a copy of a foreign key to the same keys or as a bounds form over an ordered key with no gaps (EXPR-SPEC-2 section 6). **Not built:** a noisy form of the joined-row tables; any other rule that determines a foreign key, and any rule that determines a key, which stay `FLX-6210` ([ADR 0022](./0022-rows-read-their-linked-rows.md) says which copies generate); a dependency with `bothWays` or with a lower bound above zero; and step 3 on kernel 0.1.0, which keeps `FLX-6210`.
 
+**Amended 2026-12-23:** a FLUX-side `check` whose `generates` names a column generates it, by the rules of a
+contract's check (EXPR-SPEC-2 sections 1, 6 and 7). A bounds or a difference form can then follow a chain of to-one
+relationships, or use `EXTRACT`, neither of which a contract can write. It refused with `FLX-6210` before, so no plan
+that existed moves. A window over siblings, `previous` and children stay refused in such a check.
+
 ## Context
 
 FLUX generates the tables of a contract together (KERNEL-SPEC section 8.1): every foreign key

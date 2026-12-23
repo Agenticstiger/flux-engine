@@ -49,6 +49,10 @@ whose value is a function of its key:
   interval its comparisons leave on the row, over its own columns and the rows its links reach,
   from its declared statistics or from a ``distribution`` relative to a parent value.
 
+* a FLUX-side ``check`` of either form whose own ``generates`` names its column, by the rules of a
+  contract's check: its texts are read in the language it declares, so a bound may follow a chain
+  of links or use a function of flux-expr/3. Kernel 0.1.0 takes the difference form over the row.
+
 * on kernel 0.2.0 only, a ``derive`` with ``expr``, a difference form and a bounds form whose band is
   a ``percent`` band of positive width are generated at a target share of violating rows
   (EXPR-SPEC-2 section 7): position 0 of the rule's stream (``<row path> + ("rule", R)``) decides
@@ -150,7 +154,7 @@ from flux_engine.expr2.errors import (
     Expr2Error,
 )
 from flux_engine.expr2.evaluate import Session, key_value
-from flux_engine.expr2.parser import Side, parse
+from flux_engine.expr2.parser import Parsed, Side, parse
 from flux_engine.expr2.rules import (
     aggregate_tree,
     check_flux_side_rule,
@@ -700,6 +704,11 @@ class PlannedRule:
     copied_from: Optional[Tuple[str, str]] = None
 
     @property
+    def counted(self) -> bool:
+        """Whether a run counts what each covered row came to: a bounds form, or a rule with a target."""
+        return bool(self.bounds) or self.target is not None
+
+    @property
     def determines(self) -> Tuple[str, ...]:
         """The columns this rule sets: a dependency's ``to`` columns, else its one column."""
         if self.by_layout:
@@ -1051,9 +1060,7 @@ class RulePlan:
         """
         if self.windowed:
             return ()
-        return tuple(
-            dict.fromkeys(rule.id for rule in self.rules if rule.bounds or rule.target is not None)
-        )
+        return tuple(dict.fromkeys(rule.id for rule in self.rules if rule.counted))
 
     def refuse_given_on_determined(self, plans: Sequence["ColumnPlan"]) -> None:
         """Refuse what a determined column cannot be in this version (``FLX-6210``).
@@ -1967,8 +1974,25 @@ def _is_whole_path(tree: Node) -> bool:
     return isinstance(tree, Path) and tree.root != "previous"
 
 
-def _canonical_of(node: Node, model: Model, expose: str) -> str:
-    return unparse(node, flux_side=False, columns=frozenset(model.exposes[expose].columns))
+def _parsed_as(text: str, plain: PlannedRule) -> Parsed:
+    """*text* parsed as the texts of *plain* are: a contract's, or a FLUX-side rule's in its language."""
+    if plain.origin == ORIGIN_BUNDLE:
+        assert plain.language is not None
+        return parse(text, side=Side.FLUX, language=plain.language)
+    return parse(text, side=Side.CORE)
+
+
+def _generating_reads(
+    checked: Optional[Checked],
+) -> Tuple[Tuple[str, ...], Tuple[Tuple[str, ...], ...], bool]:
+    """:func:`_split_reads` for a text of a check that generates, which holds no window either.
+
+    A window's reads are rows of the same expose, so :func:`_split_reads` files them as the row's
+    own. A check that generates draws one row at a time and reads no sibling, so a window counts
+    as reading more. Only a FLUX-side text can hold one.
+    """
+    own, paths, beyond = _split_reads(checked)
+    return own, paths, beyond or (checked is not None and bool(_windows_of(checked.parsed.tree)))
 
 
 def _flux_entry_shape(entry: Mapping[str, Any], where: str) -> None:
@@ -1987,7 +2011,7 @@ def _flux_entry_shape(entry: Mapping[str, Any], where: str) -> None:
         raise FluxError(FLX_3105, f"{where} has a 'derive' and no 'expr'")
     if "check" in entry and "expr" in entry:
         raise FluxError(FLX_3105, f"{where} has an 'expr' and no 'derive'")
-    for key in ("check", "derive", "expr", "when"):
+    for key in ("check", "derive", "expr", "when", "generates"):
         if key in entry and (not isinstance(entry[key], str) or not entry[key]):
             raise FluxError(FLX_3105, f"{where}: {key!r} is a non-empty text")
     _read_target(entry.get("target"), f"{where}: 'target'")
@@ -2252,9 +2276,9 @@ class _Reader:
     def flux_rule(self, entry: Mapping[str, Any]) -> PlannedRule:
         """One FLUX-side rule of the emit (EXPR-SPEC-2 §1), or the refusal it earns.
 
-        ``derive`` generates when every read it makes is the row's own; a ``check``
-        generates nothing. A malformed entry is ``FLX-3105``: the ``rules`` block has no
-        schema of its own.
+        A ``derive`` generates, and so does a ``check`` whose ``generates`` names a column, by the
+        rules of a contract's check (:meth:`_check_rule`); any other ``check`` generates nothing.
+        A malformed entry is ``FLX-3105``: the ``rules`` block has no schema of its own.
         """
         check_language(entry, where=f"FLUX-side rule {entry.get('id')!r}")
         where = f"FLUX-side rule {entry.get('id')!r}"
@@ -2267,19 +2291,7 @@ class _Reader:
         when = flux_rule.when
         when_text = None if when is None else when.canonical
         if flux_rule.derive is None:
-            if "generates" in entry:
-                raise Expr2Error(
-                    FLX_6210,
-                    f"{where} is a check with 'generates'; this version generates only from a "
-                    "FLUX-side derive, and a later step generates from a FLUX-side check",
-                )
-            if "distribution" in entry or "target" in entry:
-                raise Expr2Error(
-                    FLX_6202,
-                    f"{where} is a check that generates nothing, and it declares a "
-                    "'distribution' or a 'target'",
-                )
-            return PlannedRule(
+            plain = PlannedRule(
                 id=flux_rule.id,
                 form=_check_form(flux_rule.value.parsed.tree),
                 text=flux_rule.value.canonical,
@@ -2287,6 +2299,15 @@ class _Reader:
                 band=band,
                 origin=ORIGIN_BUNDLE,
                 language=language,
+            )
+            return self._check_rule(
+                flux_rule.value,
+                plain,
+                where,
+                entry.get("generates"),
+                when,
+                entry.get("distribution"),
+                entry.get("target"),
             )
         if "generates" in entry:
             raise Expr2Error(FLX_6202, f"{where} is a derive, and it declares 'generates'")
@@ -2519,20 +2540,42 @@ class _Reader:
             when=None if when is None else when.canonical,
             band=band,
         )
+        return self._check_rule(checked, plain, where, generates, when, distribution, target)
+
+    def _check_rule(
+        self,
+        checked: Checked,
+        plain: PlannedRule,
+        where: str,
+        generates: Optional[str],
+        when: Optional[Checked],
+        distribution: Any,
+        target: Any,
+    ) -> PlannedRule:
+        """The check *plain*, with the column *generates* names planned, or the refusal it earns.
+
+        A contract's check and a FLUX-side one generate by the same rules (EXPR-SPEC-2 section 6),
+        each part of the text read on the side *plain* comes from (:meth:`_part`).
+        """
+        form = plain.form
+        own = plain.origin == ORIGIN_BUNDLE  # a FLUX-side rule's settings are in its own entry
         if generates is None:
             if distribution is not None or target is not None:
                 raise Expr2Error(
                     FLX_6202,
-                    f"{where} is a check no FLUX setting names a column for, so it generates "
-                    "nothing, and a FLUX setting declares a distribution or a target for it",
+                    f"{where} is a check "
+                    + ("with no 'generates'" if own else "no FLUX setting names a column for")
+                    + ", so it generates nothing, and "
+                    + ("its entry" if own else "a FLUX setting")
+                    + " declares a distribution or a target for it",
                 )
             return plain
         column = nfc(generates)
         if column not in self.columns:
             raise Expr2Error(
                 FLX_6113,
-                f"{where}: the FLUX setting generates {column!r}, which is not a column "
-                f"of {self.expose_id}",
+                f"{where}: {'its entry' if own else 'the FLUX setting'} generates {column!r}, "
+                f"which is not a column of {self.expose_id}",
             )
         if form == FORM_OTHER:
             raise Expr2Error(
@@ -2545,11 +2588,18 @@ class _Reader:
         if distribution is not None:
             raise Expr2Error(
                 FLX_6202,
-                f"{where} is a difference form, and a FLUX setting declares a distribution, "
-                "which draws a bounds form",
+                f"{where} is a difference form, and {'its entry' if own else 'a FLUX setting'} "
+                "declares a distribution, which draws a bounds form",
             )
         rule = self._difference_rule(checked, plain, where, column, when)
-        return replace(rule, target=self._target(plain.id, band, target))
+        return replace(rule, target=self._target(plain.id, plain.band, target))
+
+    def _part(self, node: Node, plain: PlannedRule) -> Checked:
+        """*node*, a part of the text of *plain*, checked as a value on the side the rule is read on."""
+        text = unparse(
+            node, flux_side=plain.origin == ORIGIN_BUNDLE, columns=frozenset(self.columns)
+        )
+        return check(_parsed_as(text, plain), self.model, self.expose_id, position=VALUE)
 
     def _bounds_fit(self, leaves: Sequence[Compare], column: str, when: Optional[Checked]) -> bool:
         for leaf in leaves:
@@ -2604,26 +2654,21 @@ class _Reader:
                 f"{where}: {column!r} is {column_type.declared!r}, and a bounds form generates "
                 "a number (an integer, or a decimal at its declared scale), a date or a timestamp",
             )
-        relative = self._relative(where, column, column_type, distribution)
+        relative = self._relative(where, column, column_type, distribution, plain)
         own: Set[str] = set()
         paths: Set[Tuple[str, ...]] = set()
         bounds: List[Tuple[str, str]] = []
         for leaf in leaves:
             column_first = _is_column(leaf.left, column)
             other = leaf.right if column_first else leaf.left
-            value = check(
-                parse(_canonical_of(other, self.model, self.expose_id), side=Side.CORE),
-                self.model,
-                self.expose_id,
-                position=VALUE,
-            )
-            read_own, read_paths, beyond = _split_reads(value)
+            value = self._part(other, plain)
+            read_own, read_paths, beyond = _generating_reads(value)
             if beyond:
                 raise self._from_another_row(where, column)
             own.update(read_own)
             paths.update(read_paths)
             bounds.append((leaf.op if column_first else _MIRROR[leaf.op], value.canonical))
-        when_own, when_paths, when_beyond = _split_reads(when)
+        when_own, when_paths, when_beyond = _generating_reads(when)
         if when_beyond:
             raise self._from_another_row(where, column)
         if relative is not None:
@@ -2637,13 +2682,9 @@ class _Reader:
                 "form that reads the row's own columns. Kernel 0.2.0 generates one that reads "
                 "through a link",
             )
-        return PlannedRule(
-            id=plain.id,
-            form=FORM_BOUNDS,
-            text=plain.text,
+        return replace(
+            plain,
             column=column,
-            when=plain.when,
-            band=plain.band,
             reads=tuple(sorted(set(own) | set(when_own) | set(self._first_columns(link_paths)))),
             paths=link_paths,
             bounds=tuple(bounds),
@@ -2774,7 +2815,12 @@ class _Reader:
         )
 
     def _relative(
-        self, where: str, column: str, column_type: ColumnType, setting: Any
+        self,
+        where: str,
+        column: str,
+        column_type: ColumnType,
+        setting: Any,
+        plain: PlannedRule,
     ) -> Optional[Tuple[RelativeSetting, Tuple[str, ...], Tuple[Tuple[str, ...], ...]]]:
         """A bounds form's ``distribution`` setting, read against its contract (EXPR-SPEC-2 section 6).
 
@@ -2790,7 +2836,7 @@ class _Reader:
         text = setting["of"]
         if not isinstance(text, str) or not text:
             raise Expr2Error(FLX_6202, f"{where}: the distribution's `of` is a text")
-        parsed = parse(text, side=Side.CORE)
+        parsed = _parsed_as(text, plain)
         form, parent = _relative_form(parsed.tree, column)
         if form is None or parent is None:
             raise Expr2Error(
@@ -2811,13 +2857,8 @@ class _Reader:
                 f"{where}: the distribution's `of` reads {column!r} in the parent value `p`",
             )
         of = check(parsed, self.model, self.expose_id, position=VALUE)
-        value = check(
-            parse(_canonical_of(parent, self.model, self.expose_id), side=Side.CORE),
-            self.model,
-            self.expose_id,
-            position=VALUE,
-        )
-        own, paths, beyond = _split_reads(value)
+        value = self._part(parent, plain)
+        own, paths, beyond = _generating_reads(value)
         if beyond:
             raise Expr2Error(
                 FLX_6202,
@@ -2840,21 +2881,11 @@ class _Reader:
                 f"{where}: {column!r} is not exactly one argument of its date difference",
             )
         x_node = second if first_is else first
-        k = check(
-            parse(_canonical_of(k_node, self.model, self.expose_id), side=Side.CORE),
-            self.model,
-            self.expose_id,
-            position=VALUE,
-        )
-        x = check(
-            parse(_canonical_of(x_node, self.model, self.expose_id), side=Side.CORE),
-            self.model,
-            self.expose_id,
-            position=VALUE,
-        )
-        k_own, k_paths, k_beyond = _split_reads(k)
-        x_own, x_paths, x_beyond = _split_reads(x)
-        when_own, when_paths, when_beyond = _split_reads(when)
+        k = self._part(k_node, plain)
+        x = self._part(x_node, plain)
+        k_own, k_paths, k_beyond = _generating_reads(k)
+        x_own, x_paths, x_beyond = _generating_reads(x)
+        when_own, when_paths, when_beyond = _generating_reads(when)
         for name, reads in (("value side", k_own + x_own), ("when", when_own)):
             if column in reads:
                 raise Expr2Error(
@@ -2881,13 +2912,9 @@ class _Reader:
                 "reads through a link",
             )
         # DAYS_BETWEEN(x, c) = (c - x).days = k, so c = x + k; DAYS_BETWEEN(c, x) = k gives c = x - k.
-        return PlannedRule(
-            id=plain.id,
-            form="check-difference-days",
-            text=plain.text,
+        return replace(
+            plain,
             column=column,
-            when=plain.when,
-            band=plain.band,
             k=k.canonical,
             x=x.canonical,
             sign=1 if second_is else -1,
@@ -3209,6 +3236,7 @@ def plan_rules(
     history_emits: Collection[str] = (),
     history_targets: bool = False,
     lone_asof: Optional[Sequence[AsOfEntry]] = None,
+    shared_counts: bool = False,
 ) -> Optional[RulePlan]:
     """Read the rules of one emitted expose and decide what they generate, or refuse.
 
@@ -3255,7 +3283,8 @@ def plan_rules(
     refuses them (``FLX-3105``), and a ``date`` that a rule reading through the same link sets is
     ``FLX-6208``. *history_emits* is the exposes the Simulation declares a history for, which a path
     may cross: what it reads there is checked when the plans are related. *history_targets* lets a
-    rule set a column the emit's history sets, for a recorded plan that does. *lone_asof* is the
+    rule set a column the emit's history sets, and *shared_counts* lets an invariant and a FLUX-side
+    rule whose rows a run counts have one id, each for a recorded plan that does. *lone_asof* is the
     entries of *asof* an emit with no rule keeps, for the rules of other emits that read through
     them (:attr:`RulePlan.only_dates`): every one unless the caller names fewer, and none for a
     recorded plan that read none of them. An emit left with none has no plan.
@@ -3294,6 +3323,8 @@ def plan_rules(
     rules = tuple(reader.rule(invariant) for invariant in invariants) + tuple(
         reader.flux_rule(flux_entry) for flux_entry in entries
     )
+    if not shared_counts:
+        _refuse_shared_counts(rules, f"{prefix}emit {target!r}")
     copy_rules: Tuple[PlannedRule, ...] = ()
     pick_copies: Tuple[PickCopy, ...] = ()
     if shared_declared:
@@ -4182,9 +4213,9 @@ def declared_not_generated(
     Under kernel 0.2.0 (*counter_based*) with *copies*, in an emit generated from
     statistics (*has_fidelity*), they are copied, and only what a copy cannot set stays listed:
     a column that is a key or a foreign key (*related*, as :func:`plan_rules` takes it). A
-    ``check`` is generated only through a FLUX ``generates`` setting
-    (a difference over days), so a contract ``check`` with none, and a FLUX-side
-    ``check``, determine no column and are not enforced on the rows. Each is listed
+    ``check`` generates only where a ``generates`` names its column, the FLUX setting of a
+    contract's or a FLUX-side one's own, so a ``check`` with none determines no column and is
+    not enforced on the rows. Each is listed
     once, in a fixed order. A declaration this version refuses (``FLX-6210`` and its
     kin) is not listed: ``plan`` raised before this is read. With *enforced_checks* (an expose whose
     values a generator plugin makes) a check is not listed: the engine holds the plugin's values to it.
@@ -4237,7 +4268,7 @@ def declared_not_generated(
             )
         for flux_entry in entries:
             flux_rule = check_flux_side_rule(flux_entry, model, target)
-            if flux_rule.derive is None:
+            if flux_rule.derive is None and "generates" not in flux_entry:
                 found.append(
                     _check_not_generated(
                         target,
@@ -4273,6 +4304,25 @@ def _flux_entries(flux_rules: Any, where: str) -> List[Mapping[str, Any]]:
     if entries:
         check_rule_ids([entry.get("id") for entry in entries], where=f"{where} rules")
     return entries
+
+
+def _refuse_shared_counts(rules: Sequence[PlannedRule], where: str) -> None:
+    """Refuse two rules of one id whose rows a run counts, an invariant and a FLUX-side rule (``FLX-6201``).
+
+    A run counts by rule id what each covered row came to, so the two would share one count, in the
+    receipt and in the evidence. Two rules of one side cannot share an id (:func:`check_rule_ids`).
+    A recorded plan that holds such a pair runs as it was made. An emit whose rules hold a window is
+    made whole and counts nothing (:func:`_refuse_shares_on_windows`), so there is no count to share.
+    """
+    if any(rule.windowed for rule in rules):
+        return
+    counted = [rule.id for rule in rules if rule.counted]
+    for rule_id in sorted({found for found in counted if counted.count(found) > 1}):
+        raise Expr2Error(
+            FLX_6201,
+            f"{where}: an invariant of the contract and a FLUX-side rule both have the id "
+            f"{rule_id!r}, and a run counts the rows of each by its id; change one of the two ids",
+        )
 
 
 def _refuse_undeliverable(
