@@ -514,6 +514,7 @@ def _decide_emit(
         )
 
     from flux_engine.concordance.compiler import compile_fidelity
+    from flux_engine.concordance.linked import link_groupings
     from flux_engine.concordance.predicate import expose_from_contract
     from flux_engine.stages._scorecard import contract_shape, min_credibility
 
@@ -567,6 +568,7 @@ def _decide_emit(
             expose_id=expose_id,
             compiled=compiled,
             contract=contract_shape(contract_document, expose_id),
+            links=link_groupings(contract_document, expose_id, compiled.block, expose.column_names),
         )
         if pinned is not None
         else None
