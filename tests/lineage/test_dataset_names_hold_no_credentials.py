@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Callable, Dict
+from urllib.parse import quote
 
 import pytest
 
@@ -29,6 +30,7 @@ from flux_engine.api.lineage import DatasetRef, LineageEvent, LineageEventType
 from flux_engine.lineage.emitter import (
     dataset_for_expose,
     dataset_ref_for_binding,
+    holds_credential,
     render_run_event,
 )
 from tests.cpu_time import least_cpu_seconds
@@ -423,6 +425,7 @@ _SHORT, _LONG, _LIMIT = 12_500, 100_000, 16
         pytest.param("1", id="digits"),
         pytest.param("a_", id="letters and underscores"),
         pytest.param("a-", id="letters and hyphens"),
+        pytest.param("%20", id="encoded spaces"),
     ],
 )
 def test_the_time_to_name_a_long_location_grows_in_proportion_to_its_length(unit: str) -> None:
@@ -432,3 +435,73 @@ def test_the_time_to_name_a_long_location_grows_in_proportion_to_its_length(unit
     assert long < _LIMIT * max(short, 0.001), (short, long)
     # A backstop that does not depend on the first reading: the scan from every character took 25 s and more.
     assert long < 20.0, long
+
+
+def _encoded(text: str, times: int = 1) -> str:
+    for _ in range(times):
+        text = quote(text, safe="/")
+    return text
+
+
+LOGIN = f"librarian:{SECRET}@db.library.test"
+
+
+@pytest.mark.parametrize("times", [1, 2, 4, 5, 9])
+@pytest.mark.parametrize(
+    "location",
+    [
+        "/data/{}/loans",
+        "./{}/loans",
+        "{}",
+        "C:/data/{}/loans",
+        "s3://library-loans/{}/loans",
+        "https://files.library.test/2026/{}",
+    ],
+)
+@pytest.mark.parametrize("held", [LOGIN, f"password={SECRET}", f";token={SECRET}", GITLAB_TOKEN])
+def test_an_encoded_credential_names_the_expose_as_a_written_one_does(
+    location: str, held: str, times: int
+) -> None:
+    ref = _named(location.format(_encoded(held, times)))
+    if held == GITLAB_TOKEN:  # nothing in it is encoded, so it is read as written
+        assert _encoded(held, times) == held
+    assert ref == DatasetRef(namespace="flux", name="loans")
+    assert SECRET not in _event_text(ref)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "/data/spring%20loans/2026",
+        "/data/share%25/loans",
+        "library%2Floans",
+        "/data/date_key%3D20260101/loans",
+        "s3://library-loans/b%C3%BCcher/2026",
+        "s3://library-loans/date_key%3D20260101/loans",
+        "/data/100%/loans",
+        "/data/%zz/loans",
+        "/data/a%252Fb/loans",
+    ],
+)
+def test_an_encoded_location_without_a_credential_keeps_its_name(location: str) -> None:
+    as_written = dataset_for_expose(_contract({"uri": location}), "loans", with_credentials=True)
+    assert _named(location) == as_written
+    assert not holds_credential(as_written.name)
+
+
+@pytest.mark.parametrize("location", ["/data/desk%40north/loans", "s3://loans/desk%40north/2026"])
+def test_an_encoded_at_sign_counts_as_a_written_one(location: str) -> None:
+    """A folder name with an ``@`` cannot be told from a login, encoded or not."""
+    fallback = DatasetRef(namespace="flux", name="loans")
+    assert _named(location) == _named(location.replace("%40", "@")) == fallback
+
+
+def test_the_record_of_an_earlier_plan_is_named_without_the_decoding() -> None:
+    for location in (f"/data/{_encoded(LOGIN)}/loans", f"s3://loans/{_encoded(LOGIN)}/2026"):
+        contract = _contract({"uri": location})
+        earlier = dataset_for_expose(contract, "loans", decoded=False)
+        assert earlier == dataset_for_expose(contract, "loans", with_credentials=True)
+        assert holds_credential(earlier.name)
+    # What the earlier rule found itself is still left out.
+    pair = _contract({"uri": f"https://files.library.test/loans%3Bpassword%3D{SECRET}"})
+    assert dataset_for_expose(pair, "loans", decoded=False) == dataset_for_expose(pair, "loans")

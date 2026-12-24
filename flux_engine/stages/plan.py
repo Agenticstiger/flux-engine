@@ -262,7 +262,7 @@ def _shortfall_entry(
 
 
 def column_provenance_text(
-    result: "_pipeline.PipelineResult", *, with_credentials: bool = False
+    result: "_pipeline.PipelineResult", *, with_credentials: bool = False, decoded: bool = True
 ) -> str:
     """The exact text of ``column-provenance.json`` for *result*.
 
@@ -271,7 +271,8 @@ def column_provenance_text(
     plan's digest was taken over, by construction and not by two builders
     agreeing. It is a function of the bundle's declarations and nothing else.
     *with_credentials* names each dataset as a plan without ``lineageNames``
-    was made (:data:`LINEAGE_NAMES_PLAN_KEY`).
+    was made, and a *decoded* of ``False`` as one that names
+    ``"withoutCredentials"`` was (:data:`LINEAGE_NAMES_PLAN_KEY`).
     """
     return render_document(
         build_provenance_document(
@@ -283,6 +284,7 @@ def column_provenance_text(
                         outcome.resolved.contract_document,
                         outcome.resolved.expose_id,
                         with_credentials=with_credentials,
+                        decoded=decoded,
                     ),
                 )
                 for outcome in result.emits
@@ -549,17 +551,25 @@ def _linked_row_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
 #: (:func:`flux_engine.stages.apply.plan_lineage_names`).
 LINEAGE_NAMES_PLAN_KEY = "lineageNames"
 LINEAGE_NAMES_WITHOUT_CREDENTIALS = "withoutCredentials"
+#: The value of a plan with a dataset named by its expose's id for what only the percent-decoded location
+#: shows, a credential or an ``@`` that may end one, and the rule of the value above does not find.
+#: Its record is made with the decoding, and that of a plan with the value above without it.
+LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS = "withoutEncodedCredentials"
 
 
 def _lineage_name_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     """``lineageNames``, only for a plan whose provenance record names a dataset without a credential."""
+    named: Dict[str, Any] = {}
     for outcome in result.emits:
         if outcome.coverage is None:
             continue
         expose = (outcome.resolved.contract_document, outcome.resolved.expose_id)
-        if dataset_for_expose(*expose) != dataset_for_expose(*expose, with_credentials=True):
-            return {LINEAGE_NAMES_PLAN_KEY: LINEAGE_NAMES_WITHOUT_CREDENTIALS}
-    return {}
+        dataset = dataset_for_expose(*expose)
+        if dataset != dataset_for_expose(*expose, decoded=False):
+            return {LINEAGE_NAMES_PLAN_KEY: LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS}
+        if dataset != dataset_for_expose(*expose, with_credentials=True):
+            named = {LINEAGE_NAMES_PLAN_KEY: LINEAGE_NAMES_WITHOUT_CREDENTIALS}
+    return named
 
 
 def _end_share_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:

@@ -113,6 +113,7 @@ from flux_engine.stages.plan import (
     END_SHARE_PLAN_KEY,
     LINEAGE_NAMES_PLAN_KEY,
     LINEAGE_NAMES_WITHOUT_CREDENTIALS,
+    LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS,
     LINKED_ROWS_NAMED,
     LINKED_ROWS_PLAN_KEY,
     MAX_ROWS_PLAN_KEY,
@@ -527,19 +528,20 @@ def plan_linked_rows(plan_document: Mapping[str, Any]) -> bool:
     )
 
 
-def plan_lineage_names(plan_document: Mapping[str, Any]) -> bool:
-    """Whether a recorded plan names its datasets without their credentials, or the refusal (``FLX-2102``).
+def plan_lineage_names(plan_document: Mapping[str, Any]) -> Optional[str]:
+    """How a recorded plan names its datasets without their credentials, or the refusal (``FLX-2102``).
 
     A plan with ``lineageNames`` says ``"withoutCredentials"``: ``column-provenance.json`` names each
-    dataset without the user information or credential its binding location carries. A plan
+    dataset without the user information or credential its binding location carries, or
+    ``"withoutEncodedCredentials"`` when one shows only in the percent-decoded location. A plan
     without it binds no such location, or was made by an engine that named each dataset as its
     location is written; its record is rebuilt that way, so it keeps its bytes. The run's lineage
     events never carry the credential. Any other value is refused as ``historyEndShare`` is.
     """
-    return _marker_named(
+    return _marker_value(
         plan_document,
         LINEAGE_NAMES_PLAN_KEY,
-        LINEAGE_NAMES_WITHOUT_CREDENTIALS,
+        (LINEAGE_NAMES_WITHOUT_CREDENTIALS, LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS),
         "names each dataset as its binding location is written",
     )
 
@@ -1308,8 +1310,11 @@ def _apply(
     if shares is not None:
         return _write_share(layout, plan_document, result, shares)
 
+    names = plan_lineage_names(plan_document)
     provenance_text = column_provenance_text(
-        result, with_credentials=not plan_lineage_names(plan_document)
+        result,
+        with_credentials=names is None,
+        decoded=names == LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS,
     )
     unnamed = _record_the_plan_does_not_name(layout, plan_document, provenance_text)
     if unnamed is not None:

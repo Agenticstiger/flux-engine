@@ -144,3 +144,56 @@ def test_a_plan_with_a_lineage_names_value_this_engine_does_not_know_is_refused(
     moved = plan_naming(state, layout, KEY, "tomorrow")
     with pytest.raises(FluxError, match=f"FLX-2102.*{KEY}"):
         load_recorded_plan(moved)
+
+
+ENCODED = f"/fleet/depot-manager%3A{SECRET}%40db.fleet.test/depot"
+OTHER = "vehicle_version"
+
+
+def _bound_twice(tmp_path: Path) -> Path:
+    """The fleet bundle with a written credential in one location and an encoded one in another."""
+    target = _bound(tmp_path)
+    contract = yaml.safe_load((target / CONTRACT).read_text("utf-8"))
+    expose(contract, OTHER)["binding"]["location"] = {"uri": ENCODED}
+    repin(target, contract)
+    return target
+
+
+def test_a_credential_only_the_decoded_location_shows_is_kept_out_and_named_in_the_plan(
+    tmp_path: Path,
+) -> None:
+    target, state = _bound(tmp_path, ENCODED), tmp_path / "state"
+    layout = run_bundle(target, state)
+    assert load_recorded_plan(layout)[KEY] == "withoutEncodedCredentials"
+    assert _depot_dataset(layout) == {"namespace": "flux", "name": DEPOT}
+    for path in (layout.lineage_path, layout.column_provenance_path):
+        assert SECRET not in path.read_text("utf-8")
+    _replays_its_own_bytes(target, state, layout)
+
+
+@pytest.mark.parametrize("value", [None, "withoutCredentials"])
+def test_a_plan_recorded_before_the_decoding_replays_its_own_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    """With no key, and with the earlier value, the record is rebuilt without the decoding."""
+    target = _bound(tmp_path, ENCODED) if value is None else _bound_twice(tmp_path)
+    state = tmp_path / "state"
+    named = plan_module.dataset_for_expose
+
+    def as_before(contract: Mapping[str, Any], expose_id: str, **options: Any) -> Any:
+        return named(contract, expose_id, **{**options, "decoded": False})
+
+    with monkeypatch.context() as patched:
+        patched.setattr(plan_module, "dataset_for_expose", as_before)
+        layout = run_bundle(target, state)
+    assert load_recorded_plan(layout).get(KEY) == value
+    assert SECRET in layout.column_provenance_path.read_text("utf-8")
+    _replays_its_own_bytes(target, state, layout)
+
+
+def test_a_plan_with_both_kinds_names_the_later_value(tmp_path: Path) -> None:
+    target, state = _bound_twice(tmp_path), tmp_path / "state"
+    layout = run_bundle(target, state)
+    assert load_recorded_plan(layout)[KEY] == "withoutEncodedCredentials"
+    assert SECRET not in layout.column_provenance_path.read_text("utf-8")
+    _replays_its_own_bytes(target, state, layout)
