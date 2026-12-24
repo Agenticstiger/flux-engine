@@ -155,7 +155,9 @@ socket in version 1.
 - **Written and read owner-only.** Both files are written through a temporary name, set to `0600` on its descriptor
   before `os.replace`, and read without following a link. The writer refuses a request in a file that is not a regular
   file, is larger than 4 KiB, has more than one name, is not owned by the user running the process or grants any
-  group or other permission; it logs the refusal by name and runs on. The trusted owner is that user
+  group or other permission; it logs the refusal by name and runs on. A file that is replaced between its open and
+  its check has no name left: it is opened again by name and judged from the start, five times at most and without a
+  wait, and then refused as replaced. The trusted owner is that user
   (`os.geteuid()`), never whoever owns the directory: a requester, the writer's channel and a resume refuse a clone
   directory another user owns or one that grants a group or other write permission, and a clone directory is made
   `0700`. A `--to FILE` target must likewise be a regular file with one name, owned by that user, with no group or

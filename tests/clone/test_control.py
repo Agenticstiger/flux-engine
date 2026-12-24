@@ -899,6 +899,159 @@ def test_a_control_file_with_two_names_is_refused_by_name(
     assert "more-than-one-name" in caplog.text
 
 
+# -- a file that is replaced while it is being read ---------------------------------------------------
+
+
+def _after_each_open(
+    monkeypatch: pytest.MonkeyPatch, path: Path, act: Callable[[int], None]
+) -> List[int]:
+    """Run *act* right after each read-only open of *path*, before the reader checks what it opened.
+
+    *act* is given how many opens there were; the list returned holds one entry for each.
+    """
+    opens: List[int] = []
+    real = os.open
+
+    def opened(name: Any, flags: int, *rest: Any, **options: Any) -> int:
+        descriptor = real(name, flags, *rest, **options)
+        if Path(name) == path and not flags & os.O_WRONLY:
+            opens.append(descriptor)
+            act(len(opens))
+        return descriptor
+
+    monkeypatch.setattr(os, "open", opened)
+    return opens
+
+
+@posix_only
+@pytest.mark.unit
+@pytest.mark.parametrize("replacements", [1, 4])
+def test_a_file_replaced_between_its_open_and_its_check_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacements: int
+) -> None:
+    path = tmp_path / "live.json"
+    control_mod._write_owner_only(path, b"0")
+
+    def replace(count: int) -> None:
+        if count <= replacements:
+            control_mod._write_owner_only(path, str(count).encode())
+
+    opens = _after_each_open(monkeypatch, path, replace)
+    assert control_mod._read_owned(path, os.geteuid()) == str(replacements).encode()
+    assert len(opens) == replacements + 1
+
+
+@posix_only
+@pytest.mark.unit
+def test_a_file_replaced_at_every_open_is_refused_as_replaced_after_five(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "live.json"
+    control_mod._write_owner_only(path, b"0")
+    opens = _after_each_open(
+        monkeypatch, path, lambda count: control_mod._write_owner_only(path, b"1")
+    )
+    with pytest.raises(ControlRefused, match="live.json was replaced each time") as refused:
+        control_mod._read_owned(path, os.geteuid())
+    assert refused.value.name == "replaced"
+    assert len(opens) == 5
+
+
+@posix_only
+@pytest.mark.unit
+def test_a_replacement_is_judged_by_every_check_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the first open passed says nothing of the file that took its name."""
+    path = tmp_path / "live.json"
+
+    def loosened() -> None:
+        path.chmod(0o644)
+
+    def linked() -> None:
+        os.link(path, tmp_path / "second")
+
+    def grown() -> None:
+        control_mod._write_owner_only(path, b"x" * (control_mod.MAX_BYTES + 1))
+
+    def symlinked() -> None:
+        path.unlink()
+        path.symlink_to(tmp_path / "elsewhere")
+
+    def piped() -> None:
+        path.unlink()
+        os.mkfifo(path, 0o600)
+
+    for spoil, name in (
+        (loosened, "group-or-other-permission"),
+        (linked, "more-than-one-name"),
+        (grown, "too-large"),
+        (symlinked, "link"),
+        (piped, "not-a-regular-file"),
+    ):
+        path.unlink(missing_ok=True)
+        control_mod._write_owner_only(path, b"0")
+
+        def replace(count: int, spoil: Callable[[], None] = spoil) -> None:
+            if count == 1:
+                control_mod._write_owner_only(path, b"1")
+                spoil()
+
+        with monkeypatch.context() as patched:
+            opens = _after_each_open(patched, path, replace)
+            with pytest.raises(ControlRefused) as refused:
+                control_mod._read_owned(path, os.geteuid())
+        assert refused.value.name == name
+        # A link is refused by the open itself, so the second open is not counted.
+        assert len(opens) == (1 if name == "link" else 2)
+
+
+@posix_only
+@pytest.mark.unit
+def test_a_file_with_two_names_is_refused_at_the_first_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "live.json"
+    control_mod._write_owner_only(path, b"0")
+    os.link(path, tmp_path / "second")
+    opens = _after_each_open(monkeypatch, path, lambda count: None)
+    with pytest.raises(ControlRefused) as refused:
+        control_mod._read_owned(path, os.geteuid())
+    assert refused.value.name == "more-than-one-name"
+    assert len(opens) == 1
+
+
+@posix_only
+@pytest.mark.unit
+def test_a_file_that_is_gone_is_none_also_when_it_goes_while_it_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "live.json"
+    assert control_mod._read_owned(path, os.geteuid()) is None
+    control_mod._write_owner_only(path, b"0")
+    _after_each_open(monkeypatch, path, lambda count: path.unlink())
+    assert control_mod._read_owned(path, os.geteuid()) is None
+
+
+@posix_only
+def test_a_paused_clone_is_paused_to_a_reader_that_meets_a_replacement(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start(recorded, tmp_path, "c", tick_ms=TICK_MS, ticks=1)
+    clone = tmp_path / "c"
+    paused = LiveRecord(1, "cli", "paused", "x60", "0.000", 0, WRITER, os.getpid()).to_bytes()
+    with CloneDirectory.open(clone, writer=True):
+        control_mod._write_owner_only(clone / "live.json", paused)
+
+        def replace(count: int) -> None:
+            if count == 1:
+                control_mod._write_owner_only(clone / "live.json", paused)
+
+        opens = _after_each_open(monkeypatch, clone / "live.json", replace)
+        assert liveness(clone) == "paused"
+        assert len(opens) == 2
+
+
 # -- a live file is closed in what it may say ----------------------------------------------------------
 
 
