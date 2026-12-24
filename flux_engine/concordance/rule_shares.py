@@ -39,7 +39,7 @@ with no child.
 A rule that has a ``band`` (``mustBe``, ``mustBeLessThan`` and the rest, with ``unit`` of ``rows``
 or ``percent``) states how many violating rows it allows; :func:`within_band` reads the share
 against it. A rule with no band that the engine enforces holds on every row. A rule it does not
-enforce (a contract ``check`` with no ``generates`` setting, a FLUX-side ``check``) is reported
+enforce (a ``check`` of either side that no ``generates`` names a column for) is reported
 and never fails a run on its own: it is a fact about the data, not a promise of the generator.
 
 Nothing here quotes a row or a value: the result is counts.
@@ -1036,16 +1036,26 @@ def _score_bundle_rules(scoring: _Scoring) -> None:
     model, rows, target, links = scoring.model, scoring.rows, scoring.target, scoring.links
     for flux_entry in _flux_rules(scoring.source.extension):
         flux_rule = check_flux_side_rule(flux_entry, model, target)
+        band = _declared_band(flux_entry, f"rule {flux_rule.id!r}")
         if flux_rule.derive is None:
+            generated = "generates" in flux_entry
             holds = _check_share(flux_rule.value, flux_rule.when, rows, target)
-            scoring.add(flux_rule.id, FORM_CHECK, ORIGIN_BUNDLE, holds, False)
+            # A check that generates nothing is reported and promises nothing, its band included.
+            scoring.add(
+                flux_rule.id,
+                FORM_CHECK,
+                ORIGIN_BUNDLE,
+                holds,
+                generated,
+                band if generated else None,
+            )
         else:
             column = nfc(flux_rule.derive)
             value, when = flux_rule.value, flux_rule.when
             _note(scoring.copied, links, column, value, when, scoring.conditions.get(column, ()))
             reach = _sentinel_path(links, column, value, when)
             scoring.add_derive(
-                flux_rule.id, ORIGIN_BUNDLE, column, flux_rule.value, flux_rule.when, reach
+                flux_rule.id, ORIGIN_BUNDLE, column, flux_rule.value, flux_rule.when, reach, band
             )
 
 

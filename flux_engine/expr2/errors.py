@@ -185,7 +185,11 @@ FLX_6201 = register(
     "a rule has no id, a repeated id, or an id that is not an identifier",
     "Every rule and dependency has an `id` of ASCII letters, digits and "
     "underscores, starting with a letter. A contract's ids are unique within "
-    "that contract, and a bundle's FLUX-side ids are unique within the bundle.",
+    "that contract, and a bundle's FLUX-side ids are unique within the bundle. "
+    "An invariant and a FLUX-side rule of one expose may share an id, but not "
+    "where a run counts the rows of both by it: a bounds form that generates its "
+    "column, or a rule generated at a target share of violating rows. Change one "
+    "of the two ids: the FLUX-side one, which moves no contract digest.",
 )
 FLX_6202 = register(
     "FLX-6202",
@@ -270,7 +274,8 @@ FLX_6210 = register(
     "FLUX generates a `derive` with `expr` that reads the row's own columns, a `check` "
     "of difference form over days that the Simulation names a column for, and a one-way "
     "`dependency` whose band is zero violations or an upper bound (its violating rows are its "
-    "`to` columns' own NULLs). On kernel 0.2.0 it also generates a `derive` with `expr`, and a "
+    "`to` columns' own NULLs). A FLUX-side `check` whose `generates` names a column generates as a "
+    "contract's does. On kernel 0.2.0 it also generates a `derive` with `expr`, and a "
     "difference form over days, that read a column of the row a relationship reaches (one hop "
     "in a contract, a chain of to-one relationships in a FLUX-side rule), and a FLUX-side "
     "`derive` whose value holds a window over the row's siblings, and a contract `derive` with "
@@ -288,8 +293,8 @@ FLX_6210 = register(
     "month or year difference, a rule that reads another row (previous, children, and any "
     "rule over a relationship, a window, a bounds form or a percent band that needs "
     "violations on kernel 0.1.0 included), a cycle among the exposes that rules read through, a path into an expose the "
-    "Simulation does not generate from statistics, a FLUX-side check with a generates "
-    "setting, a percent band on a dependency, a summary or a window, a bounds form or a "
+    "Simulation does not generate from statistics, a check that generates and holds a window "
+    "over siblings, a percent band on a dependency, a summary or a window, a bounds form or a "
     "target over a column drawn from a rate family, a copula, an exact allocation or given "
     "another, a key or foreign key (a dependency may "
     "set a single foreign key), a relationship's "

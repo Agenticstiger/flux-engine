@@ -12,8 +12,8 @@ What is pinned:
 * **One order.** Contract and FLUX-side rules are set in one order, and a cycle across them is
   ``FLX-6208``.
 * **One source.** A column a contract rule determines is ``FLX-6203`` for a FLUX-side rule.
-* **Refusals.** Languages, ids and texts keep their codes; a FLUX-side rule that reads beyond its
-  row, or a FLUX-side ``check`` that would generate, is ``FLX-6210``.
+* **Refusals.** Languages, ids and texts keep their codes; a FLUX-side ``derive`` that reads beyond
+  its row is ``FLX-6210``. A ``check`` that generates is in ``test_flux_side_checks``.
 * **The plan.** Coverage names ``bundle.rules.<ids>``, the plan records origin and language, and a
   plan with no FLUX-side rule keeps its document and digest.
 """

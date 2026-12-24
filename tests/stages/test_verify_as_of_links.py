@@ -233,6 +233,33 @@ def test_a_run_whose_dates_lie_in_the_first_version_and_not_in_the_valid_one_fai
     assert not list(out.glob("*.tgz"))
 
 
+def test_a_check_no_row_can_hold_for_fails_where_the_link_reaches_no_version(
+    tmp_path: Path,
+) -> None:
+    """Every date the payment draws lies inside the check's bounds, wherever the subscription starts."""
+    latest = "ADD_DAYS(invoice.subscription.valid_from, 5000)"
+    rule = {
+        "id": "booked_in_time",
+        "language": "flux-expr/3",
+        "check": f"booked_on >= DATE '2000-01-01' AND booked_on <= {latest}",
+        "generates": "booked_on",
+    }
+
+    def edit(namespace: Dict[str, Any]) -> None:
+        namespace["emits"]["payment"]["rules"] = [rule]
+        namespace["emits"]["invoice"]["fidelity"]["columns"]["invoice_date"] = WIDE
+        namespace["history"][0]["versions"] = {"bins": ["1", "2"], "binWeights": ["1"]}
+
+    layout, code, counted = _verified(
+        tmp_path, _bundle(tmp_path, edit), "payment", "booked_in_time"
+    )
+    without = sum(read.valid is None for read in _reads(layout, "payment", "booked_on"))
+    counts = json.loads(layout.receipt_path.read_text("utf-8"))["emits"]["payment"]["rules"]
+    assert 0 < without < ROWS and counts["booked_in_time"]["infeasible"] == without
+    assert counted == (ROWS - without, ROWS, False)
+    assert code == 1
+
+
 def test_a_line_that_covers_no_row_is_not_scored(tmp_path: Path) -> None:
     """Every invoice is dated before any subscription starts: nothing is compared, so nothing is met."""
 

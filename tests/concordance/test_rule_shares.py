@@ -277,6 +277,30 @@ def test_the_bundle_s_own_rules_are_checked_too() -> None:
     assert found["twice"].holds == Holds(1, 2) and found["twice"].enforced
 
 
+def test_a_bundle_rule_that_generates_is_held_to_its_band() -> None:
+    check = {"id": "mine", "language": "flux-expr/3", "check": "a >= EXTRACT(DAY FROM d)"}
+    derive = {
+        "id": "twice",
+        "language": "flux-expr/3",
+        "derive": "b",
+        "expr": "a * 2 + EXTRACT(DAY FROM d) - 1",
+    }
+    band = {"mustBeLessOrEqualTo": 50, "unit": "percent"}
+    rows = [_row(1, 2, d="2026-03-01"), _row(0, 5, d="2025-03-01")]
+
+    def found(rule: Dict[str, Any]) -> Any:
+        return _shares([], rows, extension={"rules": [rule]})[rule["id"]]
+
+    for rule in ({**check, "generates": "a"}, derive):
+        assert found(rule).holds == Holds(1, 2) and found(rule).enforced
+        assert found(rule).met is False
+        assert found({**rule, **band}).met is True
+        assert found({**rule, **band, "mustBeLessOrEqualTo": 49}).met is False
+    # A check that names no column promises nothing, whatever its band says.
+    for rule in (check, {**check, **band}):
+        assert not found(rule).enforced and found(rule).met is None
+
+
 def test_the_rows_a_rule_reads_are_the_exposes_its_text_names() -> None:
     assert tables_needed(_contract([{"id": "pos", "check": "a >= 0"}]), "t") == {"t"}
 

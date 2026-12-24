@@ -298,6 +298,20 @@ class FluxSideRule:
     when: Optional[Checked]
 
 
+def _draws_by_extension(entry: Mapping[str, Any], language: str) -> bool:
+    """Whether the ``of`` of the entry's ``distribution`` uses an extension of the FLUX side.
+
+    Only this question is answered here: the rest of a ``distribution`` belongs to the planner.
+    """
+    try:
+        of = entry["distribution"]["of"]
+    except (KeyError, TypeError):  # none, or a malformed one the planner refuses
+        return False
+    if not isinstance(of, str) or not of:
+        return False
+    return uses_extension(parse(of, side=Side.FLUX, language=language).tree)
+
+
 def check_flux_side_rule(entry: Mapping[str, Any], model: Model, expose: str) -> FluxSideRule:
     """Check one FLUX-side rule entry's language and texts.
 
@@ -335,7 +349,7 @@ def check_flux_side_rule(entry: Mapping[str, Any], model: Model, expose: str) ->
             position=PREDICATE,
         )
     texts: Tuple[Node, ...] = (value.parsed.tree,) + (() if when is None else (when.parsed.tree,))
-    if not any(uses_extension(tree) for tree in texts):
+    if not any(uses_extension(tree) for tree in texts) and not _draws_by_extension(entry, language):
         raise Expr2Error(
             FLX_6209,
             f"{where} uses none of the {'seven' if language == LANGUAGES[1] else 'four'} "
