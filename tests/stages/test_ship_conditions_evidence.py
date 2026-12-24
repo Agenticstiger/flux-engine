@@ -36,8 +36,9 @@ ship_module = importlib.import_module("flux_engine.stages.ship")
 
 #: The SHA-256 of ``EVIDENCE.md`` for ``telco-fidelity-small``, shipped at a fixed instant with a
 #: fixed signing key. Re-pinned where an unpinned run now carries the scorecard formed against its
-#: declarations (a scorecard section, a changed Population sentence and a note on what it compares).
-NO_CONDITIONS_SHA256 = "ca40db3e623bac3ff1bb05cef0f0426cf606015998cbefd9e260476a2e8b2074"
+#: declarations (a scorecard section, a changed Population sentence and a note on what it compares), and
+#: where two sentences no longer say that no data was read: this run is checked against records.
+NO_CONDITIONS_SHA256 = "5daedb46715734b6eab1b20a95bf1dcfb2dcd9cfce5e03139551d157291a3a23"
 _KEY = bytes(range(64, 96))
 
 

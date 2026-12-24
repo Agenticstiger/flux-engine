@@ -84,7 +84,7 @@ Run grade: **P0 (assumed)**.
 
 Patterns: **P0 assumed**, no profile was pinned and every parameter is declared by hand; **P1 checked**, a profile of aggregates under the profiler's output checks, with no formal guarantee; **P3 differentially private marginals**, a profile that states one release under differential privacy and holds only noisy statistics; **P4 differentially private model**, a model from a generator plugin whose bundle declares the account of its training; **P5 learned model, no privacy account**, a model from a generator plugin with no such account, the weakest pattern. P2 is not assigned, and the numbers are stable. The grade is the weakest of the pinned profile's and every declared generator plugin's, and is one grade for the run; a grade for each column is a later refinement.
 
-Declared hand-written: no profile was pinned, so the engine read no data; it cannot confirm that no data shaped the numbers a person typed. No privacy guarantee is stated.
+Declared hand-written: no profile was pinned, so the engine generated the rows without reading any data; it cannot confirm that no data shaped the numbers a person typed. A check against records or their counts, where one was asked for (`--committed-slice`, `--boundary-state`), read them and changed no row. No privacy guarantee is stated.
 
 | Expose | Column | Sensitivity | Minimum | Met |
 |---|---|---|---|---|
