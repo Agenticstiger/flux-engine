@@ -26,9 +26,11 @@ from flux_engine.author import bundle as authoring
 from flux_engine.cli._init import run_init
 from flux_engine.stages.apply import apply
 from flux_engine.stages.plan import plan
+from flux_engine.stages.verify import verify
 
 from . import test_association_init as clubs
 from . import test_history_date_pairs as passes
+from . import test_history_given_by_version as moods
 from . import test_init_keeps_other_histories as others
 from .test_asof_init import contract_with_invoice, profile_with_invoice
 from .test_init_history_file import HISTORY_FILE
@@ -122,9 +124,21 @@ def _unused(result: Any, ending: str = EXPRESSION) -> str:
     return str(state["note"])
 
 
-def _runs(tmp_path: Path) -> None:
+def _runs(tmp_path: Path) -> Any:
     applied = apply(tmp_path / "bundle", state_dir=tmp_path / "state", profile=tmp_path / "p.json")
     assert applied.success, applied.stderr
+    return applied
+
+
+def _holds(tmp_path: Path) -> None:
+    """``fluxsim verify`` passes the run: its rows hold the contract's rules."""
+    checked = verify(
+        tmp_path / "bundle",
+        run_id=str(_runs(tmp_path).artifacts["run_id"]),
+        state_dir=tmp_path / "state",
+        profile=tmp_path / "p.json",
+    )
+    assert checked.exit_code == 0, checked.stderr
 
 
 # -- the garden: one draw, and two ----------------------------------------------------------------
@@ -244,6 +258,7 @@ def test_the_draw_gives_way_and_the_history_stays(
     assert [entry["emit"] for entry in namespace["asOf"]] == ["invoice"]
     assert _drawn(tmp_path) == []
     assert "FLX-3403" in _unused(result)
+    assert "Rows can then break rule 'bound'" in _unused(result)
     _runs(tmp_path)
 
 
@@ -274,8 +289,12 @@ def test_a_draw_and_one_of_two_histories_go_and_the_other_history_stays(
     assert state == "unused" and others.SEAT in note and "paid_on" not in note
 
 
-def test_a_draw_gives_way_before_a_date_within_its_parents_lifetime(tmp_path: Path) -> None:
-    """A date a rule draws differs between the versions of an entity, and a visit's date reads that lifetime."""
+def test_a_date_within_its_parents_lifetime_gives_way_before_a_draw(tmp_path: Path) -> None:
+    """A date a rule draws differs between the versions of an entity, and a visit's date reads that lifetime.
+
+    Without the draw the run breaks the contract's rule; without the visit's date it only leaves a
+    statistic unused.
+    """
     mark = "        - { name: renewed_on, type: DATE, required: false }\n"
     rule = _check("enrolled_on >= member.joined_on")
     contract = passes.BY_PASS.replace(mark, f"{mark}      invariants:\n{rule}\n", 1)
@@ -283,14 +302,46 @@ def test_a_draw_gives_way_before_a_date_within_its_parents_lifetime(tmp_path: Pa
     entry = _days("enrolled_on", "joined_on", "member", "tier_version", "gym_member", "member_id")
     result = _init(tmp_path, contract, _joined(passes._by_pass(), entry))
     assert result.exit_code == 0, result.stderr
-    within = [
-        (each["emit"], each["relationship"], each["date"])
-        for each in _namespace(tmp_path)["within"]
-    ]
-    assert within == [("visit", "tier", "visited_on")]
+    assert _drawn(tmp_path) == [("tier_version", "enrolled_on")]
+    assert not _namespace(tmp_path).get("within")
+    notes = [str(each.get("note")) for each in result.artifacts["ledger"]["statistics"]]
+    assert any("no asOf entry says which version a row reads" in note for note in notes), notes
+    _holds(tmp_path)
+
+
+def test_a_date_that_gave_way_comes_back_when_its_draw_is_held_back(tmp_path: Path) -> None:
+    """A rule of the visits reads the date a rule of the passes draws, so the plan refuses that draw too."""
+    contract = yaml.safe_load(passes.BY_PASS)
+    by_id = {each["exposeId"]: each["contract"] for each in contract["exposes"]}
+    by_id["tier_version"]["invariants"] = yaml.safe_load(_check("enrolled_on >= member.joined_on"))
+    by_id["visit"]["invariants"] = yaml.safe_load(
+        _check("visited_on >= tier.enrolled_on", "after_pass")
+    )
+    entry = _days("enrolled_on", "joined_on", "member", "tier_version", "gym_member", "member_id")
+    result = _init(tmp_path, contract, _joined(passes._by_pass(), entry))
+    assert result.exit_code == 0, result.stderr
     assert _drawn(tmp_path) == []
-    assert "in which a rule draws column 'enrolled_on'" in _unused(result)
+    assert "'after_pass'" in _unused(result) and "break rule 'bound'" in _unused(result)
+    assert [each["date"] for each in _namespace(tmp_path)["within"]] == ["visited_on"]
     _planned(tmp_path)
+
+
+def test_a_column_given_a_version_gives_way_before_a_draw(tmp_path: Path) -> None:
+    """A grade set from the date a rule draws differs between versions, so no mood is drawn given it."""
+    contract = yaml.safe_load(moods._contract("enrolled_on"))
+    (versions,) = [each for each in contract["exposes"] if each["exposeId"] == "tier_version"]
+    rule = _check("enrolled_on >= member.joined_on")
+    versions["contract"]["invariants"] += yaml.safe_load(rule)
+    profile = moods._profile()
+    for each in profile["relationships"]:
+        each.pop("dates", None)
+    entry = _days("enrolled_on", "joined_on", "member", "tier_version", "gym_member", "member_id")
+    result = _init(tmp_path, contract, _joined(profile, entry))
+    assert result.exit_code == 0, result.stderr
+    assert _drawn(tmp_path) == [("tier_version", "enrolled_on")]
+    visit = _namespace(tmp_path)["emits"]["visit"]
+    assert "given" not in visit["fidelity"]["columns"]["mood"]
+    _holds(tmp_path)
 
 
 def _billed_after_opening() -> Tuple[Dict[str, Any], Dict[str, Any]]:

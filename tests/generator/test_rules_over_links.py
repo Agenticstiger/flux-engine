@@ -265,6 +265,35 @@ def _parents(world: Mapping[str, List[Dict[str, Any]]]) -> Dict[str, Dict[str, A
     return {row["a_id"]: row for row in world["account"]}
 
 
+def test_what_several_checks_read_through_a_link_comes_in_declared_order() -> None:
+    tier = "account.a_tier = 'gold' OR account.a_channel = 'web'"
+    checks = [
+        {"id": "note_of_region", "check": "i_note = 'a' OR account.a_region = 'north'"},
+        {"id": "own_row", "check": "i_duration >= 0 OR i_note = 'b'"},
+        {"id": "tier_or_channel", "check": tier},
+        {
+            "id": "when_scored",
+            "check": "i_note = 'a' OR i_note = 'b'",
+            "when": "account.a_score > 1",
+        },
+    ]
+    contract = chain_contract([checks[0], *COPIES, *checks[1:]])
+    plan = plans_of(contract)["invoice"]
+    assert plan.rules is not None
+    assert [rule.id for rule in plan.rules.checks()] == [rule["id"] for rule in checks]
+
+    found = [
+        (rule.id, start, path, column) for rule, start, path, column in plan.rules.other_reads()
+    ]
+
+    assert found == [
+        ("note_of_region", "invoice", ("account",), "a_region"),
+        ("tier_or_channel", "invoice", ("account",), "a_channel"),
+        ("tier_or_channel", "invoice", ("account",), "a_tier"),
+        ("when_scored", "invoice", ("account",), "a_score"),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # One hop: a copy of the parent's final value
 # ---------------------------------------------------------------------------

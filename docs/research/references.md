@@ -609,7 +609,7 @@ Cited in: [ADR 0010](../adr/0010-faster-generation-through-a-second-kernel.md) (
 
 ### bond2015
 
-Bond, S., Brandt, M. and de Wolf, P. (2015). Guidelines for the checking of output based on microdata research. Data without Boundaries (DwB), work package 11. [cros.ec.europa.eu/system/files/2024-02/Output-checking-gu...](https://cros.ec.europa.eu/system/files/2024-02/Output-checking-guidelines.pdf); read 2026-12-18
+Bond, S., Brandt, M. and de Wolf, P. (2015). Guidelines for the checking of output based on microdata research. Data without Boundaries (DwB), work package 11. [web.archive.org/web/20260305084523/https://cros.ec.europa...](https://web.archive.org/web/20260305084523/https://cros.ec.europa.eu/system/files/2024-02/Output-checking-guidelines.pdf); read 2026-12-24
 
 Cited in: [ADR 0011](../adr/0011-rows-follow-their-key-entity-and-parent.md) (compares), [ADR 0012](../adr/0012-a-quantile-is-published-as-the-bin-that-holds-it.md) (adopts).
 

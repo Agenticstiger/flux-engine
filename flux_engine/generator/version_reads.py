@@ -18,6 +18,7 @@ history (``parent.lifetime``), and the column of a linked row that a column is d
 
 from __future__ import annotations
 
+from collections import deque
 from typing import (
     TYPE_CHECKING,
     Collection,
@@ -153,18 +154,54 @@ class _Versions:
         if largest_count(pick.entities, plan.rows, pick.entry.versions) <= 1:
             return frozenset(item.column.name for item in plan.columns)
         held = set(readable_without_asof(plan, self._keys))
-        ruled = set() if plan.rules is None else set(plan.rules.determined)
-        grew = True
-        while grew:
-            grew = False
-            for column in sorted(ruled - held):
-                if _set_alike(plan, column, held):
-                    held.add(column)
-                    grew = True
+        if plan.rules is None:
+            return frozenset(held)
+        index = _index(plan.rules)
+        ruled = plan.rules.determined
+        waiting = deque(sorted(ruled - held))
+        queued = set(waiting)
+        while waiting:
+            column = waiting.popleft()
+            queued.remove(column)
+            if not _set_alike(plan, column, held, index):
+                continue
+            held.add(column)
+            # one more column is alike: only a column whose rules read it can follow now
+            for reader in index.readers.get(column, ()):
+                if reader in ruled and reader not in held and reader not in queued:
+                    waiting.append(reader)
+                    queued.add(reader)
         return frozenset(held)
 
 
-def _set_alike(plan: "GeneratorPlan", column: str, held: Set[str]) -> bool:
+class _Index(NamedTuple):
+    """An emit's rules, read once for the comparison of its versions."""
+
+    #: The rules that determine each column, in the order :meth:`RulePlan.rules_of` gives them.
+    rules_of: Mapping[str, Sequence[PlannedRule]]
+    covers_every_row: FrozenSet[str]
+    #: The column that dates a read through each relationship with an as-of entry.
+    dated: Mapping[str, str]
+    #: The columns whose rules read each column, an as-of date among what a rule reads.
+    readers: Mapping[str, Collection[str]]
+
+
+def _index(rules: RulePlan) -> _Index:
+    dated: Dict[str, str] = {}
+    for entry in rules.asof:
+        dated.setdefault(entry.relationship, entry.date)
+    rules_of: Dict[str, List[PlannedRule]] = {}
+    readers: Dict[str, Dict[str, None]] = {}
+    for rule in rules.rules:
+        dates = [dated[path[0]] for path in rule.paths if path[0] in dated]
+        for column in dict.fromkeys(rule.determines):
+            rules_of.setdefault(column, []).append(rule)
+            for read in (*rule.reads, *rule.from_columns, *dates):
+                readers.setdefault(read, {})[column] = None
+    return _Index(rules_of, rules.covers_every_row, dated, readers)
+
+
+def _set_alike(plan: "GeneratorPlan", column: str, held: Set[str], index: _Index) -> bool:
     """Whether the rules that set *column* give it one value on every version, *held* being alike.
 
     A row no rule covers takes a draw of its own, and so does a NULL and a share that breaks a rule, so
@@ -173,21 +210,22 @@ def _set_alike(plan: "GeneratorPlan", column: str, held: Set[str]) -> bool:
     """
     rules = plan.rules
     assert rules is not None
-    found = [rule for rule in rules.rules_of(column) if not _keeps_the_first(plan, rule)]
+    every = index.rules_of.get(column, ())
+    found = [rule for rule in every if not _keeps_the_first(plan, rule)]
     if any(rule.target is not None or not set(rule.reads) <= held for rule in found):
         return False
     if any(rule.form == FORM_DEPENDENCY for rule in found):
         return all(rule.null_rows is None for rule in found) and all(
             name in held and _never_null(plan, name) for rule in found for name in rule.from_columns
         )
-    if column not in rules.covers_every_row:
+    if column not in index.covers_every_row:
         return False
     # a rule that reads a linked row keeps the NULLs the column's own draw made (EXPR-SPEC-2 section 9)
     if plan.column_plan(column).statistics.null_fraction is not None and any(
-        rule.paths for rule in rules.rules_of(column)
+        rule.paths for rule in every
     ):
         return False
-    return all(_derived_alike(rule, rules, held) for rule in found)
+    return all(_derived_alike(rule, rules, held, index) for rule in found)
 
 
 def _keeps_the_first(plan: "GeneratorPlan", rule: PlannedRule) -> bool:
@@ -212,14 +250,15 @@ def _never_null(plan: "GeneratorPlan", column: str) -> bool:
     )
 
 
-def _derived_alike(rule: PlannedRule, rules: RulePlan, held: Set[str]) -> bool:
+def _derived_alike(rule: PlannedRule, rules: RulePlan, held: Set[str], index: _Index) -> bool:
     """Whether a rule that covers every row reads no more than what every version holds."""
     if rule.form != FORM_DERIVE or rule.summary is not None or rule.windowed:
         return False
     if rule.previous and rules.carried_from(rule) is None:
         return False
     # the key of a path's first link is among the reads; an as-of date decides the row beside it
-    return all(rules.asof_date(path[0]) in (None, *held) for path in rule.paths)
+    dates = (index.dated.get(path[0]) for path in rule.paths)
+    return all(date is None or date in held for date in dates)
 
 
 def _lifetime_read(rule: PlannedRule) -> Tuple[str, ...]:

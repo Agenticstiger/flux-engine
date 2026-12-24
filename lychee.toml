@@ -25,4 +25,7 @@ exclude = [
   # Placeholders in examples.
   '^https?://(localhost|127\.0\.0\.1)([:/]|$)',
   '^https?://([a-z0-9-]+\.)*example\.(com|org)([:/]|$)',
+  # A DOI is read from Crossref or DataCite by `scripts/research_refs.py --online`, in the same workflow, with its
+  # title, first author and year. The publisher's page behind it refuses a checker, or is away, from day to day.
+  '^https://doi\.org/',
 ]

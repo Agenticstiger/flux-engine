@@ -514,7 +514,10 @@ def _expression_draw(
         return "the bundle already holds a setting that generates this column, and it is kept"
     context.plan.candidates.append((tokens, column))
     if tokens in context.held_back:
-        return context.held_back[tokens]
+        return (
+            f"{context.held_back[tokens]}. Rows can then break rule {rule!r}, unless another statistic or "
+            "a `derive` keeps them to it, and `fluxsim verify` fails a run in which more do than it allows"
+        )
     if key in context.claimed:
         return f"another statistic already sets the draw of column {column!r}"
     context.claimed.add(key)

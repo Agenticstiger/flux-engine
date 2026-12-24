@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.20.x | yes |
-| 0.19.x and earlier | no |
+| 0.21.x | yes |
+| 0.20.x and earlier | no |
 
 Before 1.0, only the latest minor release gets fixes.
 
