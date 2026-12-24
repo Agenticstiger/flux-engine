@@ -88,7 +88,8 @@ reproducible: not checked | validity: not asserted
   integrity vehicle_version.depot -> depot: found 200 of 200 (100.00%); unique 50 of 50 (100.00%); non-null 200 of 200 (100.00%)
   integrity service_visit.vehicle -> vehicle_version: found 600 of 600 (100.00%); non-null 600 of 600 (100.00%)
   integrity vehicle_change.vehicle -> vehicle_version: found 200 of 200 (100.00%); non-null 200 of 200 (100.00%)
-  integrity vehicle_month.vehicle -> vehicle_version: found {periods} of {periods} (100.00%); non-null {periods} of {periods} (100.00%)"""
+  integrity vehicle_month.vehicle -> vehicle_version: found {periods} of {periods} (100.00%); non-null {periods} of {periods} (100.00%)
+  integrity keys: 5 of 5 unique"""
 
 
 def _visits(

@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 from typing import Any, List
 
 import pytest
 
-from flux_engine.concordance.integrity import CHECKS, link_integrity
+from flux_engine.concordance.integrity import CHECKS, KeyIntegrity, link_integrity, unique_key
 from flux_engine.seam.keys import Relationship
 from flux_engine.stages._module_checks import ModuleChecks
 
@@ -133,6 +134,54 @@ def test_a_broken_key_fails_the_run_and_names_the_relationship() -> None:
         "share": "0.5",
     }
     assert ModuleChecks(links=(_integrity([[1, 0, "a"]], [[1, 0]]),)).failures() == []
+
+
+@pytest.mark.parametrize("declared", ["INT", "STRING", "UUID"])
+def test_a_key_is_counted_over_the_rows_that_hold_one(declared: str) -> None:
+    from flux_engine.concordance.decoded import DecodedRows
+
+    values: List[Any] = [7, 8, 7, None, 9] if declared == "INT" else ["a", "b", "a", None, "c"]
+    table = DecodedRows(("pk", "pk2"), [(value, "x") for value in values])
+    types = {"pk": declared, "pk2": "STRING"}
+    one = unique_key(table, ("pk",), types)
+    assert (one.satisfied, one.total) == (3, 4) and not one.whole
+    both = unique_key(table, ("pk", "pk2"), types)
+    assert (both.satisfied, both.total) == (3, 4)
+    empty = unique_key(DecodedRows(("pk", "pk2"), []), ("pk",), types)
+    assert empty.whole and empty.total == 0
+
+
+def test_a_composite_key_repeats_only_as_a_whole() -> None:
+    from flux_engine.concordance.decoded import DecodedRows
+
+    table = DecodedRows(("a", "b"), [(1, "x"), (1, "y"), (2, "x"), (2, "x")])
+    held = unique_key(table, ("a", "b"), {"a": "INT", "b": "STRING"})
+    assert (held.satisfied, held.total) == (3, 4)
+
+
+def test_a_repeated_key_fails_the_run_and_names_the_table_and_the_columns() -> None:
+    from flux_engine.concordance.shares import Holds
+
+    good = KeyIntegrity("depot", ("depot_id",), Holds(50, 50))
+    bad = KeyIntegrity("trip", ("day", "trip_no"), Holds(3, 4))
+    checks = ModuleChecks(keys=(good, bad))
+    assert checks.failed() == [
+        ("trip", "integrity trip key (day, trip_no): unique 3 of 4 (75.00%)")
+    ]
+    assert checks.lines() == [
+        "  integrity keys: 1 of 2 unique; trip key (day, trip_no): unique 3 of 4 (75.00%)"
+    ]
+    document = checks.artifact()["integrity"]
+    assert document["ok"] is False and document["relationships"] == []
+    assert [entry["exposeId"] for entry in document["keys"]] == ["depot", "trip"]
+    assert [entry["enforced"] for entry in document["keys"]] == [True, True]
+    followed = ModuleChecks(keys=(replace(bad, unheld="nothing lays it out"),))
+    assert followed.failures() == [] and followed.artifact()["integrity"]["ok"] is True
+    assert "0 of 1 unique; trip key" in followed.lines()[0]
+    assert "(not enforced: nothing lays it out)" in followed.lines()[0]
+    whole = ModuleChecks(keys=(good,))
+    assert whole.failures() == [] and whole.artifact()["integrity"]["ok"] is True
+    assert whole.lines() == ["  integrity keys: 1 of 1 unique"]
 
 
 def test_the_decoded_columns_give_the_shares_the_row_path_gives() -> None:

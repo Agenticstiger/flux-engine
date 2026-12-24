@@ -25,6 +25,11 @@ row, as an exact fraction; it is ``None`` when none does. The definition is SDMe
 parent, used here as a pattern and not as a dependency, with the other three checks the contract's
 declarations add.
 
+A key the contract keeps unique on every row of its table (:attr:`~flux_engine.seam.keys.ExposeKeys.keys`)
+is held to that on its own too, whether or not another table points to it (:func:`unique_key`): the
+surrogate key of a table with versions, and the key of a table no relationship targets, have no
+relationship to be counted in.
+
 Nothing here quotes a key: the result is counts.
 """
 
@@ -45,12 +50,14 @@ __all__ = [
     "CHECKS",
     "CHECK_WORDING",
     "KeyColumns",
+    "KeyIntegrity",
     "LinkIntegrity",
     "ParentGroups",
     "grouped_spread",
     "key_columns",
     "link_integrity",
     "link_integrity_columns",
+    "unique_key",
 ]
 
 #: The four checks, in the order a relationship reports them.
@@ -146,6 +153,46 @@ class LinkIntegrity:
             f"{CHECK_WORDING.get(name, name)} {holds.text()}" for name, holds in self.checks
         )
         return f"{self.child}.{self.name} -> {self.parent}: {parts}"
+
+
+@dataclass(frozen=True)
+class KeyIntegrity:
+    """How far one declared key of a table is unique, over the rows whose key has no NULL.
+
+    ``unheld`` says why nothing makes the rows hold the key, and is empty for a key something does. A
+    repeat of a key nothing holds is counted and said, and is no failure.
+    """
+
+    expose_id: str
+    columns: Tuple[str, ...]
+    unique: Holds
+    unheld: str = ""
+
+    @property
+    def enforced(self) -> bool:
+        """Whether the table's rows are made to hold the key."""
+        return not self.unheld
+
+    @property
+    def broken(self) -> bool:
+        """Whether the key repeats in a table whose rows are made to hold it."""
+        return self.enforced and not self.unique.whole
+
+    def to_document(self) -> Dict[str, Any]:
+        """The key's row in a verify result."""
+        return {
+            "exposeId": self.expose_id,
+            "columns": list(self.columns),
+            "unique": self.unique.to_document(),
+            "enforced": self.enforced,
+        }
+
+    def line(self) -> str:
+        """``membership_version key (membership_version_id): unique 7000 of 7149 (97.92%)``."""
+        told = f"{self.expose_id} key ({', '.join(self.columns)}): unique {self.unique.text()}"
+        if self.enforced:
+            return told
+        return f"{told} (not enforced: {self.unheld})"
 
 
 def _positions(names: Sequence[str], columns: Sequence[str]) -> List[int]:
@@ -349,6 +396,22 @@ def _joint(columns: List["np.ndarray"]) -> "np.ndarray":
     else:
         _, inverse = np.unique(np.stack(columns, axis=1), axis=0, return_inverse=True)
     return inverse.reshape(-1).astype(np.int64)
+
+
+def unique_key(table: Any, columns: Sequence[str], types: Mapping[str, str]) -> Holds:
+    """The distinct keys *columns* make over the rows of *table* whose key has no NULL.
+
+    *table* is an emit's rows as the run's reader gives them. Columns :func:`key_columns` takes are
+    counted as codes; any other key is counted by its cells, which are one spelling for one value.
+    Raises ``KeyError`` or ``ValueError`` when the emit does not carry a column.
+    """
+    held = key_columns(table, columns, types)
+    if held is not None:
+        joint = _joint([codes[held.present] for codes in held.codes])
+        return Holds(int(np.count_nonzero(np.bincount(joint))) if joint.size else 0, joint.size)
+    cells = getattr(table, "cells", None) or (lambda name: [row[name] for row in table])
+    keys = [key for key in zip(*(cells(name) for name in columns), strict=True) if None not in key]
+    return Holds(len(set(keys)), len(keys))
 
 
 def _spread(matched: "np.ndarray", p_valid: "np.ndarray", size: int) -> Mapping[int, int]:

@@ -297,6 +297,25 @@ reads as a share under 100 %:
   integrity store_sales.item -> item: found 4000 of 4000 (100.00%); unique 200 of 200 (100.00%)
 ```
 
+Every other key the contract keeps unique is counted too, once for each table that holds it: the key of a table no
+relationship targets, a second key of one that is targeted, and the surrogate key of a table with versions. One line
+gives how many are unique, and a key that repeats is named after it and fails the run:
+
+```text
+  integrity keys: 5 of 6 unique; membership_version key (membership_version_id): unique 7000 of 7149 (97.92%)
+```
+
+A table with no `fidelity` block takes its rows from the run's moments, and nothing lays its key out: one subscriber has
+a row for each moment. The same goes for a key with a column that a history or a projection of one sets, such as a
+version's start date. A snapshot has one row for each entity, so it holds its entity's key, and not, say, an email
+address that two entities may share in its history. These keys are counted and a repeat is named with
+`(not enforced: ...)`, and it fails nothing. Any other key is enforced: in a table generated from statistics or by a
+plugin, and in one that holds the owner's published rows. The `unique` and `oneToOne` shares of a relationship are
+enforced in every table.
+
+A key that is unique only at each point in time, such as the natural key of a table with versions, is held by the lines
+of its history instead.
+
 A column a relationship's `sharedColumns` or a `sharedAttribute` copies, in a Simulation that
 declares `copies: true` under its `com.agentics.flux/1` namespace (kernel 0.2.0), is scored as a rule of
 origin `shared`, named `<relationship>.<column>` or by its attribute: its covered rows are those whose
