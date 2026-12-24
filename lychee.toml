@@ -29,8 +29,3 @@ exclude = [
   # title, first author and year. The publisher's page behind it refuses a checker, or is away, from day to day.
   '^https://doi\.org/',
 ]
-
-# Checked although an exclusion matches: the bibliography holds this one as an address, which the script does not read.
-include = [
-  '^https://doi\.org/10\.18434/mds2-3024$',
-]
