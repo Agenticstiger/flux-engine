@@ -93,6 +93,10 @@ ALLOCATION_EXACT = "exact"
 #: order after both are read onto their grids.
 DATE_EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
 
+#: The first and the last calendar day, as days since the Unix epoch.
+_FIRST_DAY = date.min.toordinal() - DATE_EPOCH_ORDINAL
+_LAST_DAY = date.max.toordinal() - DATE_EPOCH_ORDINAL
+
 FLX_3402 = register(
     "FLX-3402",
     "declared statistics do not parameterise the chosen family",
@@ -169,6 +173,25 @@ def exact_decimal(value: Any, *, what: str) -> Decimal:
     return require_number_length(number, what)
 
 
+def _whole_days(text: str, what: str) -> Decimal:
+    """A quoted DATE bound that is no calendar date: a whole number of days since 1970-01-01.
+
+    The check reads the two spellings alike (SEAM-FIDELITY-SPEC section 2). A number past the
+    calendar is refused here: ``"20260701"`` is a date without its hyphens, not that many days.
+    """
+    try:
+        days = Decimal(text.strip())
+    except InvalidOperation:
+        days = Decimal("NaN")
+    if not days.is_finite() or not _FIRST_DAY <= days <= _LAST_DAY or days != int(days):
+        raise FluxError(
+            FLX_3402,
+            f"{what}: a DATE bound is spelled YYYY-MM-DD, or as a whole number of days since "
+            "1970-01-01",
+        )
+    return days
+
+
 def domain_value(value: Any, column: CompiledColumn, *, what: str) -> Decimal:
     """Read a declared bound or bin edge onto *column*'s own grid.
 
@@ -212,7 +235,7 @@ def domain_value(value: Any, column: CompiledColumn, *, what: str) -> Decimal:
     if kind is LogicalKind.DATE:
         if isinstance(value, str):
             if DATE_PATTERN.match(value) is None:
-                raise FluxError(FLX_3402, f"{what}: a DATE bound is spelled YYYY-MM-DD")
+                return _whole_days(value, what)
             try:
                 parsed = date.fromisoformat(value)
             except ValueError as exc:

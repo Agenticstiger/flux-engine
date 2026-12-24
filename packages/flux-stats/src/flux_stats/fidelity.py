@@ -206,7 +206,7 @@ FLX_5030: ErrorCode = register(
     "set (a property name, a tolerance type, a null policy, a failure "
     "action) was given a member it does not have. A tolerance that carries "
     "sampling must be a distance tolerance and give a boolean; a column's "
-    "range must have a maximum above its minimum and bounds of one kind, "
+    "range must not have its maximum below its minimum, must have bounds of one kind, "
     "must not sit beside a support, and must not carry maxCardinality, "
     "which belongs to a support column. The block is refused before any "
     "statistic is formed.",
@@ -531,8 +531,7 @@ class DeclaredExpose:
     #: The columns that are a whole key on their own, sorted: a ``primary`` or ``unique``
     #: entity's column, the one ``toColumns`` column of a relationship that targets the expose,
     #: and the one ``fromColumns`` column of a ``one_to_one`` relationship it declares, the last
-    #: two unless the expose declares a validity window. A key's range is closed, so its
-    #: ``min`` may equal its ``max`` (SEAM-FIDELITY-SPEC section 1).
+    #: two unless the expose declares a validity window.
     key_columns: Tuple[str, ...] = ()
 
 
@@ -1472,12 +1471,11 @@ def _parse_column(
     expose_columns: Tuple[str, ...],
     declared_type: str = "",
     relationships: Sequence[str] = (),
-    key: bool = False,
 ) -> Optional[ColumnDeclaration]:
     """Parse one ``fidelity.columns`` entry, or return ``None``.
 
-    *key* says the column is a whole key on its own: its range is closed, so a ``min``
-    equal to its ``max`` is a range of one key (SEAM-FIDELITY-SPEC section 1).
+    A range is closed, so a ``min`` equal to its ``max`` is a range of one value
+    (SEAM-FIDELITY-SPEC section 1).
 
     ``None`` means "this entry declares nothing the *check* consumes" --
     the shared key set (:data:`COLUMN_KEYS`) also carries the generator's
@@ -1551,8 +1549,10 @@ def _parse_column(
                 FLX_5030,
                 f"fidelity.columns.{name}.range mixes a decimal bound with a timestamp bound",
             )
-        if upper < lower or (upper == lower and not key):
-            raise FluxError(FLX_5030, f"fidelity.columns.{name}.range is empty or inverted")
+        if upper < lower:
+            raise FluxError(
+                FLX_5030, f"fidelity.columns.{name}.range is inverted: its max lies below its min"
+            )
         if "maxCardinality" in mapping:
             raise FluxError(
                 FLX_5030, f"fidelity.columns.{name}: maxCardinality belongs to a support column"
@@ -2488,7 +2488,6 @@ def parse_fidelity_block(
         raise FluxError(FLX_5034, "fidelity.columns declares no column")
     expose_columns = tuple(nfc(name) for name in expose.column_names)
     relationships = tuple(nfc(name) for name in getattr(expose, "relationship_names", ()))
-    keys = frozenset(nfc(name) for name in getattr(expose, "key_columns", ()))
     declared_types = {
         nfc(str(name)): str(spelling)
         for name, spelling in getattr(expose, "column_types", {}).items()
@@ -2502,7 +2501,6 @@ def parse_fidelity_block(
             expose_columns,
             declared_types.get(key, ""),
             relationships,
-            key=key in keys,
         )
         # A column declared only with the generator's draw parameters is
         # legal and has nothing for the check to compare; it is simply

@@ -30,12 +30,12 @@ declare only a range, or bins with `binWeights`; a column of a several-column ke
 Rows are produced in `rowIndex` order; the number of rows is declared (`extensions["com.agentics.flux/1"].emits[<exposeId>].rows`,
 §2; default = population size when the emit is scenario-driven).
 
-**A key's range is closed.** The range of a one-column key, `range: { min, max }`, holds the grid points from `min`
-to `max` (the grid points of KERNEL-SPEC section 8.2, with both ends included), so `min == max` is a range of one key. A table whose key holds one
-key has one row: it generates that key, and every foreign key that points at it takes it. A key range with `max` below
-`min` is `FLX-5030`, and a table of more rows than its key has grid points is `FLX-3403`, as both were. This is the rule
-of a key's range. The range of any other column keeps its rule: `max` is above `min`, and a range that is empty or
-inverted is `FLX-5030`.
+**A range is closed.** `range: { min, max }` holds the grid points from `min` to `max` (the grid points of KERNEL-SPEC
+section 8.2, with both ends included), so `min == max` is a range of one value: every row of the column holds it, and a
+one-column key holds one key. A table whose key holds one key has one row: it generates that key, and every foreign key
+that points at it takes it. A range with `max` below `min` is `FLX-5030`, and a table of more rows than its key has grid
+points is `FLX-3403`, as both were. A range of one value has no width, so no `bins` partition it. Up to flux-stats 0.21
+only a one-column key could have such a range, and that reader refuses any other with `FLX-5030`.
 
 **Two row sources, and the declaration picks.** The generator above runs for an emit whose extension block
 declares a `fidelity` block: declared statistics decide every value, and the fidelity check is specified over
@@ -457,14 +457,14 @@ range, support, levels, rate or bins (`FLX-3402`), and from the related-tables c
 of its own.
 
 **A DATE column's bounds are days.** A `range` bound or a `bins` edge of a column whose declared type is DATE is
-spelled `YYYY-MM-DD`, or as a whole number of days since 1970-01-01 (the two spell the same bound: `2026-01-01`
-is `20454`). Every bound of the column is in days: its range, its bins, a mean's absolute tolerance and the
-statistics formed over it, and a value is read as the day it names. Any other string is `FLX-5030`; a value
-that is no calendar date, or lies outside the range, is `FLX-5005`. A DATE column whose bounds are RFC 3339
-instants reads them as it did before days were a spelling: as a timestamp column in milliseconds, so a block a
-profiler declared with instants reads, and profiles, as before. A TIMESTAMP column's bounds are still RFC 3339
-instants or decimals (milliseconds). A profile holds a DATE
-column as a timestamp in milliseconds; PROFILE-SPEC §7 says how the check reads one.
+spelled `YYYY-MM-DD`, or as a whole number of days since 1970-01-01 (the two spell the same bound: `2026-01-01` is
+`20454`, quoted or not; a quoted number past the calendar, such as `"20260101"`, is `FLX-3402`). Every bound of the
+column is in days: its range, its bins, a mean's absolute tolerance and the statistics formed over it, and a value is
+read as the day it names. Any other string is `FLX-5030`; a value that is no calendar date, or lies outside the range,
+is `FLX-5005`. A DATE column whose bounds are RFC 3339 instants reads them as it did before days were a spelling: as a
+timestamp column in milliseconds, so a block a profiler declared with instants reads, and profiles, as before. A
+TIMESTAMP column's bounds are still RFC 3339 instants or decimals (milliseconds). A profile holds a DATE column as a
+timestamp in milliseconds; PROFILE-SPEC §7 says how the check reads one.
 
 **A `quantile` may carry `bins`.** They follow a `marginalHistogram`'s rules: strictly increasing, partitioning
 the declared range, on the grid. A quantile with bins is formed and compared by `quantile/2` (ADR 0012), which

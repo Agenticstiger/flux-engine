@@ -156,8 +156,8 @@ def _scale_column(
 
     A scaled table keeps at least one row, so a scale that cuts a range to its low end or below
     leaves the range of one value, declared alone, since bins are strictly increasing and one
-    value has no width to bin. Only a whole key's range may be one value (its range is closed,
-    SEAM-FIDELITY-SPEC section 1): :func:`_scaled_columns` refuses any other column so cut.
+    value has no width to bin. :func:`_scaled_columns` takes that of a whole key alone and refuses
+    any other column so cut.
     A decimal range of one value grows by whole steps of its grid, as an integer one does.
     """
     kind = logical.kind

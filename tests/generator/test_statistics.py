@@ -169,6 +169,10 @@ def test_a_date_bound_is_read_as_days_since_the_epoch() -> None:
         ("TIMESTAMP", ["2026-07-01T00:00:00Z"]),
         ("TIMESTAMP", True),
         ("DATE", "20260701"),
+        ("DATE", "20000.5"),
+        ("DATE", "NaN"),
+        ("DATE", "1e999999"),
+        ("DATE", "soon"),
         ("DATE", "2026-02-30"),
         ("DATE", ["2026-07-01"]),
         ("DATE", True),
@@ -553,6 +557,11 @@ def test_a_date_bound_may_also_be_integer_days_since_the_epoch() -> None:
     column = _column("DATE", "d")
     assert domain_value(0, column, what="d") == Decimal(0)
     assert domain_value(20_000, column, what="d") == Decimal(20_000)
+
+
+@pytest.mark.parametrize("text", ["20000", " 20000 ", "20000.0", "2024-10-04"])
+def test_a_quoted_day_number_reads_as_the_check_reads_it(text: str) -> None:
+    assert domain_value(text, _column("DATE", "d"), what="d") == Decimal(20_000)
 
 
 def test_the_document_carries_the_declarations_the_shipped_example_omits() -> None:
