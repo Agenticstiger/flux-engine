@@ -270,7 +270,9 @@ leaves every entity one version, none ends.
   version's key, the parent's key, a validity column, the activation, a tracked column or the end column) and
   that no rule sets takes, on every version, the value its own cell draws on the entity's first version row.
   The later rows' cells are never drawn. A foreign key other than the parent's is picked on the first version
-  row and carried too. A carried column drawn `given` a tracked column is `FLX-3403`, since its value would have
+  row and carried too. So a primary or `unique` column that is a foreign key as well is `FLX-3403`, where an entity
+  can have more than one version: its versions would share the key. A recorded plan runs as it was made. A carried
+  column drawn `given` a tracked column is `FLX-3403`, since its value would have
   to change with a column that changes.
 - **No exact allocation.** A column of a history's emit under `allocation: exact` is `FLX-3403`, since its values
   follow the entity, not the row.
@@ -310,7 +312,12 @@ or TIMESTAMP column of `emit`. Anything else is `FLX-3403`.
   through the link, is `FLX-3403` at plan time, since a row that finds no version would write NULL there;
   unless the history has no `end` and the declared range of `date` starts at or after `until`, so that every
   row finds a version.
-- **Without an entry**, a path into a history's emit may read the entity's carried columns, its key and its
+- **By the version's own key.** A relationship whose `toColumns` hold the primary key of the history's emit, or another
+  column laid out as a key over its rows, or the natural entity with the validity start, names one version. A column that
+  versions share does not, though the contract calls it `unique`: the natural entity's, a carried foreign key, a validity
+  column. A path through it may read any column of that version, and it takes
+  no entry: an `asOf` entry is for the entity's key.
+- **Without an entry**, a path by the entity's key into a history's emit may read the entity's carried columns, its key and its
   activation, which are the same on every version. A tracked column, a validity column or a column a rule sets
   stays `FLX-6106`, and the message names `asOf`, also for a `check` that sets no column: the run draws nothing from
   it, but `verify` counts it on the written rows and holds the run to its band. So is a `within` entry whose lifetime can differ between the

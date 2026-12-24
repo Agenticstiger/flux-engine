@@ -34,6 +34,7 @@ from flux_engine.sinks._kafka_shape import ShapeSettings, stream_shapes
 from flux_engine.sinks.kafka import KafkaSettings, settings_fingerprint
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.run import run
+from tests.stages.test_unnamed_version_run import _unrefused
 
 from ._kafka_fakes import FakeBroker, FakeClock, Stored
 from .test_kafka_sink import (
@@ -392,7 +393,10 @@ def test_a_snapshot_without_its_entitys_column_is_told_so_and_not_to_pick_a_key(
 
 
 def _with_a_card(root: Path) -> Kept:
-    """The devices run with one card per device: a unique foreign key each version carries over."""
+    """The devices run with one card per device: a unique foreign key each version carries over.
+
+    ``plan`` refuses such a history (``FLX-3403``), so the run is one recorded before it did.
+    """
     bundle = root / "bundle"
     shutil.copytree(DEVICES, bundle)
     contract = yaml.safe_load((bundle / "devices.fluid.yml").read_text(encoding="utf-8"))
@@ -441,7 +445,9 @@ def _with_a_card(root: Path) -> Kept:
         emits[name]["fidelity"]["columns"]["card_id"] = ids
     for name, document in (("devices.fluid.yml", contract), ("simulation.flux.yml", simulation)):
         (bundle / name).write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
-    result = run(bundle, state_dir=root / "state", profile=PROFILE)
+    with pytest.MonkeyPatch.context() as patched:
+        _unrefused(patched)
+        result = run(bundle, state_dir=root / "state", profile=PROFILE)
     assert result.success, result.stderr
     return Kept(bundle, RunLayout.for_state_dir(root / "state", result.artifacts["plan"]["run_id"]))
 

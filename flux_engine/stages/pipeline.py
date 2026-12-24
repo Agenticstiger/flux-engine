@@ -2114,7 +2114,8 @@ class PlanEra:
     own key, which a new plan refuses (``FLX-3403``, ADR 0027, the amendments of 2026-12-22 and
     2026-12-23).
     *unnamed_versions* is true for every recorded plan: a path in it may cross a history without
-    saying which version it reads, which a new plan refuses (``FLX-6106``, ADR 0017 section 8).
+    saying which version it reads, which a new plan refuses (``FLX-6106``, ADR 0017 section 8), and the
+    versions of an entity in it may share a key that is a foreign key too (``FLX-3403``, section 6).
     *linked_rows* is false for a plan without ``linkedRows`` (ADR 0017, the amendment of
     2026-12-23): the ``asOf`` entry of an emit with no rule of its own dates nothing, and a read
     through its link reaches the version the key picked, as it was made; and a version's read through

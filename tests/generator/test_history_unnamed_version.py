@@ -29,6 +29,7 @@ from flux_engine.seam.history import Histogram, HistoryEntry, HistoryTracked
 from flux_engine.seam.links import LinkEntry
 
 from ._history_plans import plans_of
+from .test_history_asof import rows_of
 from .test_history_layout import _column, _expose, _primary, _rel
 
 pytestmark = pytest.mark.unit
@@ -353,6 +354,32 @@ def test_a_link_by_a_column_the_versions_repeat_names_none(column: str) -> None:
     how: Dict[str, Any] = {"within": LIFE, "version_rules": [OPENS]}
     _refused(**how, key=(column,), unique=column)
     _plans(**how, key=(column,), unique=column, asof_links=None)
+
+
+TIER_START = {"id": "start", "language": "flux-expr/3", "derive": "paid_on"}
+
+
+@pytest.mark.parametrize("column", ["valid_from", "valid_to", "joined_on"])
+def test_a_rule_reads_any_column_of_the_version_its_link_names(column: str) -> None:
+    """By the entity's key a rule may not read what differs; by the version's own key it reads that version."""
+    rule = {**TIER_START, "expr": f"ADD_DAYS(tier.{column}, 0)"}
+    how: Dict[str, Any] = {"rules": [rule], "version_rules": [OPENS]}
+    for key in (("version_id",), ("sub_id", "valid_from")):
+        plans = _plans(**how, key=key)
+        versions = {tuple(row[name] for name in key): row for row in rows_of(plans, EMIT)}
+        visits = rows_of(plans, "visit")
+        named = [
+            versions[tuple(visit[name] for name in ("tier_ref", "tier_from")[: len(key)])]
+            for visit in visits
+        ]
+        assert len({version["sub_id"] for version in named}) > 1
+        for visit, version in zip(visits, named, strict=True):
+            assert visit["paid_on"] == version[column]
+    for unique in (None, "sub_id"):
+        with pytest.raises(FluxError) as caught:
+            _plans(**how, unique=unique)
+        assert caught.value.code.code == "FLX-6106"
+        assert "visit.tier" in str(caught.value) and column in str(caught.value)
 
 
 def test_an_entry_of_an_emit_with_no_rule_counts_as_declared() -> None:

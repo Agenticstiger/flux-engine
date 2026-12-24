@@ -112,11 +112,13 @@ tolerance does to `H`.
 - **Where it fails nothing.** A table with no `fidelity` block and no plugin that is no reference expose takes its rows
   from the run's moments. No key is promised there (the explanation of the seam says so), and the starter's table
   repeats a subscriber as soon as one has two moments. Nor is a key held where a history or a projection of one sets a
-  column of it. A history sets its validity dates and gives every version of an entity one natural key and one row of
-  each relationship. An `events` or `periods` entry sets the cells it projects. A snapshot copies each entity's last
-  version, so it holds the keys that include the natural entity or a key its history holds, and no other. Such keys are
-  counted, a repeat is named with `not enforced`, and the run passes. A relationship counts the key it targets, and the
-  key of a `one_to_one` child, as before: a repeat there fails the run in any table.
+  column of it. A history sets its validity dates and gives every version of an entity one natural key. It gives them
+  one row of each relationship as well, but `plan` refuses a key on such a column where an entity can have more than one
+  version (ADR 0017 section 6), so that key is held, and a run recorded before the refusal fails. An `events` or
+  `periods` entry sets the cells it projects. A snapshot copies each entity's last version, so it holds the keys that
+  include the natural entity or a key its history holds, and no other. Such keys are counted, a repeat is named with
+  `not enforced`, and the run passes. A relationship counts the key it targets, and the key of a `one_to_one` child, as
+  before: a repeat there fails the run in any table.
 - **What it does not hold.** A key that is unique only at each point in time: the natural key of a table with versions,
   and a relationship's target there. The checks of a history hold its versions apart.
 - **Output.** One line, `integrity keys: <n> of <m> unique`, with each key that repeats named after it, and

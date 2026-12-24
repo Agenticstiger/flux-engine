@@ -279,6 +279,29 @@ def test_an_asof_entry_helps_a_path_and_no_other_read(
     assert result.success is accepted, result.stderr
 
 
+def test_a_rule_over_the_versions_own_key_reads_that_version_and_verifies(tmp_path: Path) -> None:
+    """Each invoice names one version, and copies the plan the history tracks on it."""
+
+    def edit(by_id: Dict[str, Any], document: Dict[str, Any]) -> None:
+        invoice = by_id["invoice"]
+        invoice["contract"]["schema"].append(_column("subscription_sk", "INT", True))
+        (link,) = invoice["semantics"]["relationships"]
+        link["fromColumns"] = link["toColumns"] = ["subscription_sk"]
+        invoice["contract"]["invariants"] = [
+            {"id": "plan_then", "derive": "band", "expr": "subscription.plan"}
+        ]
+        columns = document["extensions"][NAMESPACE]["emits"]["invoice"]["fidelity"]["columns"]
+        columns["subscription_sk"] = {"range": {"min": "1", "max": "200"}}
+
+    made = run(_bundle(tmp_path, edit), state_dir=tmp_path / "state", verify=True)
+    assert made.success, made.stderr
+    layout = RunLayout.for_state_dir(tmp_path / "state", made.artifacts["plan"]["run_id"])
+    versions = {row["subscription_sk"]: row for row in _rows(layout, "subscription_version")}
+    invoices = _rows(layout, "invoice")
+    assert len(invoices) == ROWS
+    assert all(row["band"] == versions[row["subscription_sk"]]["plan"] for row in invoices)
+
+
 def test_what_every_version_holds_is_read_alike_and_verifies(tmp_path: Path) -> None:
     """The lifetime, the bound of the seats and the band all read cells that no version changes."""
     bundle = _bundle(tmp_path, _all(_within, _seats, _band))

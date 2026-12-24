@@ -237,20 +237,17 @@ def test_a_key_a_history_or_its_projection_sets_is_said_and_fails_nothing(tmp_pa
     assert any("vehicle_current key (vehicle_id)" in line for line in checks().failures())
 
 
-@pytest.mark.parametrize("column", ["vehicle_id", "depot_id"])
-def test_a_value_every_version_of_an_entity_has_is_no_key_of_the_versions(
-    column: str, tmp_path: Path
-) -> None:
-    """The natural key, and the parent a relationship that is not the history's picks for the entity."""
+def test_a_value_every_version_of_an_entity_has_is_no_key_of_the_versions(tmp_path: Path) -> None:
+    """The natural key; a foreign key is refused as a key, and a run that repeats one fails."""
 
     def change(_exposes: Any, namespace: Any) -> None:
         namespace["history"][0].pop("parent")
 
-    _, checks = _with_keys(tmp_path, {"vehicle_version": column}, change, depots=250)
+    _, checks = _with_keys(tmp_path, {"vehicle_version": "vehicle_id"}, change, depots=250)
     found = checks()
     assert not found.failures()
     held = _enforced(found)
-    assert not held["vehicle_version", column] and held["vehicle_version", "vehicle_sk"]
+    assert not held["vehicle_version", "vehicle_id"] and held["vehicle_version", "vehicle_sk"]
 
 
 def test_a_snapshot_holds_its_entity_whatever_else_it_relates_to_its_history(

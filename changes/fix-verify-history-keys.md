@@ -13,11 +13,12 @@
     `fluxsim clone export` copied it from the version before: make the export again.
   - any other run whose contract declares FLUID 0.7.7 and a `primary` or `unique` entity, and whose rows repeat that key
     in a table generated from statistics or by a plugin, or in a reference expose. Generation lays such a key out so
-    that none repeats, so no such run is known; the check now says so of each run.
+    that none repeats, and one form is known where it did not: a table with a `history` whose key is a foreign key too,
+    which `fluxsim plan` refuses now.
 - `verify` says how many rows repeat a key that nothing holds, with `not enforced`, and such a run passes as before.
   Those are the keys of a table with no `fidelity` block, whose rows are the run's moments, and a key with a column that
-  a history or a projection of one sets: a version's dates, the natural key and the references every version of an
-  entity shares, and the values an event or a period copies. A snapshot has one row for each entity, so it is held to
+  a history or a projection of one sets: a version's dates, the natural key every version of an entity shares, and
+  the values an event or a period copies. A snapshot has one row for each entity, so it is held to
   the keys that include the entity or a key its history holds, and to no other.
 - `fluxsim verify` prints how many of the keys are unique (`integrity keys: 6 of 6 unique`), and its JSON result lists
   them under `integrity.keys`.

@@ -309,7 +309,8 @@ A table with no `fidelity` block takes its rows from the run's moments, and noth
 a row for each moment. The same goes for a key with a column that a history or a projection of one sets, such as a
 version's start date. A snapshot has one row for each entity, so it holds its entity's key, and not, say, an email
 address that two entities may share in its history. These keys are counted and a repeat is named with
-`(not enforced: ...)`, and it fails nothing. Any other key is enforced: in a table generated from statistics or by a
+`(not enforced: ...)`, and it fails nothing. Any other key is enforced, one that is a foreign key of a table with a
+history included, since the versions of an entity must not share it: in a table generated from statistics or by a
 plugin, and in one that holds the owner's published rows. The `unique` and `oneToOne` shares of a relationship are
 enforced in every table.
 

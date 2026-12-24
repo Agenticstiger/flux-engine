@@ -679,14 +679,14 @@ FOLLOWS_A_HISTORY = "a history or a projection of one sets the key's columns"
 def _repeated_by_history(emit: Any, emits: Sequence[Any]) -> Set[str]:
     """The columns of *emit* a history or an events or periods entry sets with no regard to a key.
 
-    A history sets its validity dates, and gives every version of an entity one natural key and one row
-    of each relationship. Any other key of its emit is laid out for each version, and a tracked, an
-    activation or an end column is refused as a key. A projected cell is a value of the version.
+    A history sets its validity dates, and gives every version of an entity one natural key. Any other key
+    of its emit is laid out for each version, and a tracked, an activation or an end column is refused as a
+    key, as is a foreign key, which the versions copy, unless every entity has one version: a run recorded
+    before that refusal repeats such a key and fails. A projected cell is a value of the version.
     """
     found = set(uncut_columns(emit, emits))
     if history_entries_of(emit.extension, emit.expose_id) and emit.keys is not None:
         found |= _natural(emit)
-        found.update(name for link in emit.keys.relationships for name in link.from_columns)
     return found
 
 

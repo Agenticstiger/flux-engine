@@ -3255,6 +3255,7 @@ def relate_plans(
         )  # it reads this module
 
         refuse_unnamed_versions(linked, keys, asof_links)
+        _refuse_copied_keys(linked, keys, histories)
     if linked_rows:
         linked = _with_named_rows(linked, keys)
     _check_foreign_rules(linked, keys)
@@ -3473,6 +3474,35 @@ def readable_without_asof(plan: "_rows.GeneratorPlan", keys: ContractKeys) -> Fr
     return frozenset(held)
 
 
+def _refuse_copied_keys(
+    related: Mapping[str, "_rows.GeneratorPlan"],
+    keys: ContractKeys,
+    histories: Mapping[str, HistoryBinding],
+) -> None:
+    """Refuse (``FLX-3403``) a history whose primary or unique column is a foreign key.
+
+    The history copies a foreign key on every version of an entity (ADR 0017 section 6), so its versions
+    would share the key. A history that gives each entity one version repeats nothing.
+    """
+    for expose_id in sorted(histories):
+        plan = related[expose_id]
+        pick = history_pick_of(plan)
+        if pick is None or plan.relations is None:
+            continue
+        if largest_count(pick.entities, pick.laid_rows, pick.entry.versions) <= 1:
+            continue
+        for entity in keys.expose(expose_id).entities:
+            driver = plan.relations.driver(entity.column)
+            if entity.kind in ("primary", "unique") and isinstance(driver, ForeignKey):
+                raise _refuse(
+                    f"history ({expose_id}): the {entity.kind} entity {entity.name!r} is the column "
+                    f"{entity.column!r}, which is the foreign key of relationship "
+                    f"{driver.relationship!r} too; every version of an entity copies it, so the "
+                    f"versions would share the key. Declare the {entity.kind} entity on a column of the "
+                    "version's own that no relationship sets, and the relationship as many_to_one"
+                )
+
+
 def names_one_version(
     link: Relationship, target: "_rows.GeneratorPlan", keys: ContractKeys
 ) -> bool:
@@ -3586,7 +3616,7 @@ def _dependency_keys(plan: "_rows.GeneratorPlan") -> FrozenSet[str]:
 def _check_asof_reads(related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys) -> None:
     """Refuse what a path reads of a history's emit, and what an as-of link cannot promise (ADR 0017 section 8).
 
-    Without an as-of entry a path may read only what every version of an entity holds
+    Without an as-of entry a path by the entity's key may read only what every version of it holds
     (:func:`readable_without_asof`); a tracked column, a validity column or a column a rule sets
     is ``FLX-6106``, and the message names ``asOf``. With an entry, a required column set by a
     rule that reads through the link is ``FLX-3403``, since a row dated where its entity has no
@@ -3729,13 +3759,19 @@ def _check_path_read(
     related: Mapping[str, "_rows.GeneratorPlan"],
     keys: ContractKeys,
 ) -> None:
-    """Refuse a path that reads, without an as-of entry, a column that differs between versions."""
+    """Refuse a path that reads, without an as-of entry, a column that differs between versions.
+
+    A link by a key of one version names it, so any of its columns may be read.
+    """
     target = related.get(read_expose)
     if target is None or history_pick_of(target) is None:
         return
     source = _hop_source(expose_id, path, keys)
     holder = related[source].rules
     if holder is not None and holder.asof_date(path[-1]) is not None:
+        return
+    link = next(r for r in keys.expose(source).relationships if r.name == path[-1])
+    if names_one_version(link, target, keys):
         return
     if column not in readable_without_asof(target, keys):
         raise Expr2Error(
