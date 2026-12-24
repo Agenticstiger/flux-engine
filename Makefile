@@ -401,6 +401,13 @@ test-slow:
 test:
 	$(BIN)pytest $(OFFLINE) $(PARALLEL) $(COVERAGE)
 
+# Mirrors the `Published flux_spec` job, which checks out ../FLUX at the released tag of
+# the flux-spec floor and keeps flux-spec from PyPI.
+test-published-spec:
+	$(BIN)pytest $(OFFLINE) -m "not slow" $(PARALLEL) tests/test_flux_examples_gate.py \
+		tests/seam tests/evidence tests/stages/test_scenario_emit.py \
+		tests/stages/test_ship_fidelity_bundle.py tests/acceptance/test_public_verify.py
+
 # Mirrors the `Fast partition` job.
 #
 # The same check for the fast subset, which CI runs in SHARDS groups on most

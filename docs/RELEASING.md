@@ -350,3 +350,17 @@ The wheel is built once, so it is not claimed to be byte-reproducible.
 build, while the release build runs the setuptools in
 `.github/release/build-tools.txt`; a cross-time rebuild check would have to land
 before any claim of reproducibility.
+
+## The merge queue on `main`
+
+Every pull request reaches `main` through the queue. The ruleset `main: CI gate` requires
+three checks: `CI gate`, `Changelog fragment` and `Prose, structure, links and citation`.
+A workflow behind one of them needs a `merge_group` trigger, or the queue waits for a check
+that never reports.
+
+The ruleset `main merge queue` squashes, asks every check of the group to be green, builds
+up to 5 entries at once, merges up to 5 at a time, waits up to 5 minutes for more entries,
+and gives the checks 60 minutes.
+
+`dco.yml` and `first-run.yml` run on pull requests and are not required checks, so they
+have no `merge_group` trigger.
