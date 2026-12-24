@@ -154,8 +154,32 @@ def _authority_without_user_information(scheme: str, authority: str) -> str:
     return host
 
 
+#: How often a location is percent-decoded to read what it holds. A text encoded more often than this
+#: names no dataset.
+_DECODING_PASSES = 4
+
+
+def _decoded(text: str) -> Optional[str]:
+    """*text* percent-decoded until nothing changes, or ``None`` when it still changes after the last pass."""
+    for _ in range(_DECODING_PASSES):
+        read = unquote(text)
+        if read == text:
+            return text
+        text = read
+    return text if unquote(text) == text else None
+
+
+def _decodes_to_a_credential(text: str) -> bool:
+    """Whether *text* is percent-encoded and, decoded, holds an ``@`` or a credential, or cannot be decoded.
+
+    The rules are those for a text as it is written, so an encoded ``@`` counts as a written one does.
+    """
+    read = _decoded(text)
+    return read is None or (read != text and ("@" in read or _holds_credential(read)))
+
+
 def dataset_ref_for_binding(
-    binding_location: str, *, with_credentials: bool = False
+    binding_location: str, *, with_credentials: bool = False, decoded: bool = True
 ) -> Optional[DatasetRef]:
     """Split a FLUID binding-location URI into an OpenLineage-shaped :class:`DatasetRef`.
 
@@ -178,7 +202,8 @@ def dataset_ref_for_binding(
     in a directory name, a Snowflake stage), and a credential-named value or
     a pasted key (:func:`~flux_engine.core.credentials.credential_value`),
     such as the ``;password=`` of a SQL Server URL, in the host or path that
-    would be kept or anywhere in such a location. The check fails closed.
+    would be kept or anywhere in such a location. Each is read as it is
+    written and percent-decoded. The check fails closed.
     One shape that resembles those is named as written: a Hive-style
     partition folder named for a time or a partition whose value is a number
     or a date (``date_key=20260101``). The result is otherwise ``None``, and
@@ -186,16 +211,22 @@ def dataset_ref_for_binding(
 
     *with_credentials* gives the name an engine before this rule gave, the
     location as it is written: only to rebuild the record of a plan made then
-    (:func:`flux_engine.stages.apply.plan_lineage_names`).
+    (:func:`flux_engine.stages.apply.plan_lineage_names`). A *decoded* of
+    ``False`` is for a plan made by the engines that decoded only the host
+    and the path of a URL, and those once, to look for a credential in them.
     """
     parsed = urlsplit(binding_location)
     if parsed.scheme and parsed.netloc:
         if with_credentials:
             return _url_dataset(parsed.scheme, parsed.netloc, parsed.path)
-        return _url_dataset_without_credentials(parsed)
-    if with_credentials or not ("@" in binding_location or _holds_credential(binding_location)):
+        return _url_dataset_without_credentials(parsed, decoded)
+    if with_credentials:
         return DatasetRef(namespace="flux", name=binding_location)
-    return None
+    if "@" in binding_location or _holds_credential(binding_location):
+        return None
+    if decoded and _decodes_to_a_credential(binding_location):
+        return None
+    return DatasetRef(namespace="flux", name=binding_location)
 
 
 def _url_dataset(scheme: str, authority: str, path: str) -> DatasetRef:
@@ -203,7 +234,7 @@ def _url_dataset(scheme: str, authority: str, path: str) -> DatasetRef:
     return DatasetRef(namespace=f"{scheme}://{authority}", name=path.lstrip("/") or authority)
 
 
-def _url_dataset_without_credentials(parsed: SplitResult) -> Optional[DatasetRef]:
+def _url_dataset_without_credentials(parsed: SplitResult, decoded: bool) -> Optional[DatasetRef]:
     """The dataset of a ``scheme://authority`` location without its credentials, or ``None``."""
     # An ``@`` past the authority: a password holding ``/``, ``?`` or ``#`` ended the
     # authority before its ``@``, so the authority may hold part of the user information.
@@ -214,6 +245,8 @@ def _url_dataset_without_credentials(parsed: SplitResult) -> Optional[DatasetRef
     # percent-decoded.
     kept = (authority.rpartition("@")[2], parsed.path)
     if any(_holds_credential(part) or _holds_credential(unquote(part)) for part in kept):
+        return None
+    if decoded and any(_decodes_to_a_credential(part) for part in kept):
         return None
     return _url_dataset(parsed.scheme, authority, parsed.path)
 
@@ -250,11 +283,15 @@ def holds_credential(text: str) -> bool:
     The same check that keeps a credential out of a dataset's name, for a caller that writes such
     a name somewhere else (a Kafka sink's lineage headers) and checks it again there.
     """
-    return _holds_credential(text)
+    return _holds_credential(text) or _decodes_to_a_credential(text)
 
 
 def dataset_for_expose(
-    contract_document: Mapping[str, Any], expose_id: str, *, with_credentials: bool = False
+    contract_document: Mapping[str, Any],
+    expose_id: str,
+    *,
+    with_credentials: bool = False,
+    decoded: bool = True,
 ) -> DatasetRef:
     """The OpenLineage dataset the expose *expose_id* of a FLUID contract is written to.
 
@@ -265,7 +302,8 @@ def dataset_for_expose(
     id, so a run can still report *that* it produced something. So is one whose
     first location is a mapping or a list, whose text could hold anything, or
     is keyed by a credential's name (``password``, ``token``), which no FLUID
-    binding location declares.
+    binding location declares. *with_credentials* and *decoded* are
+    :func:`dataset_ref_for_binding`'s, for the record of an earlier plan.
     """
     for expose in contract_document.get("exposes", []):
         if expose.get("exposeId") == expose_id:
@@ -276,7 +314,9 @@ def dataset_for_expose(
                     isinstance(first, (dict, list)) or credential_key(str(key))
                 ):
                     return DatasetRef(namespace="flux", name=expose_id)
-                ref = dataset_ref_for_binding(str(first), with_credentials=with_credentials)
+                ref = dataset_ref_for_binding(
+                    str(first), with_credentials=with_credentials, decoded=decoded
+                )
                 return ref if ref is not None else DatasetRef(namespace="flux", name=expose_id)
     return DatasetRef(namespace="flux", name=expose_id)
 
