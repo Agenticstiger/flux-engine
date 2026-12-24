@@ -179,6 +179,7 @@ from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, SNAPSHOTS_KEY
 
 __all__ = [
     "clear_layouts",
+    "UnnamedVersionRead",
     "FLX_3403",
     "ChainColumn",
     "CompositeKey",
@@ -3751,6 +3752,17 @@ def _refuse_null_into_required(
         )
 
 
+class UnnamedVersionRead(Expr2Error):
+    """A rule's path that reads a column the versions of an entity differ in, with no ``asOf`` entry for the link.
+
+    ``link`` is the ``(exposeId, relationship)`` such an entry would have to name.
+    """
+
+    def __init__(self, detail: str, link: Tuple[str, str]) -> None:
+        super().__init__(FLX_6106, detail)
+        self.link = link
+
+
 def _check_path_read(
     expose_id: str,
     path: Tuple[str, ...],
@@ -3774,12 +3786,15 @@ def _check_path_read(
     if names_one_version(link, target, keys):
         return
     if column not in readable_without_asof(target, keys):
-        raise Expr2Error(
-            FLX_6106,
-            f"a rule of {expose_id!r} reads {read_expose}.{column} through "
+        rules = related[expose_id].rules
+        assert rules is not None  # the path is one of its rules'
+        raise UnnamedVersionRead(
+            f"rule {rules.link_reader(path, read_expose, column)!r} of {expose_id!r} reads "
+            f"{read_expose}.{column} through "
             f"{'.'.join(path)}, which differs from one version of an entity to the next "
             f"(a tracked column, a validity column or a column a rule sets); declare "
             f"asOf for {source}.{path[-1]} to read the version valid on a date",
+            (source, path[-1]),
         )
 
 

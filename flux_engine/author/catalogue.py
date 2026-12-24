@@ -293,6 +293,7 @@ def link_givens(
     minimum_cell: int,
     histories: AbstractSet[str] = frozenset(),
     ungiven: Mapping[Tuple[str, str], str] = MappingProxyType({}),
+    tracked: Mapping[str, AbstractSet[str]] = MappingProxyType({}),
 ) -> None:
     """Draw each column given a column of its linked row, where a grouped-by-link statistic says how.
 
@@ -300,7 +301,8 @@ def link_givens(
     A column that the grouping can be no ``given`` of keeps its draw and the statistic is passed
     over with the reason. *histories* are the tables a history is written for: their natural
     entity is laid out as a key over the entities, which no draw given another column keeps.
-    *ungiven* are the ``(exposeId, column)`` pairs that keep their draw for the reason held there.
+    *ungiven* are the ``(exposeId, column)`` pairs that keep their draw for the reason held there, and
+    *tracked* the columns a history file tracks, by its emit, which no draw is given.
     """
     tables = profile.get("tables")
     by_id = {expose.expose_id: expose for expose in exposes if expose.skipped is None}
@@ -352,6 +354,7 @@ def link_givens(
                         references,
                         reads,
                         minimum_cell,
+                        tracked,
                     )
 
 
@@ -366,6 +369,7 @@ def _one(
     references: Mapping[str, Any],
     reads: Dict[str, Set[str]],
     minimum_cell: int,
+    tracked: Mapping[str, AbstractSet[str]],
 ) -> None:
     link = statistic["groupByLink"]
     column = str(link.get("column"))
@@ -431,6 +435,13 @@ def _one(
             tokens,
             f"{printable(parent.expose_id)} reads {printable(expose.expose_id)} through its own "
             "given columns, and the rows would read each other in a cycle (FLX-3402)",
+        )
+    if column in tracked.get(parent.expose_id, frozenset()):
+        return _passed(
+            plan,
+            tokens,
+            f"the history file tracks {printable(column)} of {printable(parent.expose_id)}, which "
+            "changes between the versions of one entity, so no column is drawn given it",
         )
     levels = _parent_levels_of(parent, column, references, where)
     if isinstance(levels, str):

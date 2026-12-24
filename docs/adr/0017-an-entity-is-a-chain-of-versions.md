@@ -1421,3 +1421,25 @@ from writing a history, or a part of it. The generator is unchanged.
   `init` infers is not touched: the amendment of 2026-11-27 carries a candidate that is drawn given another column.
 - **What moves.** Bundles that plan refused, or that were written without the history, and a new bundle from a
   profile with an open bin of first starts. Every other bundle keeps its bytes, and no recorded plan moves.
+
+## Amendment of 2026-12-24: `init` writes a bundle where a history made plan refuse the first one
+
+The amendment above settled the pairs within the history's own table. Four cases were left. In each of them plan refused
+the bundle `init` wrote, or `init` left out a part of the contract. The generator is unchanged.
+
+- **A date that picks the version.** Where the contract names a table's time column, `init` dates the table's links into
+  a history by it (`asOf`, section 13). A profile can publish the days between a parent's date and the same column, and
+  `init` wrote a `within` entry too. The version waited for the date and the date for the version, so plan refused the
+  bundle as a cycle (`FLX-6208`). The `asOf` entry stays, since it says which version every rule reads, and the pair of
+  dates is unused with that reason. This holds for the `asOf` entries of a history file too.
+- **The contract's end marker.** `lifecycle.endMarker` gave way to a pair of its column: the history ended no entity on
+  the marker, as the contract asks. Now the pair gives way. The bundle is written once more with the column in no pair,
+  and where the history cannot end on it then either, the pairs come back and the bundle is the one it was. The same
+  holds beside a history file that sets no `end`. A noisy clique that holds the column still keeps it.
+- **A tracked column beyond its own table.** Beside a history file, a column of another table is no longer drawn given a
+  column the file tracks, and a noisy clique that holds a column the file tracks or ends its entities on is left out.
+  Both are done in the second pass alone, so a bundle plan takes at once is never written again.
+- **A rule that names no version.** The refusal of a rule's path that reads a differing column with no `asOf` entry
+  (`FLX-6106`) names the rule, and `init` says what the contract can name instead, for a `derive` as for a `check`.
+- **What moves.** Bundles that plan refused, and a new bundle of a contract whose end marker's column is in a pair: its
+  history now ends on the marker. Every other bundle keeps its bytes, and no recorded plan moves.

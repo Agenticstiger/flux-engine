@@ -206,7 +206,7 @@ def test_a_hand_written_bundle_that_tracks_a_column_given_another_is_still_refus
     assert caught.value.code.code == "FLX-3403"
 
 
-def test_an_end_marker_column_drawn_given_another_is_declined_and_the_bundle_validates(
+def test_an_end_marker_column_is_drawn_given_no_other_and_the_history_ends_on_it(
     tmp_path: Path,
 ) -> None:
     from .test_init_end_marker_share import MARKER, STATUS, _entry, _forge_shaped, _lifecycle
@@ -221,7 +221,9 @@ def test_an_end_marker_column_drawn_given_another_is_declined_and_the_bundle_val
     )
     result = _init(tmp_path, profile, _lifecycle(**MARKER))
     entry = _entry(tmp_path)
-    assert "end" not in entry
-    assert "tracked" not in entry
-    assert "drawn given" in result.stdout
+    assert (entry["end"]["mode"], entry["end"]["column"]) == ("finalVersion", "status")
+    # Free of its pair, the column moves between the levels an entity holds before it ends.
+    tracked = {item["column"]: item for item in entry["tracked"]}
+    assert set(tracked["status"]["transitions"]) == {"ACTIVE", "PAUSED"}
+    assert "the contract's lifecycle.endMarker" in " ".join(result.stdout.split())
     plan_written(tmp_path)

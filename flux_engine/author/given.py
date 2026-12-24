@@ -495,12 +495,14 @@ def _grouped_property(
 
 @dataclass(frozen=True)
 class SetByHistory:
-    """The columns of one emit that a history file sets, by what the file does with them."""
+    """The columns of one emit that its history sets, by what sets them and how."""
 
-    #: The columns its versions change.
+    #: The columns a history file changes from version to version.
     tracked: FrozenSet[str] = frozenset()
-    #: The columns an ended entity's last version holds the end's value of.
+    #: The columns an ended entity's last version holds the end's value of, as a history file says.
     ended: FrozenSet[str] = frozenset()
+    #: The column of the contract's ``lifecycle.endMarker``, where init ends the entities on it.
+    marker: FrozenSet[str] = frozenset()
 
     def refused(self, parent: str, child: str) -> Optional[str]:
         """Why plan refuses *child* drawn given *parent*, or ``None`` when it takes the pair.
@@ -510,6 +512,11 @@ class SetByHistory:
         follow it, since both keep their first value until the end.
         """
         for name in (child, parent):
+            if name in self.marker:
+                return (
+                    f"the history ends its entities on {printable(name)}, the contract's "
+                    "lifecycle.endMarker, so it is not drawn given another column, nor another given it"
+                )
             if name in self.tracked:
                 return (
                     f"the history file tracks {printable(name)}, which changes between versions, so "
@@ -520,6 +527,20 @@ class SetByHistory:
                 f"the history file ends its entities on {printable(child)}, so the column declares "
                 "levels of its own and is not drawn given another"
             )
+        return None
+
+    def bars(self, columns: Sequence[str]) -> Optional[str]:
+        """Why a history file leaves no draw to a clique of *columns*, or ``None`` when it does.
+
+        A clique draws every column it holds but its first given others, so a column the file tracks or
+        ends the entities on takes the whole clique with it.
+        """
+        for name in columns:
+            if name in self.tracked:
+                return self.refused(name, name)
+        for name in columns:
+            if name in self.ended:
+                return self.refused("", name)
         return None
 
 

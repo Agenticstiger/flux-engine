@@ -92,7 +92,7 @@ from flux_engine.author.children_given import (
     given_children,
     with_summed_groups,
 )
-from flux_engine.author.cliques import draw_cliques
+from flux_engine.author.cliques import draw_cliques, without_barred
 from flux_engine.author.columns import (
     MOST_PLACES,
     ColumnContext,
@@ -170,7 +170,9 @@ from flux_engine.author.history import (
     declare_tracked_keys,
     declared_end,
     declared_lifecycle_members,
+    declared_marker_column,
     decline_history,
+    drawn_in_a_pair,
     fit_key_bins,
     restate_assumptions,
     write_history,
@@ -915,7 +917,7 @@ def _settle_expose(
     drawn = draw_cliques(
         authored.columns,
         authored.kinds,
-        cliques,
+        without_barred(authored.columns, cliques, expose_id, set_by_history),
         expose_id,
         order=[plan.name for plan in authored.columns],
         determined=set(authored.derives) | set(authored.copies),
@@ -3346,6 +3348,26 @@ def _asof_entries(
     return sorted(found, key=lambda item: (item["emit"], item["relationship"]))
 
 
+def _written_asof(
+    planned: _Planned, histories: _Histories, declared: Optional[DeclaredHistory]
+) -> List[Dict[str, Any]]:
+    """The ``asOf`` entries the bundle holds: the ones of a history file that gives them, else init's own."""
+    given = declared.as_of_entries() if declared is not None else None
+    if given is not None:
+        return given
+    return list(_asof_entries(planned.authored, planned.keys, planned.contract, histories))
+
+
+def _dating_links(asof: Iterable[Mapping[str, Any]]) -> List[Tuple[str, str, str]]:
+    """The ``(emit, relationship, date)`` of each ``asOf`` entry; one that spells a member wrongly is the plan's to refuse."""
+    found = [(entry.get("emit"), entry.get("relationship"), entry.get("date")) for entry in asof]
+    return [
+        (emit, relationship, date_column)
+        for emit, relationship, date_column in found
+        if isinstance(emit, str) and isinstance(relationship, str) and isinstance(date_column, str)
+    ]
+
+
 def _default_date_column(expose: AuthoredExpose, contract: Mapping[str, Any]) -> Optional[str]:
     """The ``defaultAggTimeDimension`` of *expose* when it names a date or timestamp column."""
     semantics = contract["exposes"][expose.index].get("semantics")
@@ -3430,21 +3452,32 @@ def _raise_unnamed_versions(error: AuthorError, declared: bool) -> None:
     out, and no bundle without the history would hold it either: a path crosses no validity window
     but a history's. So the refusal is final, and says what the contract can name.
     """
+    from flux_engine.generator.relations import UnnamedVersionRead
     from flux_engine.generator.version_reads import UnnamedVersion
 
     cause = error.__cause__
-    if not isinstance(cause, UnnamedVersion):
+    if isinstance(cause, UnnamedVersionRead):
+        link: Optional[Tuple[str, str]] = cause.link
+    elif isinstance(cause, UnnamedVersion):
+        link = _of_its_own(cause, error)
+    else:
         return
+    if link is not None and not declared:
+        raise AuthorError(
+            f"{error}. init writes that entry for a many_to_one relationship of a table whose "
+            f"contract names its time column: name a date or timestamp column of {link[0]!r} "
+            "as semantics.defaultAggTimeDimension, or take the rule out of the contract"
+        ) from cause
+
+
+def _of_its_own(cause: Any, error: AuthorError) -> Optional[Tuple[str, str]]:
+    """The link of a rule's refusal; raise what init answers by leaving out an entry or a draw of its own."""
     if cause.undated:
         raise _LinkDeclined(dict.fromkeys(cause.undated, _NO_VERSION_DATES_IT)) from error
     if cause.ungiven:
         raise _GivenDeclined(dict.fromkeys(cause.ungiven, _NO_VERSION_GIVES_IT)) from error
-    if cause.link is not None and not declared:
-        raise AuthorError(
-            f"{error}. init writes that entry for a many_to_one relationship of a table whose "
-            f"contract names its time column: name a date or timestamp column of {cause.link[0]!r} "
-            "as semantics.defaultAggTimeDimension, or take the rule out of the contract"
-        ) from cause
+    found: Optional[Tuple[str, str]] = cause.link
+    return found
 
 
 def _date_spans(expose: AuthoredExpose, contract: Mapping[str, Any]) -> Dict[str, DateSpan]:
@@ -4574,6 +4607,15 @@ class _PlanAccepts(Exception):
     """The plan accepts a bundle that was written only to learn that."""
 
 
+class _MarkersFreed(Exception):
+    """The bundle is written again with the pairs of an end marker's column changed (:func:`_free_markers`)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the column of the contract's end marker is taken out of its pairs, or put back"
+        )
+
+
 class _RangesWidened(Exception):
     """The plan refuses an enforced ``within`` date its declared range can leave without a value.
 
@@ -4592,6 +4634,11 @@ class _RangesWidened(Exception):
 _NO_VERSION_DATES_IT = (
     "the parent's lifetime can differ between the versions of one entity, and no asOf entry says "
     "which version a row reads"
+)
+#: Why a date that picks the version of a parent is not put within that version's lifetime.
+_DATE_PICKS_THE_VERSION = (
+    "the date itself says which version of the parent a row reads (its asOf entry), so it cannot "
+    "also be drawn within the lifetime of that version (FLX-6208)"
 )
 _NO_VERSION_GIVES_IT = (
     "the column of the linked row can differ between the versions of one entity, and no draw given "
@@ -4741,6 +4788,9 @@ class _Fallbacks:
     #: Whether the pairs of the columns a history file sets are left out where the plan refuses them:
     #: it refused the bundle that had them (:func:`_author_with_a_file`).
     unpaired: bool = False
+    #: The column of the contract's end marker that is drawn in no pair, by the history's emit, or
+    #: ``None`` where the history could not end on it without the pairs either (:func:`_free_markers`).
+    markers: Dict[str, Optional[str]] = field(default_factory=dict)
     #: Whether the bundle is written only to learn if the plan accepts it (:class:`_PlanAccepts`).
     trying: bool = False
 
@@ -4810,6 +4860,10 @@ def _author_settled(inputs: AuthorInputs) -> Tuple[AuthoredBundle, _LeftOut]:
             fallbacks.declined.update(fewer.reasons)
             fallbacks.unrated.update(fewer.rates)
             fallbacks.pairs.clear()  # the pairs were counted on a draft that held the entries
+        except _MarkersFreed:
+            last_was_trial = True
+            passes = 0  # each history is asked about twice at most, so they end
+            fallbacks.pairs.clear()
         except _PeriodsCounted as counted:
             last_was_trial = True
             fallbacks.pairs.update(counted.pairs)
@@ -4939,16 +4993,20 @@ def _author_with_a_file(inputs: AuthorInputs, fallbacks: _Fallbacks) -> Authored
 
     The file is the person's, so a refusal of it is theirs to read. A draw init chose from the
     profile gives way to it, though: ``choose_givens`` can pair a column the file tracks, or ends
-    its entities on, which the plan refuses (``FLX-3403``). Such a bundle is written once more
-    without those pairs, and a refusal of that one is the file's own.
+    its entities on, ``link_givens`` can draw a column of another table given one it tracks, and a
+    clique can hold either, which the plan refuses (``FLX-3402``, ``FLX-3403``). Such a bundle is
+    written once more without those draws, and a refusal of that one is the file's own.
     """
     from flux_engine.generator.relations import FLX_3403
+    from flux_engine.generator.statistics import FLX_3402
 
     try:
         return _author_giving_way(inputs, fallbacks, _LeftOut())
     except _DeclaredRefused as refused:
         # `validate` reports its problems as texts, so the code is read in what the refusal says.
-        if fallbacks.unpaired or FLX_3403.code not in str(refused):
+        if fallbacks.unpaired or not {FLX_3402.code, FLX_3403.code} & set(
+            re.findall(r"FLX-\d{4}", str(refused))
+        ):
             raise
     fallbacks.unpaired = True
     fallbacks.pairs.clear()  # they were counted on the bundle that is refused
@@ -5159,8 +5217,8 @@ class _Reading:
     references: Mapping[str, Any]
     minimum_cell: int
     fractional_bits: int
-    #: The columns a history file sets, by emit (:func:`columns_set_by_file`), once the plan has
-    #: refused the bundle with their pairs.
+    #: The columns a history sets that take part in no pair, by emit: those of a history file, once the
+    #: plan has refused the bundle with their pairs, and those of the contract's end markers.
     set_by_history: Mapping[str, SetByHistory] = field(default_factory=dict)
 
     @property
@@ -5474,6 +5532,7 @@ def _draw_and_link(
                 minimum_cell=reading.minimum_cell,
                 histories=histories,
                 ungiven=ungiven,
+                tracked={emit: sets.tracked for emit, sets in reading.set_by_history.items()},
             )
 
         spread = _spread_relationships(
@@ -5533,19 +5592,17 @@ def _authored_exposes(
 def _namespace_block(
     contract: Mapping[str, Any],
     reading: _Reading,
-    keys: Optional[ContractKeys],
     authored: Sequence[AuthoredExpose],
     spread: _Spreads,
     histories: _Histories,
     projections: Projected,
     needs: Any,
     dated: Any,
-    declared_asof: Optional[List[Dict[str, Any]]] = None,
+    asof: Sequence[Mapping[str, Any]],
 ) -> Dict[str, Any]:
     """The namespace block of the simulation, before its register and unused statistics.
 
-    *declared_asof* is the ``asOf`` list a history file gives, which is written in place of the
-    entries init would find.
+    *asof* is its ``asOf`` list (:func:`_written_asof`).
     """
     encoding = reading.profile.get("encoding") or {}
     namespace: Dict[str, Any] = {
@@ -5581,13 +5638,8 @@ def _namespace_block(
         namespace[RATES_KEY] = dated.rates
     histories.declare_in(namespace)
     projections.declare_in(namespace)
-    asof = (
-        declared_asof
-        if declared_asof is not None
-        else _asof_entries(authored, keys, contract, histories)
-    )
     if asof:
-        namespace[ASOF_KEY] = asof
+        namespace[ASOF_KEY] = list(asof)
     return namespace
 
 
@@ -5955,6 +6007,53 @@ def _starter_files(
     )
 
 
+def _free_markers(
+    planned: _Planned,
+    histories: _Histories,
+    fallbacks: _Fallbacks,
+    declared: Optional[DeclaredHistory],
+) -> None:
+    """Raise :class:`_MarkersFreed` when a history leaves out the contract's end marker for a pair of its column.
+
+    A column drawn given another, or one another is drawn given, ends no entity. So the bundle is
+    written once more with the column in no pair. Where the history does not end on it then either,
+    the pairs were not what stood in the way, and they come back, as they do where the history is
+    left out afterwards. A history file that gives an ``end`` of its own is not asked.
+    """
+    own = {
+        str(entry["emit"])
+        for entry in (declared.history if declared is not None else ())
+        if "end" in entry
+    }
+    exposes = {expose.expose_id: expose for expose in planned.authored}
+    moved = False
+    for entry in histories.entries:
+        emit = str(entry["emit"])
+        expose = exposes.get(emit)
+        if expose is None or emit in own:
+            continue
+        end = entry.get("end")
+        ends_on = end.get("column") if isinstance(end, Mapping) else None
+        if emit not in fallbacks.markers:
+            column = declared_marker_column(planned.contract["exposes"][expose.index])
+            if column is not None and column != ends_on and drawn_in_a_pair(expose.columns, column):
+                fallbacks.markers[emit] = column
+                moved = True
+        elif fallbacks.markers[emit] not in (None, ends_on):
+            fallbacks.markers[emit] = None
+            moved = True
+    written = {str(entry["emit"]) for entry in histories.entries}
+    for emit, column in fallbacks.markers.items():
+        if column is not None and emit not in written:
+            # The history was left out with the end written, so it is asked again without: it may be
+            # taken with its pairs, and without it nothing ends on the column.
+            fallbacks.markers[emit] = None
+            fallbacks.left_out = _LeftOut()
+            moved = True
+    if moved:
+        raise _MarkersFreed()
+
+
 def _author_bundle(
     inputs: AuthorInputs,
     fallbacks: _Fallbacks,
@@ -5982,6 +6081,7 @@ def _author_bundle(
     planned, window, (window_note, given_window), (histories, projections) = _laid_out(
         inputs, fallbacks, left_out
     )
+    _free_markers(planned, histories, fallbacks, declared)
     team, owner_note = _owner(planned.contract)
     exact_notes = allot_small_tables(
         [expose for expose in planned.drawn if expose.skipped is None],
@@ -6138,7 +6238,9 @@ def _laid_out(
     unwritten: FrozenSet[str] = frozenset()
     passes = 0
     while True:
-        planned = _plan_bundle(inputs, unwritten, fallbacks.ungiven, fallbacks.unpaired)
+        planned = _plan_bundle(
+            inputs, unwritten, fallbacks.ungiven, fallbacks.unpaired, fallbacks.markers
+        )
         passes += 1
         if passes > len(planned.held | unwritten) + 1:
             raise RuntimeError(
@@ -6182,6 +6284,7 @@ def _plan_bundle(
     unwritten: FrozenSet[str] = frozenset(),
     ungiven: Mapping[Tuple[str, str], str] = MappingProxyType({}),
     unpaired: bool = False,
+    markers: Mapping[str, Optional[str]] = MappingProxyType({}),
 ) -> _Planned:
     """Read the contract and the profile of *inputs*, plan each expose and draw what links them.
 
@@ -6189,7 +6292,7 @@ def _plan_bundle(
     held back, except those into the tables of *unwritten*, for which no history is written: they
     are counted as they would be without one. A column of *ungiven* is not drawn given a column of
     its linked row, for the reason held there. With *unpaired*, no column is drawn in a pair the
-    plan refuses beside the history file.
+    plan refuses beside the history file, and no column of *markers* is drawn in any.
     """
     contract_path = Path(inputs.contract_path)
     contract, contract_bytes = _read_contract(contract_path)
@@ -6201,8 +6304,12 @@ def _plan_bundle(
     except FluxError as error:
         raise AuthorError(f"the contract's keys do not resolve: {error}") from error
     needs = _consumers_plan(inputs.consumers_path, contract, keys)
-    if unpaired:
-        reading = replace(reading, set_by_history=columns_set_by_file(inputs.history))
+    set_by_history = columns_set_by_file(inputs.history) if unpaired else {}
+    for emit, column in markers.items():
+        if column is not None:
+            held_so_far = set_by_history.get(emit, SetByHistory())
+            set_by_history[emit] = replace(held_so_far, marker=frozenset({column}))
+    reading = replace(reading, set_by_history=set_by_history)
 
     exposes = _plan_exposes(contract, reading, keys, needs)
     _skip_unreadable_references(exposes, keys)
@@ -6651,7 +6758,13 @@ def _dated_columns(
                 **_copied_exposures(_copied_picks(planned.contract)),
             },
             declined_within=fallbacks.undated,
-            declined_links=fallbacks.unlinked,
+            declined_links={
+                **dict.fromkeys(
+                    _dating_links(_written_asof(planned, histories, declared_history)),
+                    _DATE_PICKS_THE_VERSION,
+                ),
+                **fallbacks.unlinked,
+            },
             declined_rates=fallbacks.unrated,
             given_lifetimes=given,
             given_by=declared_history.name if declared_history is not None else "",
@@ -6904,14 +7017,13 @@ def _draft_documents(
     namespace = _namespace_block(
         contract,
         reading,
-        planned.keys,
         planned.authored,
         spread,
         histories,
         layers.projections,
         planned.needs,
         dated,
-        declared.as_of_entries() if declared is not None else None,
+        _written_asof(planned, layers.histories, declared),
     )
     namespace.update(_identifiers_of(planned, inputs, namespace))
     emits = namespace["emits"]
@@ -8600,6 +8712,7 @@ def _check(
     would show, an integer beyond what a row carries, the column rules keep
     out of the bundle (:mod:`flux_engine.author.columns`).
     """
+    from flux_engine.generator.relations import UnnamedVersionRead
     from flux_engine.generator.version_reads import UnnamedVersion
     from flux_engine.runtime import resolve_cast
     from flux_engine.seam.parameters import check_profile_citations
@@ -8658,7 +8771,7 @@ def _check(
                 if register is not None:
                     check_profile_citations(register, profile, where=simulation_id, overlay=overlay)
         except FluxError as error:
-            if refused is not None and not isinstance(error, UnnamedVersion):
+            if refused is not None and not isinstance(error, (UnnamedVersion, UnnamedVersionRead)):
                 raise refused from error
             raise AuthorError(
                 f"the bundle written from these inputs would be refused by `fluxsim run`: {error}"

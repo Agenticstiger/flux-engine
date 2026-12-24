@@ -56,6 +56,7 @@ from flux_engine.author.columns import (
     _spell,
     share_texts,
 )
+from flux_engine.author.given import SetByHistory
 from flux_engine.author.ranges import grid_bounds
 from flux_engine.calibrate.junction import JunctionStep, junction_tree
 from flux_engine.core.errors import FluxError
@@ -150,6 +151,27 @@ def draw_cliques(
             drawn.add(name)
     _properties(plans, cliques, kinds, expose_id)
     return drawn
+
+
+def without_barred(
+    columns: Sequence[ColumnPlan],
+    cliques: Sequence[CliqueEntry],
+    expose_id: str,
+    history: Optional[SetByHistory],
+) -> Sequence[CliqueEntry]:
+    """The *cliques* a history file leaves a draw to; the others are passed over, each with why."""
+    if history is None:
+        return cliques
+    plans = {plan.name: plan for plan in columns}
+    kept: List[CliqueEntry] = []
+    for clique in cliques:
+        reason = history.bars(clique.columns)
+        holder = next((plans[name] for name in clique.columns if name in plans), None)
+        if reason is None or holder is None:
+            kept.append(clique)
+        else:
+            holder.passed.append((_tokens(expose_id, clique), reason))
+    return kept
 
 
 def _set_aside_released_nulls(plan: ColumnPlan) -> None:

@@ -36,7 +36,9 @@ def _stages(
     *keeps*, a pass holds every table, whatever was left out before it.
     """
 
-    def plan_bundle(inputs: Any, unwritten: FrozenSet[str], ungiven: Any, unpaired: bool) -> Any:
+    def plan_bundle(
+        inputs: Any, unwritten: FrozenSet[str], ungiven: Any, unpaired: bool, markers: Any
+    ) -> Any:
         seen.append(unwritten)
         return SimpleNamespace(
             held=TABLES - unwritten if keeps else TABLES, authored=[], contract=None
@@ -53,7 +55,9 @@ def _stages(
     monkeypatch.setattr(bundle, "_histories_and_projections", histories)
     return (
         SimpleNamespace(history=None),
-        SimpleNamespace(widened=None, asked_by=None, pairs={}, ungiven={}, unpaired=False),
+        SimpleNamespace(
+            widened=None, asked_by=None, pairs={}, ungiven={}, unpaired=False, markers={}
+        ),
         (None, None),
     )
 

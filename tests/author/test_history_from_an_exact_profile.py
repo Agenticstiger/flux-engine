@@ -288,7 +288,9 @@ class TestAHistoryFileBesideGroupedCounts:
         assert result.exit_code == 1
         assert "transitions has no row for the level 'pro'" in result.stderr
 
-    def test_the_contracts_end_marker_leaves_the_pairs_as_they_are(self, tmp_path: Path) -> None:
+    def test_the_contracts_end_marker_takes_its_column_out_of_the_pair(
+        self, tmp_path: Path
+    ) -> None:
         document = self._tier_by_status(tmp_path)
         del document["history"][0]["end"]
         path = tmp_path / "plans.fluid.yml"
@@ -300,7 +302,9 @@ class TestAHistoryFileBesideGroupedCounts:
         path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
         declared._declared(tmp_path, document)
         emit = declared._namespace(tmp_path)["emits"]["plan_version"]["fidelity"]["columns"]
-        assert emit["tier"]["given"] == "status"
+        assert "given" not in emit["tier"]
+        (entry,) = declared._namespace(tmp_path)["history"]
+        assert (entry["end"]["column"], entry["end"]["value"]) == ("status", "ended")
 
     def test_two_columns_the_file_does_not_set_keep_their_pair(self, tmp_path: Path) -> None:
         profile = declared._profile_for_status()

@@ -162,8 +162,13 @@ These rules shape the assumptions:
   the latest start, is cut at the time window and keeps that bin's count. The days inside the bin
   are not known, and the entities start evenly over them.
 - With `--history`, a bundle the plan refuses for a pair of columns of the history's table is written
-  again without it: a column the file tracks takes part in no pair, and the column the file ends its
-  entities on is not drawn given another. The grouped statistics of such a pair are listed as unused.
+  again without it: a column the file tracks takes part in no pair, in another table that reads it
+  through a link either, and the column the file ends its entities on is not drawn given another. A
+  clique that holds one of these columns is left out. The statistics are listed as unused.
+- The column of the contract's `lifecycle.endMarker` takes part in no pair where the history can end
+  its entities on it. The grouped statistics of the pair are then listed as unused.
+- Where an `asOf` entry reads a column to pick the version of a linked row, the column is not also
+  dated within that version's lifetime. The pair of dates is listed as unused.
 - A number column drawn given another takes the grouped histogram's bins, cut at the range its
   contract declares; a group with no record inside is drawn evenly over it. Where the range leaves so
   few of the published records that no draw inside it meets the histogram within its margin, no
