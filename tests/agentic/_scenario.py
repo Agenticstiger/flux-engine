@@ -156,13 +156,14 @@ def skills_driver(
     archetypes: bool = True,
     policy_budget: int = 100_000,
     window_ticks: int = 12,
+    every: int = EVERY,
 ) -> SkillDriver:
     """A driver for the fleet's skills: with a client to record, or with none to replay a store."""
     skills = []
     if scenario:
-        skills.append(scenario_skill(every=EVERY, token_budget=BUDGET, notes=notes))
+        skills.append(scenario_skill(every=every, token_budget=BUDGET, notes=notes))
     if archetypes:
-        skills.append(archetype_skill(every=EVERY, token_budget=BUDGET, parameters=[ROW]))
+        skills.append(archetype_skill(every=every, token_budget=BUDGET, parameters=[ROW]))
     runner = Runner(
         policy={"allowedModels": [PIN], "tokenBudget": policy_budget},
         use_case="clone",

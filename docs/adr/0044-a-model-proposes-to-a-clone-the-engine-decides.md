@@ -510,3 +510,21 @@ its description and is reviewed against this table before it merges.
   `packages/flux-engine-agentic/tests/test_skills.py`, `tests/clone/test_proposals.py`,
   `tests/agentic/test_prompt_independence.py`, `tests/agentic/test_scenario_clone.py` and
   `tests/agentic/test_scenario_crash.py`.
+
+## Amendment of 2026-12-23: the test of threat row M1
+
+- **What is built.** `tests/agentic/test_hostile_answers.py` steers one clone with hostile answers, two a tick, through the
+  real runner, judge and kernel. A stand-in server draws them from 15 families: replies that are no chat completion;
+  answers with a value outside its range, of another type or missing, with members the schema does not list (a `from`,
+  an `author`, a path), with text round them, one slot twice or no JSON number; answers cut at the budget or sent with a
+  refusal; and answers that fit the schema and go to the ends of it. A pull request runs 200 and the nightly tier 10,000.
+- **What it holds.** An answer that should fail a check yields no entry. Each entry starts at the tick it was asked
+  for, follows every entry before it and is written once. It holds what its own slot was answered or, where a row's
+  answer passes its caps, a row at the cap. It lies in its range, and both caps hold after every entry, by the test's
+  own arithmetic. The scenario's entry stands over the archetype's of the same tick: without the outranked entries the
+  clone makes the same events. Text the server planted is in the outcome store and in no other file of the clone. A
+  replay with no server gives the same head.
+- **No enforced line fails.** `clone verify` still refuses a clone that asks a model (`FLX-4122`), so the lines are read on
+  a clone that asks none and is given the same entries log. Its events are the same bytes at every tick.
+- **What it does not say.** How often a given model follows a planted instruction. The hostile cases of
+  `packages/flux-engine-agentic/evals` measure that.
