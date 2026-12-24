@@ -368,8 +368,9 @@ have no `merge_group` trigger.
 ## The FLUX commit CI reads
 
 Every job that checks FLUX out reads the commit that
-`.github/actions/checkout-flux/action.yml` names, except two: `Published flux_spec` reads
-the released tag, and the weekly `FLUX main` workflow reads FLUX main. Moving the commit
-is a pull request that brings the new golden values with it. The weekly run says
-beforehand what a move would change. It is not a required check. Read its last run before
-a release: a red one says what the next move of the commit has to bring, and why.
+`.github/actions/checkout-flux/action.yml` names, except two that check FLUX out
+themselves: `Published flux_spec` reads the released tag, and the weekly `FLUX main`
+workflow reads FLUX main. Moving the commit is a pull request that brings the new golden
+values with it. The weekly run says beforehand what a move would change. It is not a
+required check. Read its last run before a release: a red one says what the next move of
+the commit has to bring, and why.

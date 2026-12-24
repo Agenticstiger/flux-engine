@@ -46,10 +46,13 @@ jobs:
           path: flux-engine
           persist-credentials: false
 
-      - uses: ./flux-engine/.github/actions/checkout-flux
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: Agenticstiger/FLUX
+          ref: main
+          path: FLUX
           token: ${{ secrets.FLUX_SPEC_REPO_TOKEN || github.token }}
-          revision: main
+          persist-credentials: false
 
       - name: The FLUX commit this run reads
         run: |
