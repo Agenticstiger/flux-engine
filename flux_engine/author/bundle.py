@@ -159,6 +159,7 @@ from flux_engine.author.derived_dates import (
 from flux_engine.author.exact import EXACT_HOW, allot_small_tables
 from flux_engine.author.given import choose_givens
 from flux_engine.author.history import (
+    KEY_UNCUT,
     DeclaredKeyHeld,
     HistoryReads,
     HistorySource,
@@ -169,6 +170,7 @@ from flux_engine.author.history import (
     declared_end,
     declared_lifecycle_members,
     decline_history,
+    fit_key_bins,
     restate_assumptions,
     write_history,
 )
@@ -3742,6 +3744,7 @@ def _histories(
             result.entries.append(written.entry)
             _ended_status(expose, written.entry)
             restate_assumptions(expose)
+            result.notes.extend(_fit_history_key(expose, held, written.entry))
             result.notes.extend(_drop_filled_key_scores(expose, held, written.entry))
             reads.release(expose.expose_id, written)
             declare_date_ranges(plans, expose.kinds, window, written.exempt)
@@ -3793,6 +3796,19 @@ def _filled_sentence(filled: Sequence[int], dropped: Sequence[str]) -> str:
         their="their" if several else "its",
         scored=scored,
     )
+
+
+def _fit_history_key(
+    expose: AuthoredExpose, held: Optional[ExposeKeys], entry: Mapping[str, Any]
+) -> List[Tuple[str, str]]:
+    """Give the key of a history the bins its entities need (:func:`fit_key_bins`), and say so."""
+    plans = {plan.name: plan for plan in expose.columns}
+    dropped = fit_key_bins(plans, expose.contexts, held, entry)
+    if dropped is None:
+        return []
+    expose.properties = [item for item in expose.properties if item not in dropped]
+    restate_assumptions(expose)
+    return [(f"{expose.expose_id}: history key", KEY_UNCUT)]
 
 
 def _drop_filled_key_scores(
@@ -4184,6 +4200,10 @@ def _declared_histories(
         )
         _ended_status(expose, entry)
         _parent_key(expose, entry, keys)
+        held_keys = keys.expose(expose.expose_id)
+        fitted = _fit_history_key(expose, held_keys, entry)
+        if fitted:
+            result.notes.extend(fitted + _drop_filled_key_scores(expose, held_keys, entry))
         try:
             took = declare_tracked_keys(
                 entry,

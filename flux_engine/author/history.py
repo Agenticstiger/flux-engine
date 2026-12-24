@@ -72,7 +72,16 @@ from flux_engine.author.children import (
     count_children,
     declare_counted,
 )
-from flux_engine.author.columns import ColumnPlan, cell_weights, count_cells, share_texts
+from flux_engine.author.columns import (
+    ColumnContext,
+    ColumnPlan,
+    PropertyPlan,
+    cell_weights,
+    count_cells,
+    share_texts,
+    take_uncut_bins,
+    uncut_declaration,
+)
 from flux_engine.author.date_spread import DateSpread, declared_spread
 from flux_engine.author.gap_fit import GAP_FIT_ITERATIONS, GapFit, Interval, fit_gap
 from flux_engine.author.noisy import READ_TOGETHER
@@ -87,6 +96,7 @@ from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, MEAN
 
 __all__ = [
     "CHAIN_HOLDS_AT_LEAST",
+    "KEY_UNCUT",
     "HistoryReads",
     "HistorySource",
     "HistoryWritten",
@@ -97,6 +107,7 @@ __all__ = [
     "declare_tracked_keys",
     "decline_history",
     "declared_lifecycle_members",
+    "fit_key_bins",
     "parent_candidates",
     "profile_relationship",
     "release_relationship",
@@ -2217,6 +2228,47 @@ def _read_lifecycle(
     for key in sorted(str(name) for name in declared if name not in _LIFECYCLE_KEYS):
         lifecycle.decline(key, "the engine does not read it")
     return lifecycle
+
+
+#: Why a history's whole-number key keeps the bins the profile publishes.
+KEY_UNCUT = (
+    "The key's bins cut to its published mean hold fewer values than the history has entities, so "
+    "the key keeps the bins the profile publishes, and its mean is not scored."
+)
+
+
+def fit_key_bins(
+    plans: Mapping[str, ColumnPlan],
+    contexts: Mapping[str, ColumnContext],
+    held: Optional[ExposeKeys],
+    entry: Mapping[str, Any],
+) -> Optional[List[PropertyPlan]]:
+    """Give a history's natural key its published bins back where the cut ones cannot hold its entities.
+
+    A number column's bins are cut to its published mean before anything knows that a history lays
+    the column out, one value for each entity. Where the cut bins hold fewer values than the entry
+    has entities and the published ones hold enough, the key takes those (ADR 0017, amendment of
+    2026-12-24), and the property that scores its mean, which they do not keep, goes. Returns the
+    properties left out, or ``None`` when the key keeps the bins it has.
+    """
+    from flux_engine.generator.relations import key_bins_hold
+
+    natural = [item.column for item in held.entities if item.kind == "natural"] if held else []
+    entities = entry.get("entities")
+    if len(natural) != 1 or not isinstance(entities, int) or isinstance(entities, bool):
+        return None
+    plan, context = plans.get(natural[0]), contexts.get(natural[0])
+    declaration = uncut_declaration(plan) if plan is not None else None
+    if plan is None or context is None or declaration is None:
+        return None
+    if key_bins_hold(context.column, {"columns": {plan.name: plan.declaration}}, entities):
+        return None
+    if not key_bins_hold(context.column, {"columns": {plan.name: declaration}}, entities):
+        return None
+    take_uncut_bins(plan)
+    dropped = [item for item in plan.properties if item.document.get("property") == "mean"]
+    plan.properties = [item for item in plan.properties if item not in dropped]
+    return dropped
 
 
 def declared_lifecycle_members(

@@ -1391,3 +1391,18 @@ the linked row when the column is drawn on each version. `fluxsim verify` joins 
 - **Recorded plans.** The key's entry in the history's generator plan says `linkedRow: "firstVersion"`, and the plan says
   `linkedRows: "named"`, the key of the amendment above, only where something reads through such a link. A recorded
   plan without the key, and a clone of its run, keep the rows they were made with. Every other plan keeps its bytes.
+
+## Amendment of 2026-12-24: `init` writes the history an exact profile publishes
+
+An exact profile, checked before it leaves its owner, withholds the ends of a column few records hold, publishes a
+mean beside each number column's histogram, and counts pairs of categorical columns. Each of the three kept `init`
+from writing a history, or a part of it. The generator is unchanged.
+
+- **A whole-number key and its mean.** `init` cuts a number column's bins toward its published mean (ADR 0014),
+  before anything knows that a history lays the column out, one value for each entity. The amendment of 2026-11-27
+  fills a bin to its width, and a cut bin has too little of it: 320 ids counted in bins up to 500 were left 262 values.
+  Where the cut bins hold fewer values than the entry has entities, and the published ones hold enough, the key takes
+  the published ones. Its mean is then read and not scored, since they do not keep it, and the report says so. Where
+  neither holds enough, plan's refusal stands. A key whose cut bins hold its entities keeps them, and its bytes.
+- **What moves.** Bundles that plan refused, or that were written without the history, and a new bundle from a
+  profile with an open bin of first starts. Every other bundle keeps its bytes, and no recorded plan moves.

@@ -152,6 +152,9 @@ These rules shape the assumptions:
   takes as many opaque levels as rows, so the key can hold one value per row. A key's
   columns declare no `nullFraction`, nor does an `inner` foreign key, and a composite
   foreign key takes its nulls from its first column alone.
+- A history's entity key that is a whole number keeps the bins the profile publishes where the
+  bins cut to its mean would hold fewer values than the history has entities. The mean is then
+  read and not scored.
 - A histogram's outer edges are often round numbers beyond the data. Its draw keeps to
   the published `min` and `max`, while the check reads the histogram's own edges.
 - Drawn evenly within its quartile bins, a column would average a value away from the published
