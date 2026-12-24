@@ -99,6 +99,9 @@ DEFAULT_PERIODIC_ROWS = 50_000_000
 #: of February, and a quarter from the 1st of February spans 89 days.
 _SHORTEST_DAYS = {"day": 1, "week": 7, "month": 28, "quarter": 89, "year": 365}
 
+#: How the refusal of periodic rows past the budget ends: no other refusal says it.
+RAISE_THE_BUDGET = f"raise the budget with --max-rows N (at most {MOST_ROWS})"
+
 
 def _refuse(message: str) -> FluxError:
     from flux_engine.generator.projections import refuse
@@ -334,8 +337,7 @@ def _refuse_above_budget(
         f"periods ({entry.emit}): grain {grain} over the window {start} to {end}{ranged} makes "
         f"{periods} periods, and the {entities} entities' versions are estimated to hold {pairs} "
         f"(version, period) pairs, {estimate} rows at up to {per_pair} rows a pair, above the "
-        f"budget of {budget} rows a periodic emit; {_ways_out(highest)}, or raise the budget with "
-        f"--max-rows N (at most {MOST_ROWS})"
+        f"budget of {budget} rows a periodic emit; {_ways_out(highest)}, or {RAISE_THE_BUDGET}"
     )
 
 

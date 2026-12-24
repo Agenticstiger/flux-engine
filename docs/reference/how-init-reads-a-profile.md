@@ -121,6 +121,12 @@ These rules shape the assumptions:
   ([what to do then](../how-to/score-a-run-against-a-profile.md#a-histogram-over-joined-rows-is-outside)). A committed slice cannot
   answer a block that declares `relationships` (`FLX-5039`): to check such a bundle against a slice, take the entry out first, with the lines of the
   `parameters` register that point into it, and lower the position in the lines that point into a later entry.
+- A joined-row histogram draws a column only where the engine can draw it there. When the plan refuses the bundle and
+  accepts it without such draws, `init` brings them back in the profile's order and keeps each one the plan accepts. The
+  others are listed as unused with the plan's reason, and the column keeps its own draw. This comes before a projection, a history or a
+  date within its parent's lifetime is left out, and before a `--history` file or a `--window` is refused.
+  For a history of more than 2,000 entities and tables of more than 1,000,000 rows together, `init` cannot check a draw on a table of
+  periods, events or snapshots in every case: run `fluxsim plan` on the bundle.
 - A table whose profile publishes `kendallTau/1` gets one `fidelity.copula`. The same holds for `spearmanRho/1` when no Kendall value is published for
   any pair. The copula covers the number and timestamp columns that `init` draws from bins and
   weights, with no `given` and no `allocation`. It leaves out any column that a clique, rule, key, relationship, history or date

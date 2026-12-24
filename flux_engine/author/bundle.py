@@ -3364,10 +3364,16 @@ def _check_histories(
     pinned: Any,
     histories: _Histories,
     projections: Projected,
-    overlay: Optional[Tuple[str, Mapping[str, Any]]] = None,
-    declared: Optional[DeclaredHistory] = None,
+    overlay: Optional[Tuple[str, Mapping[str, Any]]],
+    declared: Optional[DeclaredHistory],
+    profile_path: Path,
+    drawn: Collection[Tuple[str, str]],
+    rows: int,
 ) -> None:
     """Check the files as :func:`_check` does; a bundle refused with projections or histories is written again.
+
+    A plan that counts the pairs of the periodic emits (:func:`_count_pairs`) is part of the check: it
+    lays out what :func:`_check` does not, so what it refuses is refused here.
 
     A bundle written with a history file is never written again without it: its refusal is
     :class:`_DeclaredRefused`, which names the file and keeps the refusal's code.
@@ -3379,14 +3385,13 @@ def _check_histories(
     """
     try:
         _check(files, pinned.document, pinned.profile.references, overlay=overlay)
+        _count_pairs(files, projections, histories, profile_path, drawn, rows)
     except AuthorError as error:
         _raise_unnamed_versions(error, declared is not None)
         if declared is not None:
-            cause = error.__cause__
-            code = cause.code.code if isinstance(cause, FluxError) else None
             raise _DeclaredRefused(
                 f"the bundle written with the history of {declared.name} is refused: {error}",
-                code,
+                _code_of(error),
             ) from error
         if projections.emits or histories.entries:
             raise _LayersRefused(
@@ -4465,6 +4470,14 @@ def _gaps(
 # ---------------------------------------------------------------------------
 
 
+def _code_of(refusal: AuthorError) -> Optional[str]:
+    """The FLX code of what refused a bundle, when it has one."""
+    if isinstance(refusal, _PlanRefuses):
+        return refusal.code
+    cause = refusal.__cause__
+    return cause.code.code if isinstance(cause, FluxError) else None
+
+
 class _LayersRefused(AuthorError):
     """The bundle is refused once its histories or projections are written: one of them is left out.
 
@@ -4481,8 +4494,7 @@ class _LayersRefused(AuthorError):
         super().__init__(str(refusal))
         self.histories = tuple(histories)
         self.projections = dict(projections)
-        cause = refusal.__cause__
-        self.code = cause.code.code if isinstance(cause, FluxError) else None
+        self.code = _code_of(refusal)
 
 
 @dataclass(frozen=True)
@@ -4505,6 +4517,22 @@ class _DeclaredRefused(AuthorError):
     def __init__(self, message: str, code: Optional[str] = None) -> None:
         super().__init__(message)
         self.code = code
+
+
+class _PlanRefuses(AuthorError):
+    """A plan of the bundle refuses it: what it *said*, with its *code*."""
+
+    def __init__(self, said: str, code: str) -> None:
+        super().__init__(
+            "the bundle written from these inputs would be refused by `fluxsim plan`: "
+            f"{said if code in said else _named(code, said)}"
+        )
+        self.said = said
+        self.code = code
+
+
+class _PlanAccepts(Exception):
+    """The plan accepts a bundle that was written only to learn that."""
 
 
 class _RangesWidened(Exception):
@@ -4665,6 +4693,14 @@ class _Fallbacks:
     left_out: _LeftOut = _LeftOut()
     #: With ``--window``, what init leaves out without it: worked out once, when a refusal asks.
     without_window: Optional[_LeftOut] = None
+    #: The joined-row statistics no rule draws a column from, by their pointers, with why: the plan
+    #: refused the bundle that had the draw (:func:`_author_giving_way`).
+    held_back: Dict[Tuple[str, ...], str] = field(default_factory=dict)
+    #: The ones a rule could draw a column from in the bundle written last, with the column, in the
+    #: profile's order.
+    candidates: Tuple[Tuple[Tuple[str, ...], str], ...] = ()
+    #: Whether the bundle is written only to learn if the plan accepts it (:class:`_PlanAccepts`).
+    trying: bool = False
 
 
 def author_bundle(inputs: AuthorInputs) -> AuthoredBundle:
@@ -4830,18 +4866,28 @@ def _widen_to_hold(
 
 
 def _author_with_fallbacks(inputs: AuthorInputs, fallbacks: _Fallbacks) -> AuthoredBundle:
-    """:func:`author_bundle` once, writing without each projection and each history the plan refuses."""
+    """:func:`author_bundle` once, writing without each projection and each history the plan refuses.
+
+    The draws from joined-row statistics give way before either (:func:`_author_giving_way`). When no
+    way out is left, the first refusal is the one raised: it is about the bundle the profile asks
+    for, and a later one can be about what is missing after a layer was left out.
+    """
     if inputs.history is not None:
         # The history file is the person's: a refusal is theirs to read, not a reason to drop it.
-        return _author_bundle(inputs, fallbacks)
+        return _author_giving_way(inputs, fallbacks, _LeftOut())
     if inputs.window is not None:
         return _author_in_a_window(inputs, fallbacks)
+    first: Optional[AuthorError] = None
     left_out = _LeftOut()
     while True:  # each pass leaves out one more, and a bundle that holds none raises another error
         try:
-            written = _author_bundle(inputs, fallbacks, left_out)
+            written = _author_giving_way(inputs, fallbacks, left_out)
         except _LayersRefused as refused:
-            left_out = _leave_out(left_out, refused)
+            first, left_out = first or refused, _leave_out(left_out, refused)
+        except AuthorError:
+            if first is None:
+                raise
+            raise first from first.__cause__
         else:
             fallbacks.left_out = left_out
             return written
@@ -4855,10 +4901,12 @@ def _author_in_a_window(inputs: AuthorInputs, fallbacks: _Fallbacks) -> Authored
     is no doing of the window: that one is left out, for the reason the plan gives here, and the
     others are written in the window as long as the plan takes them there.
     """
+    first: Optional[AuthorError] = None
     while True:  # as in _author_with_fallbacks: each pass leaves out one more
         try:
-            return _author_bundle(inputs, fallbacks, fallbacks.left_out)
+            return _author_giving_way(inputs, fallbacks, fallbacks.left_out)
         except _LayersRefused as refused:
+            first = first or refused
             if fallbacks.without_window is None:
                 fallbacks.without_window = _refused_without_the_window(inputs)
             if not _blames(refused, fallbacks.without_window):
@@ -4867,6 +4915,10 @@ def _author_in_a_window(inputs: AuthorInputs, fallbacks: _Fallbacks) -> Authored
                     refused.code,
                 ) from refused
             fallbacks.left_out = _leave_out(fallbacks.left_out, refused)
+        except AuthorError:
+            if first is None:
+                raise
+            raise first from first.__cause__
 
 
 def _blames(refused: _LayersRefused, left_out: _LeftOut) -> bool:
@@ -4942,6 +4994,94 @@ def _named_in(reason: str, emits: Sequence[str]) -> List[str]:
         if found:
             return sorted(found, key=lambda emit: found[emit])
     return []
+
+
+def _author_giving_way(
+    inputs: AuthorInputs,
+    fallbacks: _Fallbacks,
+    left_out: _LeftOut,
+) -> AuthoredBundle:
+    """:func:`_author_bundle`, without each draw from a joined-row statistic that makes the plan refuse the bundle.
+
+    Something else can set or read a column that such a statistic would have a rule draw, and the
+    engine says so. When it refuses a bundle with such draws and accepts it without any, they come
+    back in the profile's order, by halves, and each one the plan accepts beside those before it
+    stays. A statistic whose draw does not come back is held back with the plan's own reason, and
+    another one of the same column can take its place. A bundle refused without them too is refused
+    for another reason, which is raised as it is, and nothing is held back.
+
+    A refusal that names no version of a history (:func:`_raise_unnamed_versions`) is asked about in
+    the same way: a column a rule draws can differ between the versions of an entity where its own
+    draw would not, so the draw gives way before the entry or the ``given`` that reads it.
+    """
+
+    def write() -> AuthoredBundle:
+        return _author_bundle(inputs, fallbacks, left_out)
+
+    try:
+        return write()
+    except _REFUSED as refused:
+        held = dict(fallbacks.held_back)
+        listed = tuple(draw for draw in fallbacks.candidates if draw[0] not in held)
+        if not listed:
+            raise
+        first = refused
+
+    def refusal(kept: Tuple[Tuple[Tuple[str, ...], str], ...]) -> Optional[Exception]:
+        """Why the plan refuses the bundle with the draws *kept* alone, or ``None`` when it does not."""
+        fallbacks.held_back = {
+            **held,
+            **{draw[0]: "held back to ask the plan" for draw in listed if draw not in kept},
+        }
+        fallbacks.trying = True
+        try:
+            write()
+        except (_PlanAccepts, _PeriodsCounted):
+            return None
+        except _REFUSED as error:
+            return error
+        finally:  # a range to widen, or a date to leave undated, is for the caller to answer first
+            fallbacks.held_back, fallbacks.trying = held, False
+        return None
+
+    reasons: Dict[Tuple[str, ...], str] = {}
+
+    def bring_back(
+        kept: Tuple[Tuple[Tuple[str, ...], str], ...],
+        some: Tuple[Tuple[Tuple[str, ...], str], ...],
+        why: Optional[Exception],
+    ) -> Tuple[Tuple[Tuple[str, ...], str], ...]:
+        """*kept* and the draws of *some* the plan accepts beside them; *why* it refuses them all."""
+        if why is None:
+            return kept + some
+        if len(some) == 1:
+            pointer, column = some[0]
+            reasons[pointer] = _not_drawn(column, why)
+            return kept
+        half = (len(some) + 1) // 2
+        for part in (some[:half], some[half:]):
+            kept = bring_back(kept, part, refusal(kept + part))
+        return kept
+
+    other = refusal(())
+    if other is not None:
+        raise other
+    bring_back((), listed, first)
+    fallbacks.held_back = {**held, **reasons}
+    return write()
+
+
+#: What refuses a bundle that draws from joined-row statistics, and can accept it without one of them.
+_REFUSED = (AuthorError, _LinkDeclined, _GivenDeclined)
+
+
+def _not_drawn(column: str, error: Exception) -> str:
+    """Why no rule draws *column* from a joined-row statistic: what the plan said of the bundle that did."""
+    said = str(error if isinstance(error, AuthorError) else error.__cause__)
+    return (
+        f"the plan refuses a bundle in which a rule draws column {column!r} from this statistic: "
+        f"{said[max(said.find('FLX-'), 0):]}"
+    )
 
 
 @dataclass(frozen=True)
@@ -5768,6 +5908,7 @@ def _author_bundle(
     written again without them.
     """
     declared = inputs.history
+    fallbacks.candidates = ()
     planned, window, (window_note, given_window), (histories, projections) = _laid_out(
         inputs, fallbacks, left_out
     )
@@ -5788,7 +5929,8 @@ def _author_bundle(
     layers = _Layers(window, histories, projections, dated)
     contract_path = planned.contract_path
 
-    drafted = _draft_documents(planned, inputs, layers, team)
+    drafted = _draft_documents(planned, inputs, layers, team, fallbacks.held_back)
+    fallbacks.candidates = drafted.candidates
     files = _starter_files(
         contract_path,
         planned.contract_bytes,
@@ -5809,8 +5951,12 @@ def _author_bundle(
         projections,
         planned.scoped.citing,
         declared,
+        Path(inputs.profile_path),
+        drafted.drawn,
+        sum(expose.rows for expose in planned.authored),
     )
-    _count_pairs(files, projections, histories, Path(inputs.profile_path))
+    if fallbacks.trying:
+        raise _PlanAccepts()
     _refuse_unless_reproduced(
         files, dated.within, dated.rates, planned.keys, Path(inputs.profile_path)
     )
@@ -5888,6 +6034,10 @@ class _Drafted(NamedTuple):
     simulation_id: str
     ledger: Any
     asked: Any
+    #: The columns a rule draws from a joined-row statistic, by expose id.
+    drawn: FrozenSet[Tuple[str, str]]
+    #: The joined-row statistics a rule could draw a column from, with the column, in the profile's order.
+    candidates: Tuple[Tuple[Tuple[str, ...], str], ...]
 
 
 def _laid_out(
@@ -6606,6 +6756,7 @@ def _tied_columns(
     authored: Sequence[AuthoredExpose],
     keys: Optional[ContractKeys],
     counts: Sequence[Mapping[str, Any]] = (),
+    dates: Optional[Mapping[str, Set[str]]] = None,
 ) -> Dict[str, Dict[str, Tie]]:
     """The columns of each expose that a ``given`` or a copula ties to another one, with how.
 
@@ -6613,7 +6764,7 @@ def _tied_columns(
     linked row (``<relationship>.<column>``) is tied by a link, and that one is tied in its own table. Of two
     ties of one column the link's gives way, since it alone leaves a rule the column's draw. *counts* are
     the entries that draw how many children a parent row has: a column one is ``given`` is tied in the
-    parent's table.
+    parent's table. *dates* are the columns a lifetime or a ``within`` entry sets, by expose id.
     """
     found: Dict[str, Dict[str, Tie]] = {expose.expose_id: {} for expose in authored}
 
@@ -6647,13 +6798,23 @@ def _tied_columns(
             if link.name == over and "given" in entry:
                 how = f"is what the number of {child!r} rows of each row is drawn given"
                 tie(link.target, str(entry["given"]), how)
+    for expose_id, columns in (dates or {}).items():
+        for name in columns:
+            tie(expose_id, name, "is set by the profile's statistics on dates")
     return found
 
 
 def _draft_documents(
-    planned: _Planned, inputs: AuthorInputs, layers: _Layers, team: str
+    planned: _Planned,
+    inputs: AuthorInputs,
+    layers: _Layers,
+    team: str,
+    held_back: Mapping[Tuple[str, ...], str],
 ) -> _Drafted:
-    """The World, the Persona and the Simulation, with the register that counts their numbers."""
+    """The World, the Persona and the Simulation, with the register that counts their numbers.
+
+    No rule draws a column from a joined-row statistic of *held_back*, by its pointer.
+    """
     contract, reading, spread = planned.contract, planned.reading, planned.spread
     histories, dated = layers.histories, layers.dated
     declared = inputs.history
@@ -6688,7 +6849,8 @@ def _draft_documents(
         ),
         {name: block.get("invariants") for name, block in emits.items()},
         _set_by_histories(planned, namespace.get(HISTORY_KEY, ())),
-        _tied_columns(planned.authored, planned.keys, spread.entries),
+        _tied_columns(planned.authored, planned.keys, spread.entries, _columns_set_by_dates(dated)),
+        held_back,
     )
     children = (
         _spread_used(spread) + histories.used + dated.used + joined.used,
@@ -6744,7 +6906,18 @@ def _draft_documents(
     )
     namespace[UNUSED_KEY] = _unused_block(ledger)
     documents[simulation_id] = _as_read(simulation)
-    return _Drafted(world, persona, simulation, namespace, documents, simulation_id, ledger, asked)
+    return _Drafted(
+        world,
+        persona,
+        simulation,
+        namespace,
+        documents,
+        simulation_id,
+        ledger,
+        asked,
+        joined.drawn(wrote),
+        tuple(joined.candidates),
+    )
 
 
 def _consumers_plan(consumers_path: Optional[Path], contract: Any, keys: Any) -> Optional[Any]:
@@ -7740,52 +7913,68 @@ def _count_pairs(
     projections: Projected,
     histories: _Histories,
     profile_path: Path,
+    drawn: Collection[Tuple[str, str]],
+    rows: int,
 ) -> None:
     """Raise :class:`_PeriodsCounted` with the pairs per entity of each periodic emit that waits for them.
 
     A periodic emit takes rows for each (version, period) pair its history holds, which follow
     from the versions the run draws, so no statistic of the profile gives their number. A plan of
     the bundle (at a scale that follows the histories, :func:`_counting_scale`) lays out the
-    versions and the pairs
-    without drawing a cell: the emit's planned rows, one per pair while it waits, over the
-    history's entities at that scale are its pairs per entity. A plan that cannot be made names
-    the code it refused with, for each emit.
+    versions and the pairs without drawing a cell: the emit's planned rows, one per pair while it
+    waits, over the history's entities at that scale are its pairs per entity.
+
+    The plan is made as well when a rule draws a column of a projected emit from a joined-row
+    statistic (*drawn*, by exposeId and column): the engine refuses such a rule on a cell the
+    projection sets, and only once it lays the projection out.
+
+    A plan that refuses the bundle at the size it declares is a refusal of the bundle
+    (:class:`_PlanRefuses`): ``fluxsim plan`` would say the same. A bundle can be refused at a smaller
+    size alone (too few parents for the pairs of an association, say), so one refused at a scale is
+    planned again without it, when the bundle's tables hold no more than :data:`_MOST_WHOLE_ROWS`
+    rows together (*rows*): such a plan grows with every table. A larger bundle refused at the scale is not judged here.
+    Two refusals say nothing against the bundle as written, so each emit is given them as the reason
+    its pairs are not counted, as it is given a refusal at the scale alone:
+
+    * the periodic rows are past the budget (``FLX-3403``). This plan sets the budget itself
+      (:data:`_MOST_COUNTED_PAIRS`), and the user's plan can be given a larger one. What the plan
+      would have refused after it stopped there is not seen here;
+    * the run's privacy grade is below what a column's sensitivity sets (``FLX-4005``). init writes
+      such a bundle on purpose and tells the user that ``plan`` refuses it until the profile
+      releases enough.
     """
     wanting = sorted(set(projections.wanting))
-    if not wanting:
+    of = {
+        str(entry["emit"]): str(entry["of"])
+        for entry in (*projections.snapshots, *projections.events, *projections.periods)
+    }
+    laid = set(wanting) | {expose_id for expose_id, _ in drawn if expose_id in of}
+    if not laid:
         return
-    from flux_engine.stages.plan import plan
-
-    of = {str(entry["emit"]): str(entry["of"]) for entry in projections.periods}
     entities = {
         str(entry["emit"]): entry.get("entities")
         for entry in histories.entries
         if isinstance(entry, Mapping)
     }
-    scale = _counting_scale([entities.get(of.get(emit, "")) for emit in wanting])
+    scale = _counting_scale([entities.get(of.get(emit, "")) for emit in sorted(laid)])
     with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
         directory = Path(scratch) / "bundle"
         directory.mkdir()
         write_scratch_files(directory, files)
-        try:
-            result = plan(
-                directory,
-                state_dir=Path(scratch) / "state",
-                profile=profile_path,
-                stage=False,
-                scale=scale,
-                max_rows=_MOST_COUNTED_PAIRS,
-            )
-        except FluxError as error:
-            reason = (
-                f"a plan of the bundle could not be made ({_named(error.code.code, str(error))})"
-            )
-            raise _PeriodsCounted({emit: reason for emit in wanting}) from error
-    if not result.success:
-        unmade = _named(result.error_code or f"exit {result.exit_code}", result.stderr)
-        reason = f"a plan of the bundle could not be made ({unmade})"
-        raise _PeriodsCounted({emit: reason for emit in wanting})
-    emits = result.artifacts["plan_document"].get("emits", {})
+        emits, refused = _counting_plan(directory, profile_path, scale)
+        if refused is not None and scale is not None and not _says_nothing(refused):
+            whole = None
+            if rows <= _MOST_WHOLE_ROWS:
+                whole = _counting_plan(directory, profile_path, None)[1]
+            if whole is not None and not _says_nothing(whole):
+                raise whole
+        elif refused is not None and not _says_nothing(refused):
+            raise refused
+    if not wanting:
+        return
+    if refused is not None:
+        reason = f"a plan of the bundle could not be made ({_named(refused.code, refused.said)})"
+        raise _PeriodsCounted({emit: reason for emit in wanting}) from refused
     raise _PeriodsCounted(
         {
             emit: _pairs_per_entity(emits.get(emit), entities.get(of.get(emit, "")), scale)
@@ -7794,9 +7983,48 @@ def _count_pairs(
     )
 
 
+def _counting_plan(
+    directory: Path, profile_path: Path, scale: Optional[str]
+) -> Tuple[Mapping[str, Any], Optional[_PlanRefuses]]:
+    """The emits of a plan of the bundle in *directory* at *scale*, or why the plan refuses it."""
+    from flux_engine.stages.plan import plan
+
+    try:
+        result = plan(
+            directory,
+            state_dir=directory.parent / "state",
+            profile=profile_path,
+            stage=False,
+            scale=scale,
+            max_rows=_MOST_COUNTED_PAIRS,
+        )
+    except FluxError as error:
+        return {}, _PlanRefuses(str(error), error.code.code)
+    if not result.success:
+        code = result.error_code or f"exit {result.exit_code}"
+        return {}, _PlanRefuses(result.stderr.strip(), code)
+    return result.artifacts["plan_document"].get("emits", {}), None
+
+
+#: The refusal of a run whose privacy grade is below what a column's sensitivity sets.
+_BELOW_THE_GRADE = "FLX-4005"
+
+
+def _says_nothing(refused: _PlanRefuses) -> bool:
+    """Whether *refused* says nothing against the bundle: the two exceptions :func:`_count_pairs` names."""
+    from flux_engine.generator.periods import RAISE_THE_BUDGET
+
+    return refused.code == _BELOW_THE_GRADE or RAISE_THE_BUDGET in refused.said
+
+
 #: The most entities of a history the plan that counts its pairs lays out: enough that the pairs
 #: per entity hold to well within a check's tolerance, few enough that the plan stays quick.
 _MOST_COUNTED_ENTITIES = 2000
+
+
+#: The most rows the bundle's tables may hold together for a bundle refused at a scale to be planned
+#: at its full size too. A plan holds a layout of each table it relates, so its cost grows with them.
+_MOST_WHOLE_ROWS = 1_000_000
 
 
 #: The most pairs the plan that counts them may lay out. It draws no cell, so its cost follows the

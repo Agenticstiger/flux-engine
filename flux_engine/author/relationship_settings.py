@@ -91,6 +91,10 @@ class RelationshipSettings:
     #: The statistics that were not, each with why.
     unused: List[_Note] = field(default_factory=list)
 
+    #: The statistics a rule could draw a column from, with the column, in the profile's order: one that is
+    #: held back, or that another statistic of the column comes before, is among them.
+    candidates: List[Tuple[Tuple[str, ...], str]] = field(default_factory=list)
+
     #: The statistic each setting was read from, by the emit's expose id, the rule's id and the key.
     origins: Dict[RuleSetting, Tuple[Tuple[str, ...], str]] = field(default_factory=dict)
 
@@ -112,6 +116,14 @@ class RelationshipSettings:
                         kept[key] = value
                         wrote.add((expose_id, rule, key))
         return wrote
+
+    def drawn(self, wrote: Set[RuleSetting]) -> FrozenSet[Tuple[str, str]]:
+        """Each column a setting in *wrote* has a rule draw, by expose id."""
+        return frozenset(
+            (expose, str(self.settings[expose][rule]["generates"]))
+            for expose, rule, key in wrote
+            if key == "generates"
+        )
 
     def generated(self, expose_id: str, wrote: Set[RuleSetting]) -> Set[str]:
         """The columns of *expose_id* that a setting in *wrote* has a rule draw."""
@@ -165,13 +177,15 @@ def plan_relationship_settings(
     held: Optional[Mapping[str, Any]] = None,
     laid_out: Optional[Mapping[str, Mapping[str, str]]] = None,
     tied: Optional[Mapping[str, Mapping[str, Tie]]] = None,
+    held_back: Optional[Mapping[Tuple[str, ...], str]] = None,
 ) -> RelationshipSettings:
     """The settings the joined-row statistics of *profile* give the rules of *contract*.
 
     *written* are the exposes the bundle writes a generator emit for, and *held* the ``invariants``
     blocks the bundle already has, by expose id: a setting there is kept. *laid_out* is the columns
     each written history sets, by expose id, with the role of each: no rule may generate one. *tied* is the
-    columns of each expose that a ``given`` or a copula ties to another one, with how. Nothing is
+    columns of each expose that a ``given`` or a copula ties to another one, with how, and *held_back* the
+    statistics no rule draws a column from, by their pointers, each with why. Nothing is
     planned unless the document names ``joinedRows`` in ``withoutNoise``.
     """
     plan = RelationshipSettings()
@@ -204,6 +218,7 @@ def plan_relationship_settings(
             exposes.get(parent) or {},
             (laid_out or {}).get(str(child), {}),
             (tied or {}).get(str(child), {}),
+            held_back or {},
         )
         # Expressions first: a check generates only once a setting names its column, and a
         # target is for a rule that generates.
@@ -236,6 +251,8 @@ class _Context:
     laid_out: Mapping[str, str] = field(default_factory=dict)
     #: The columns a ``given`` or a copula ties to another one, each with how.
     tied: Mapping[str, Tie] = field(default_factory=dict)
+    #: The statistics no rule draws a column from, by their pointers, each with why.
+    held_back: Mapping[Tuple[str, ...], str] = field(default_factory=dict)
 
     def holds(self, rule: str, key: str) -> bool:
         block = self.held.get(self.expose_id)
@@ -495,6 +512,9 @@ def _expression_draw(
     key = (context.expose_id, column)
     if context.holds(rule, "generates") or context.holds(rule, "distribution"):
         return "the bundle already holds a setting that generates this column, and it is kept"
+    context.plan.candidates.append((tokens, column))
+    if tokens in context.held_back:
+        return context.held_back[tokens]
     if key in context.claimed:
         return f"another statistic already sets the draw of column {column!r}"
     context.claimed.add(key)
