@@ -467,6 +467,12 @@ def json_lines(text: str) -> List[str]:
     return lines
 
 
+def _shown(path: PathLike) -> str:
+    """*path* as a refusal prints it: quoted when it is not plain text, so that it stays on one line."""
+    text = str(path)
+    return text if text.isprintable() else repr(text)
+
+
 def require_real_directory(path: PathLike, *, create: bool = False) -> Path:
     """*path* as a directory that is itself a directory, not a link to one.
 
@@ -484,9 +490,9 @@ def require_real_directory(path: PathLike, *, create: bool = False) -> Path:
     except FileNotFoundError:
         return target
     if stat.S_ISLNK(mode) or _is_junction(target):
-        raise FluxError(FLX_2118, f"{target} is a link")
+        raise FluxError(FLX_2118, f"{_shown(target)} is a link")
     if not stat.S_ISDIR(mode):
-        raise FluxError(FLX_2118, f"{target} is not a directory")
+        raise FluxError(FLX_2118, f"{_shown(target)} is not a directory")
     return target
 
 
@@ -501,7 +507,7 @@ def refuse_links_within(directory: PathLike) -> None:
             continue
         for entry in entries:
             if entry.is_symlink() or _is_junction(entry.path):
-                raise FluxError(FLX_2118, f"{entry.path} is a link")
+                raise FluxError(FLX_2118, f"{_shown(entry.path)} is a link")
             if entry.is_dir(follow_symlinks=False):
                 pending.append(Path(entry.path))
 

@@ -168,6 +168,34 @@ class _OnceAction(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
+class _EachKeyOnceAction(argparse.Action):
+    """``--sink-opt``, ``--to-opt``: a ``KEY=VALUE`` list that takes each key once.
+
+    A key has one value, so a second one is a usage error, not a quiet replace. The message says which
+    two repeat, and names the key when it is shaped like an option's: a person may have pasted a secret
+    in its place.
+    """
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: Optional[str] = None,
+    ) -> None:
+        given = list(getattr(namespace, self.dest, None) or ())
+        keys = [item.partition("=")[0] for item in given]
+        key = values.partition("=")[0]
+        if key in keys:
+            from flux_engine.sinks._options import option_name
+
+            parser.error(
+                f"{option_string} takes each key once, and {option_name(key)} is given again "
+                f"(number {len(keys) + 1} repeats number {keys.index(key) + 1}); keep the one you mean"
+            )
+        setattr(namespace, self.dest, [*given, values])
+
+
 def _sink_opt_type(item: str) -> str:
     """``argparse`` ``type=`` callable for ``--sink-opt``: the ``KEY=VALUE`` shape.
 
@@ -469,11 +497,11 @@ def _add_sink(parser: argparse.ArgumentParser, *, when: str) -> None:
     )
     parser.add_argument(
         "--sink-opt",
-        action="append",
+        action=_EachKeyOnceAction,
         type=_sink_opt_type,
         metavar="KEY=VALUE",
         help=(
-            "a --sink setting, repeatable, for example row-group-size=100000 or "
+            "a --sink setting, repeatable with each key once, for example row-group-size=100000 or "
             "uri=sim.duckdb; never a password: pass uri-env=VAR instead"
         ),
     )

@@ -1004,7 +1004,7 @@
         "choices": null
       },
       {
-        "class": "_AppendAction",
+        "class": "_EachKeyOnceAction",
         "option_strings": [
           "--sink-opt"
         ],
@@ -1014,7 +1014,7 @@
         "default": "None",
         "type": "_sink_opt_type",
         "required": false,
-        "help": "a --sink setting, repeatable, for example row-group-size=100000 or uri=sim.duckdb; never a password: pass uri-env=VAR instead",
+        "help": "a --sink setting, repeatable with each key once, for example row-group-size=100000 or uri=sim.duckdb; never a password: pass uri-env=VAR instead",
         "metavar": "KEY=VALUE",
         "choices": null
       },
@@ -1378,7 +1378,7 @@
         "choices": null
       },
       {
-        "class": "_AppendAction",
+        "class": "_EachKeyOnceAction",
         "option_strings": [
           "--sink-opt"
         ],
@@ -1388,7 +1388,7 @@
         "default": "None",
         "type": "_sink_opt_type",
         "required": false,
-        "help": "a --sink setting, repeatable, for example row-group-size=100000 or uri=sim.duckdb; never a password: pass uri-env=VAR instead",
+        "help": "a --sink setting, repeatable with each key once, for example row-group-size=100000 or uri=sim.duckdb; never a password: pass uri-env=VAR instead",
         "metavar": "KEY=VALUE",
         "choices": null
       },
@@ -3918,7 +3918,7 @@
         "choices": null
       },
       {
-        "class": "_AppendAction",
+        "class": "_EachKeyOnceAction",
         "option_strings": [
           "--to-opt"
         ],
@@ -3928,7 +3928,7 @@
         "default": "None",
         "type": "_to_opt_type",
         "required": false,
-        "help": "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable",
+        "help": "a setting of a Kafka --to target, repeatable with each key once, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable",
         "metavar": "KEY=VALUE",
         "choices": null
       },
@@ -4380,7 +4380,7 @@
         "choices": null
       },
       {
-        "class": "_AppendAction",
+        "class": "_EachKeyOnceAction",
         "option_strings": [
           "--to-opt"
         ],
@@ -4390,7 +4390,7 @@
         "default": "None",
         "type": "_to_opt_type",
         "required": false,
-        "help": "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable",
+        "help": "a setting of a Kafka --to target, repeatable with each key once, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable",
         "metavar": "KEY=VALUE",
         "choices": null
       },

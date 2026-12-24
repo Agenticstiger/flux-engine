@@ -192,3 +192,17 @@ def test_the_timeout_still_raises_rather_than_becoming_a_failed_result(
             await engine.validate(tmp_path, timeout=0.01)
 
     asyncio.run(go())
+
+
+@pytest.mark.unit
+def test_importing_the_facade_imports_neither_verify_nor_ship() -> None:
+    """Their first call does, so a host that only plans or runs does not wait for them."""
+    import subprocess
+    import sys
+
+    late = ("flux_engine.stages.verify", "flux_engine.stages.ship")
+    code = (
+        f"import sys, flux_engine.engine; print([name for name in {late!r} if name in sys.modules])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"

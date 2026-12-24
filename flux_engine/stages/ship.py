@@ -2228,13 +2228,13 @@ def _refuse_packed_records(
     if is_inside(bundle, state.resolve()) and is_inside(state.resolve(), bundle):
         raise FluxError(
             FLX_8003,
-            f"the state directory {state} is the bundle directory, so ship would pack it; keep "
+            f"the state directory {printable(str(state))} is the bundle directory, so ship would pack it; keep "
             "the state directory apart from the bundle",
         )
     if laid_out_as_state(bundle):
         raise FluxError(
             FLX_8003,
-            f"the bundle directory {bundle} holds an earlier run's state (runs/ or boundary/), "
+            f"the bundle directory {printable(str(bundle))} holds an earlier run's state (runs/ or boundary/), "
             "so ship would pack it; move it out of the bundle",
         )
     if not slices:

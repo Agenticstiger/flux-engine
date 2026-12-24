@@ -10,8 +10,12 @@ module is the ONLY place in flux_engine allowed to import ``rfc8785``
 pyproject.toml) and, by the same rule of one-place-to-get-right, the only
 place that imports ``hashlib`` -- KERNEL-SPEC §2's heading names this
 module for both. Every digest in the engine routes through
-:func:`canonical_bytes` and :func:`sha256_hex`, so a FLUX bundle and its
-engine agree on one digest, not two.
+:func:`sha256_hex` or :func:`sha256_hex_chunks`, over the bytes
+:func:`canonical_bytes` gives when it is a document's, so a FLUX bundle and
+its engine agree on one digest, not two. Two kinds of hash are not digests in
+this sense: a keyed one (HMAC-SHA-256), formed where it is used with the
+standard library's ``hmac``, and the one a signature check takes inside its
+own library.
 
 The pipeline, in order (KERNEL-SPEC §2.1):
 

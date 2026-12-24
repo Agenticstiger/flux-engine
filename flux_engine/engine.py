@@ -59,10 +59,8 @@ from flux_engine.stages.progress import EventSink
 from flux_engine.stages.replay import replay as _replay_stage
 from flux_engine.stages.run import run as _run_stage
 from flux_engine.stages.sample import sample as _sample_stage
-from flux_engine.stages.ship import ship as _ship_stage
 from flux_engine.stages.validate import validate as _validate_stage
 from flux_engine.stages.validate import validate_grades as _validate_grades_stage
-from flux_engine.stages.verify import verify as _verify_stage
 
 if TYPE_CHECKING:
     from flux_engine.concordance.sampling import SampleRequest
@@ -90,6 +88,20 @@ __all__ = [
     "validate_grades",
     "verify",
 ]
+
+
+def _verify_stage(*args: Any, **kwargs: Any) -> StageResult:
+    """:func:`flux_engine.stages.verify.verify`, imported by the first call: a host that only plans needs none of it."""
+    from flux_engine.stages.verify import verify as stage
+
+    return stage(*args, **kwargs)
+
+
+def _ship_stage(*args: Any, **kwargs: Any) -> StageResult:
+    """:func:`flux_engine.stages.ship.ship`, imported by the first call, as :func:`_verify_stage` is."""
+    from flux_engine.stages.ship import ship as stage
+
+    return stage(*args, **kwargs)
 
 
 async def _call(fn: Any, timeout: Optional[float], stage: str, /, **kwargs: Any) -> StageResult:
