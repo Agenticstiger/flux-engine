@@ -25,4 +25,8 @@ exclude = [
   # Placeholders in examples.
   '^https?://(localhost|127\.0\.0\.1)([:/]|$)',
   '^https?://([a-z0-9-]+\.)*example\.(com|org)([:/]|$)',
+  # Two DOIs whose pages do not answer this checker: one refuses the request (405), one sends it through a dozen
+  # redirects until the time is over. `scripts/research_refs.py --online` reads both from Crossref in the same workflow.
+  '^https://doi\.org/10\.1086/111605$',
+  '^https://doi\.org/10\.1117/12\.505591$',
 ]
