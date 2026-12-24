@@ -107,6 +107,8 @@ __all__ = [
     "declare_tracked_keys",
     "decline_history",
     "declared_lifecycle_members",
+    "declared_marker_column",
+    "drawn_in_a_pair",
     "fit_key_bins",
     "parent_candidates",
     "profile_relationship",
@@ -2114,6 +2116,27 @@ def _activation(
         )
     else:
         lifecycle.activation = column
+
+
+def declared_marker_column(contract_expose: Mapping[str, Any]) -> Optional[str]:
+    """The column of the ``lifecycle.endMarker`` a natural entity of the contract's expose declares, if any."""
+    semantics = contract_expose.get("semantics")
+    entities = semantics.get("entities") if isinstance(semantics, Mapping) else None
+    for entity in entities if isinstance(entities, list) else ():
+        lifecycle = entity.get("lifecycle") if isinstance(entity, Mapping) else None
+        if isinstance(lifecycle, Mapping) and entity.get("type") == "natural":
+            read = _column_and_value(lifecycle.get("endMarker"))
+            if read is not None:
+                return read[0]
+    return None
+
+
+def drawn_in_a_pair(plans: Sequence[ColumnPlan], column: str) -> bool:
+    """Whether *column* is drawn given another of *plans*, or another of them given it."""
+    return any(
+        ("given" in plan.declaration) if plan.name == column else column in _given_names(plan)
+        for plan in plans
+    )
 
 
 def _levels_weighted(plan: ColumnPlan) -> Optional[Dict[str, Fraction]]:

@@ -1057,8 +1057,15 @@ def declared_bounds_of(resolved: ResolvedEmit) -> Dict[str, Tuple[int, int]]:
 
 
 def _day_text(kind: str, value: int) -> str:
-    """*value*, epoch days or milliseconds of a column of *kind*, as the date or timestamp a bundle writes."""
-    return date_of_days(value).isoformat() if kind == KIND_DATE else format_rfc3339_ms(value)
+    """*value*, epoch days or milliseconds of a column of *kind*, as the date or timestamp a bundle writes.
+
+    A bound that a duration takes out of the calendar has no such spelling, so the text names the
+    last day before it.
+    """
+    try:
+        return date_of_days(value).isoformat() if kind == KIND_DATE else format_rfc3339_ms(value)
+    except (ValueError, OverflowError):
+        return "a day after 9999-12-31" if value > 0 else "a day before 0001-01-01"
 
 
 def _refuse_unfittable_end(

@@ -997,24 +997,29 @@ class RulePlan:
         *path* is the relationships followed from the expose, or from its previous version, to the
         row the column is read on.
         """
-        found: Set[Tuple[Tuple[str, ...], str, str]] = set()
-        for rule in self.rules:
-            if not rule.paths:
-                continue
-            checked = [
-                self._checked(text, rule, value=True)
-                for text in _value_texts(rule)
-                if text is not None
-            ]
-            if rule.when is not None:
-                checked.append(self._checked(rule.when, rule, value=False))
-            found.update(
-                (read.path[1:] if read.reach == "previous" else read.path, read.expose, read.column)
-                for text in checked
-                for read in text.reads
-                if read.reach == "link" or (read.reach == "previous" and len(read.path) > 1)
-            )
-        return frozenset(found)
+        return frozenset(read for rule in self.rules for read in self._link_reads(rule))
+
+    def _link_reads(self, rule: PlannedRule) -> Set[Tuple[Tuple[str, ...], str, str]]:
+        """What one rule adds to :meth:`link_paths`."""
+        if not rule.paths:
+            return set()
+        checked = [
+            self._checked(text, rule, value=True) for text in _value_texts(rule) if text is not None
+        ]
+        if rule.when is not None:
+            checked.append(self._checked(rule.when, rule, value=False))
+        return {
+            (read.path[1:] if read.reach == "previous" else read.path, read.expose, read.column)
+            for text in checked
+            for read in text.reads
+            if read.reach == "link" or (read.reach == "previous" and len(read.path) > 1)
+        }
+
+    def link_reader(self, path: Tuple[str, ...], expose_id: str, column: str) -> str:
+        """The id of the first rule that reads *column* of *expose_id* along *path* (:meth:`link_paths`)."""
+        return next(
+            rule.id for rule in self.rules if (path, expose_id, column) in self._link_reads(rule)
+        )
 
     def asof_date(self, relationship: str) -> Optional[str]:
         """The column that dates a read through *relationship*, or ``None`` when it has no as-of entry."""
