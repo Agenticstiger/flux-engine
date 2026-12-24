@@ -25,8 +25,12 @@ exclude = [
   # Placeholders in examples.
   '^https?://(localhost|127\.0\.0\.1)([:/]|$)',
   '^https?://([a-z0-9-]+\.)*example\.(com|org)([:/]|$)',
-  # Two DOIs whose pages do not answer this checker: one refuses the request (405), one sends it through a dozen
-  # redirects until the time is over. `scripts/research_refs.py --online` reads both from Crossref in the same workflow.
-  '^https://doi\.org/10\.1086/111605$',
-  '^https://doi\.org/10\.1117/12\.505591$',
+  # A DOI is read from Crossref or DataCite by `scripts/research_refs.py --online`, in the same workflow, with its
+  # title, first author and year. The publisher's page behind it refuses a checker, or is away, from day to day.
+  '^https://doi\.org/',
+]
+
+# Checked although an exclusion matches: the bibliography holds this one as an address, which the script does not read.
+include = [
+  '^https://doi\.org/10\.18434/mds2-3024$',
 ]
