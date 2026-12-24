@@ -15,8 +15,8 @@ these holds:
 
 * its ``fork.expires`` is at or before now. A clone with no expiry, which is every clone that is not a
   fork and a fork made without ``--ttl``, is never removed;
-* no writer holds its lock (the lock is taken without waiting and dropped at the end; a held one
-  is kept as running);
+* no writer holds its lock. A clone a writer holds is kept as running, without waiting for it. A check of
+  whether a clone runs holds the lock for an instant too, and a sweep waits that out for up to a second;
 * the user running the sweep owns it, and neither it nor the folder it is in grants group or other
   write permission (another user could swap an entry under the sweep);
 * nothing in it is a link, a pipe, a device or any other entry that is not a plain file or directory,
@@ -50,6 +50,7 @@ import re
 import secrets
 import stat
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -69,6 +70,8 @@ from typing import (
 from flux_engine.api.accuracy import IDENTIFIER_PATTERN
 from flux_engine.clone.calls import OUTCOMES_DIR, OUTCOMES_INDEX
 from flux_engine.clone.directory import (
+    _LOCK_RETRY_SECONDS,
+    _LOCK_RETRY_STEP,
     CONTROL_FILES,
     MAX_FILE_BYTES,
     _check_manifest,
@@ -326,17 +329,39 @@ def _read_manifest(fd: int) -> Tuple[str, Any]:
     return "ok", manifest
 
 
-def _lock(fd: int) -> bool:
-    """Take the writer's lock on the directory *fd* without waiting; ``False`` when another holds it."""
+def _ask(fd: int, operation: int) -> bool:
+    """Ask for a lock on the directory *fd* without blocking; ``False`` when another holder refuses it."""
     import fcntl
 
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, operation | fcntl.LOCK_NB)
     except OSError as error:
         if error.errno in _HELD:
             return False
         raise
     return True
+
+
+def _lock(fd: int, holder: str = "a writer") -> Optional[str]:
+    """Take the writer's lock on the directory *fd*: ``None`` when it is taken, else why it is not.
+
+    A writer and another sweep, which *holder* names, hold it exclusively, and a liveness probe
+    (:func:`~flux_engine.clone.directory.writer_lock_held`) shares it for an instant. So a lock that is
+    refused is asked for shared: refused again, a writer or a sweep has it, and that is said at once.
+    Granted, only probes had it, and the lock is asked for again, for as long as a writer that starts
+    waits a probe out.
+    """
+    import fcntl
+
+    deadline = time.monotonic() + _LOCK_RETRY_SECONDS
+    while not _ask(fd, fcntl.LOCK_EX):
+        if not _ask(fd, fcntl.LOCK_SH):
+            return f"running: {holder} holds its lock"
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        if time.monotonic() >= deadline:
+            return "another process kept looking at it, so it is left as it is: sweep it again"
+        time.sleep(_LOCK_RETRY_STEP)
+    return None
 
 
 def _has_manifest(descriptor: int) -> bool:
@@ -576,8 +601,9 @@ class _Sweep:
         if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             keep("it grants group or other write permission")
             return
-        if not _lock(descriptor):
-            keep("running: a writer holds its lock")
+        held = _lock(descriptor)
+        if held is not None:
+            keep(held)
             return
         # The lock goes with the descriptor, which the caller closes.
         if not _same(os.stat(name, dir_fd=folder, follow_symlinks=False), os.fstat(descriptor)):
@@ -658,8 +684,9 @@ class _Sweep:
             state, content = _read_manifest(descriptor)
             clone_id = str(content["cloneId"]) if state == "ok" else None
             entry = GcEntry(shown, clone_id)
-            if not _lock(descriptor):
-                self.kept.append(GcEntry(shown, clone_id, "running: another sweep holds its lock"))
+            held = _lock(descriptor, "another sweep")
+            if held is not None:
+                self.kept.append(GcEntry(shown, clone_id, held))
                 return
             found = _Found()
             _walk(descriptor, "root", "", remove=False, found=found)

@@ -456,7 +456,7 @@ are in no leaf, manifest, checkpoint or receipt.
   sweep of them is not refused for their mode. A refusal exits 1 and a bad `--at` or `--ttl` exits 2.
 - **Gc.** `fluxsim clone gc PATH [PATH ...] [--dry-run] [--json]` is the only thing that removes a fork. Each path is a
   clone directory or a folder whose immediate children are clone directories; nothing is searched below that. A clone
-  is removed only when its `fork.expires` has passed, no writer holds its lock (the lock is taken without waiting), the
+  is removed only when its `fork.expires` has passed, no writer holds its lock (which a sweep does not wait for), the
   user running the sweep owns it, neither it nor the folder that holds it grants group or other write permission (a
   sticky folder is taken when root or the user owns it), and nothing in it is a link or an entry other than a plain
   file or directory. A `clone.json` that cannot be read as a manifest, whatever is wrong with it, keeps the clone. A
