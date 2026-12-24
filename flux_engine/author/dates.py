@@ -28,7 +28,6 @@ Each published pair and calendar histogram is used or recorded as unused with it
 from __future__ import annotations
 
 import copy
-import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
@@ -49,6 +48,7 @@ from flux_engine.author.gap_fit import (
     longest_without_leak,
 )
 from flux_engine.author.orders import DateOrder
+from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.contract import LogicalKind
 from flux_engine.seam.coverage import printable
@@ -358,7 +358,7 @@ def _state_text(key: Any, number: bool) -> str:
         except ArithmeticError:
             return ""
         text = "0" if value == 0 else format(value.normalize(), "f")
-    return unicodedata.normalize("NFC", text)
+    return nfc(text)
 
 
 def _duration(

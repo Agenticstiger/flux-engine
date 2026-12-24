@@ -14,10 +14,10 @@ a plan can record them.
 
 from __future__ import annotations
 
-import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
 
+from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError
 from flux_engine.seam import store_reader
 from flux_engine.seam.coverage import printable
@@ -88,11 +88,7 @@ class _Budget:
 
 def _keyed_as_authored(axes: List[List[str]]) -> bool:
     """Whether every name of every axis is the key the generator reads it under (NFC, no NUL)."""
-    return all(
-        "\x00" not in name and unicodedata.normalize("NFC", name) == name
-        for axis in axes
-        for name in axis
-    )
+    return all("\x00" not in name and nfc(name) == name for axis in axes for name in axis)
 
 
 def _one(

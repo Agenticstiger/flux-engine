@@ -430,3 +430,33 @@ def test_the_hashlib_containment_check_can_fire() -> None:
         or (isinstance(node, ast.ImportFrom) and node.module == "hashlib")
     ]
     assert len(found) == 2
+
+
+# ---------------------------------------------------------------------------
+# One function puts text in Unicode normal form C
+# ---------------------------------------------------------------------------
+
+#: The modules that call ``unicodedata.normalize`` themselves, and why each may.
+_NORMALISES_ITSELF = {
+    "flux_stats/reading.py": "holds the shared function",
+    "flux_stats/spelling.py": "reads a number, and flux_stats.reading imports it",
+    "flux_engine/concordance/boundary/state_document.py": "refuses a long run of marks first",
+    "flux_engine/evidence/pack.py": "another form, over a name of at most 255 characters",
+    "flux_engine/sample/protect.py": "another form, over a name about as long as the one asked for",
+}
+
+
+def test_only_the_named_modules_call_the_interpreters_normalisation() -> None:
+    """Everything else goes through ``flux_stats.reading.nfc``, whose time grows with the length."""
+    root = Path(__file__).resolve().parents[1]
+    sources = {
+        path.relative_to(base).as_posix(): path.read_text(encoding="utf-8")
+        for base, package in (
+            (root, "flux_engine"),
+            (root / "packages/flux-stats/src", "flux_stats"),
+        )
+        for path in (base / package).rglob("*.py")
+    }
+    calling = {name for name, text in sources.items() if "unicodedata.normalize(" in text}
+    assert calling == set(_NORMALISES_ITSELF)
+    assert not [name for name, text in sources.items() if "from unicodedata import" in text]

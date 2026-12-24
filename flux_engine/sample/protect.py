@@ -261,6 +261,14 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def _reads_alike(declared: str, asked: str) -> bool:
+    """Whether the two names are one to a reader. *asked* has a bound on its length and *declared*
+    has none, so one too long to be the same name is not folded: composing puts at most four
+    characters in one, and folding case drops none."""
+    folded = _fold(asked)
+    return len(declared) <= 4 * len(folded) and _fold(declared) == folded
+
+
 def _mac(key: bytes, data: bytes) -> bytes:
     return hmac.new(key, data, "sha256").digest()
 
@@ -1082,7 +1090,7 @@ def _read_policy(port: Port, principal: Optional[str]) -> _Policy:
         declared = {r.principal for rules in restrictions.values() for r in rules}
         declared.update(f.principal for f in filters)
         asked = nfc(principal)
-        if asked not in declared and any(_fold(d) == _fold(asked) for d in declared):
+        if asked not in declared and any(_reads_alike(d, asked) for d in declared):
             raise _refuse(
                 port,
                 "the principal",

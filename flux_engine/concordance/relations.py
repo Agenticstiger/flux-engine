@@ -22,18 +22,18 @@ by the grammar (``FLX-5034``), so a malformed contract can only refuse a block, 
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 from flux_stats.fidelity import RelationshipSchema, RelationsSchema
+from flux_stats.reading import nfc
 
 __all__ = ["ContractRelations", "ContractRelationship", "relations_from_contract"]
 
 
 def _nfc(text: Any) -> str:
-    return unicodedata.normalize("NFC", str(text))
+    return nfc(str(text))
 
 
 @dataclass(frozen=True)

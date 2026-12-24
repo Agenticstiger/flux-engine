@@ -238,8 +238,45 @@ def nfc(text: str) -> str:
     spellings of the same word are the same word, and a digest that
     disagreed about that would be a digest of the input's encoding rather
     than of its content.
+
+    The time it takes grows with the length of *text* on every Python this
+    package supports.
     """
+    if (
+        len(text) > _SHORT_RUN
+        and any(map(_starts_with_mark, set(text[::_SHORT_RUN])))
+        and not unicodedata.is_normalized("NFC", text)
+    ):
+        text = _in_canonical_order(text)
     return unicodedata.normalize("NFC", text)
+
+
+#: A run of combining marks this long or shorter is left to the interpreter. A longer one holds a
+#: character at a multiple of this position, so :func:`nfc` looks at those and no others.
+_SHORT_RUN = 256
+
+
+def _starts_with_mark(character: str) -> bool:
+    """Whether *character*, decomposed, starts with a combining mark (U+0F73 does, and is none)."""
+    return unicodedata.combining(unicodedata.normalize("NFD", character)[0]) != 0
+
+
+def _in_canonical_order(text: str) -> str:
+    """Normal form D of *text*: each character decomposed, each run of marks sorted by its class."""
+    parts = {character: tuple(unicodedata.normalize("NFD", character)) for character in set(text)}
+    ordered: List[str] = []
+    run: List[str] = []
+    for character in text:
+        for part in parts[character]:
+            if unicodedata.combining(part):
+                run.append(part)
+                continue
+            # The sort is stable, as canonical ordering is.
+            ordered.extend(sorted(run, key=unicodedata.combining))
+            run.clear()
+            ordered.append(part)
+    ordered.extend(sorted(run, key=unicodedata.combining))
+    return "".join(ordered)
 
 
 def parse_rfc3339_ms(text: str) -> int:

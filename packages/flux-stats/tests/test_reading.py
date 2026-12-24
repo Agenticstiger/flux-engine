@@ -14,10 +14,12 @@ package supports. The columns are a small dataclass, as a profiler's would be.
 from __future__ import annotations
 
 import functools
+import itertools
 import random
 import re
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -26,6 +28,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import pytest
 
+from flux_stats import reading
 from flux_stats.errors import FluxError, catalog
 from flux_stats.fixedpoint import Grid, Interval
 from flux_stats.reading import (
@@ -107,6 +110,57 @@ def test_nfc_composes_and_leaves_composed_text_alone() -> None:
     assert nfc("é") == "é"
     assert nfc("é") == "é"
     assert nfc("plain") == "plain"
+
+
+#: Marks of several classes, one that is two marks in one (U+0344), one that is a mark only once
+#: it is decomposed (U+0F73), letters that hold marks, and letters that hold none.
+_MARKED = "\u0301\u0316\u0323\u0338\u0345\u0344\u0f73\u093c\u3099"
+_LETTERS = "ae\u00e9\u1f82\u1100\u1161\uac00\u5b57\ud800\U0001d15e"
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_nfc_of_a_text_with_long_runs_of_marks_is_the_interpreters(seed: int) -> None:
+    rng = random.Random(seed)
+    text = "".join(
+        "".join(rng.choices(_LETTERS, k=rng.randint(0, 3)))
+        + "".join(rng.choices(_MARKED, k=rng.choice((0, 1, 40, 255, 256, 257, 900))))
+        for _ in range(rng.randint(1, 5))
+    )
+    assert nfc(text) == unicodedata.normalize("NFC", text)
+
+
+@pytest.mark.parametrize("lead", [0, 1, 255, 256, 300])
+@pytest.mark.parametrize("marks", ["\u0301\u0316", "\u0f73\u0316", "\u0344\u0316"])
+def test_no_long_run_of_marks_out_of_order_reaches_the_interpreter(
+    monkeypatch: pytest.MonkeyPatch, marks: str, lead: int
+) -> None:
+    text = "a" * lead + marks * 5_000 + "b"
+    given: List[str] = []
+    real = unicodedata.normalize
+
+    def spy(form: Any, value: str) -> str:
+        given.append(value)
+        return real(form, value)
+
+    monkeypatch.setattr(unicodedata, "normalize", spy)
+    nfc(text)
+    whole = [value for value in given if len(value) > 1]
+    assert len(whole) == 1
+    decomposed = [part for character in whole[0] for part in real("NFD", character)]
+    classes = [unicodedata.combining(part) for part in decomposed]
+    assert all(not after or before <= after for before, after in itertools.pairwise(classes))
+
+
+#: Ordinary words of a script that writes marks, in normal form C.
+HINDI = "\u0939\u093f\u0928\u094d\u0926\u0940 \u0935\u093f\u0915\u094d\u0930\u092e " * 1_000
+
+
+def test_a_text_with_no_long_run_is_handed_to_the_interpreter_as_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reading, "_in_canonical_order", lambda _text: pytest.fail("reordered"))
+    for text in ("\u00e9" * 10_000, "a" * 10_000, "\u0301\u0316" * 128, "\u5b57" * 10_000, HINDI):
+        assert nfc(text) == unicodedata.normalize("NFC", text)
 
 
 # ---------------------------------------------------------------------------

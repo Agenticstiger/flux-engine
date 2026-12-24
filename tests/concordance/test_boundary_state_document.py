@@ -24,6 +24,7 @@ The tests pin four things.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import itertools
 import json
 import os
@@ -1410,10 +1411,20 @@ def test_a_category_too_long_for_the_reader_is_not_written_as_a_document_nobody_
     for row in rows:
         if row["market"] == "uk":
             row["market"] = long_level
-    state = _form(block, _slice_file(tmp_path, rows, "long.ndjson"), state_dir)
+    uri = _slice_file(tmp_path, rows, "long.ndjson")
+    error = _refused(lambda: _form(block, uri, state_dir))
+    assert "max_string_chars" in str(error)
+    assert not state_dir.exists()
+
+
+def test_the_writer_reads_the_document_back_before_it_writes_it(
+    tmp_path: Path, state: CommittedState
+) -> None:
     out = tmp_path / "out"
     out.mkdir()
-    error = _refused(lambda: write_state_document(out / "doc.json", state))
+    renamed = dataclasses.replace(state, expose_id="x" * 70_000)
+    error = _refused(lambda: write_state_document(out / "doc.json", renamed))
+    assert "the output would not be a document this reader reads" in str(error)
     assert "max_string_chars" in str(error)
     assert list(out.iterdir()) == []
 
@@ -2017,16 +2028,29 @@ def test_the_owner_is_told_of_a_level_the_reader_would_refuse_and_nothing_is_wri
     for row in rows:
         if row["market"] == "uk":
             row["market"] = level
-    state = _form(block, _slice_file(tmp_path, rows, "marks.ndjson"), state_dir)
-    out = tmp_path / "out"
-    out.mkdir()
+    uri = _slice_file(tmp_path, rows, "marks.ndjson")
     if written:
-        target = write_state_document(out / "doc.json", state, signer=_signer())
+        state = _form(block, uri, state_dir)
+        target = write_state_document(tmp_path / "doc.json", state, signer=_signer())
         check_owner_signature(
             read_state_document(target), _public(OWNER_SEED), where="the document"
         )
         return
-    error = _refused(lambda: write_state_document(out / "doc.json", state, signer=_signer()))
+    error = _refused(lambda: _form(block, uri, state_dir))
     assert "would not be a document this reader reads" in str(error)
     assert TOO_MANY_MARKS in str(error)
-    assert list(out.iterdir()) == []
+    assert not state_dir.exists()
+
+
+def test_records_whose_document_no_reader_takes_leave_a_state_directory_as_it_was(
+    block: Dict[str, Any], tmp_path: Path, state_dir: Path, state: CommittedState
+) -> None:
+    before = _tree(state_dir)
+    level = "uk" + ACUTE * 31
+    block["extension"]["fidelity"]["columns"]["market"]["support"]["values"] = ["ie", level]
+    rows = [
+        dict(row, market=level) if row["market"] == "uk" else dict(row)
+        for row in block["committedSlice"]
+    ]
+    _refused(lambda: _form(block, _slice_file(tmp_path, rows, "marks.ndjson"), state_dir))
+    assert _tree(state_dir) == before

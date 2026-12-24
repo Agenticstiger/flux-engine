@@ -33,7 +33,6 @@ one is not ``FLX-6109``.
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
@@ -42,6 +41,7 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.expr2.errors import FLX_6112, Expr2Error
 from flux_stats.fidelity import split_type_params
+from flux_stats.reading import nfc
 
 __all__ = [
     "ColumnType",
@@ -290,7 +290,7 @@ def column_type(
 
 def _nfc(text: str) -> str:
     # column_type never raises: a level that is not a string stays as given.
-    return unicodedata.normalize("NFC", text) if isinstance(text, str) else text
+    return nfc(text) if isinstance(text, str) else text
 
 
 _POW10: List[int] = [10**power for power in range(64)]

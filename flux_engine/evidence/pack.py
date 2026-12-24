@@ -750,10 +750,13 @@ def _caseless(name: str) -> str:
     folds case, and macOS's also treats canonically equivalent names as one, so
     ``FLUX.LOCK``, or ``flux.lock`` spelled with a KELVIN SIGN for its ``k``,
     is ``flux.lock`` there. Matching more names than one filesystem does only
-    reads more members, which only refuses more.
+    reads more members, which only refuses more. A name past 255 characters is returned as it is:
+    every name it is compared with is shorter, and neither form is shorter than the name.
     """
     import unicodedata
 
+    if len(name) > 255:
+        return name
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 

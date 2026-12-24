@@ -90,6 +90,26 @@ _MOST_ORDINAL = 9_007_199_254_740_991
 #: covers the drift of hosts that keep time at all without letting a document be dated a day ahead.
 CLOCK_SKEW_ALLOWANCE_MS = 5 * 60 * 1000
 
+#: The encodings of the points of edwards25519 whose order divides 8, the sign bit cleared, two of
+#: them (p and p + 1) in a second spelling a decoder may take. No owner has such a key.
+_SMALL_ORDER_KEYS = frozenset(
+    bytes.fromhex(encoding)
+    for encoding in (
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    )
+)
+
+
+def _has_small_order(public_key: bytes) -> bool:
+    """Whether the 32 raw bytes of an ed25519 public key encode a point of small order."""
+    return public_key[:31] + bytes([public_key[31] & 0x7F]) in _SMALL_ORDER_KEYS
+
 
 def _refuse(where: str, why: str) -> FluxError:
     return FluxError(FLX_5046, f"{where} {why}")
@@ -173,7 +193,8 @@ def check_owner_signature(
 ) -> OwnerAttestation:
     """The attestation of *document* by *trusted_key*, or ``FLX-5046``.
 
-    *trusted_key* is the owner's 32-byte raw ed25519 public key as the consumer was handed it. The
+    *trusted_key* is the owner's 32-byte raw ed25519 public key as the consumer was handed it; one
+    of small order identifies no owner and is refused. The
     document must be of format 1-1-0 and carry a signature that names this key
     (:func:`~flux_engine.concordance.boundary.state_document.owner_key_id`) and verifies against it
     over :func:`~flux_engine.concordance.boundary.state_document.state_signing_payload`. The
@@ -184,6 +205,11 @@ def check_owner_signature(
     """
     if len(trusted_key) != 32:
         raise _refuse(where, "was to be checked against an owner key that is not 32 raw bytes")
+    if _has_small_order(trusted_key):
+        raise _refuse(
+            where,
+            "was to be checked against an owner key of small order, which identifies no owner",
+        )
     _refuse_old_format(document, where)
     signature = document.signature
     if signature is None:

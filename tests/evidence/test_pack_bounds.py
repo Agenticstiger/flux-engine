@@ -16,6 +16,7 @@ import gzip
 import io
 import shutil
 import tarfile
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -208,6 +209,15 @@ def test_verify_refuses_a_lockfile_under_a_name_a_caseless_filesystem_reads_as_i
     files = {"world.flux.yml": b"fluxVersion: 0.5.0\nkind: World\n", lock: _bomb().encode("utf-8")}
     assert verify_evidence(_archive(tmp_path / "x.flux.tgz", files)) == 1
     assert lock in capsys.readouterr().out
+
+
+def test_a_member_name_longer_than_any_name_looked_for_is_compared_as_it_is(monkeypatch) -> None:
+    name = "flux.lock" + "\u0301\u0316" * 5_000
+    # Undone before the test ends: pytest normalises text itself.
+    with monkeypatch.context() as patched:
+        patched.setattr(unicodedata, "normalize", _never)
+        found = evidence_pack._caseless(name)
+    assert found == name
 
 
 def test_verify_reads_the_archive_once_front_to_back(tmp_path, monkeypatch) -> None:

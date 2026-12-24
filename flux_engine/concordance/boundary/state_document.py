@@ -46,7 +46,7 @@ import base64
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Set, Tuple, Union
@@ -243,7 +243,9 @@ def form_state(
 
     The path ``verify`` and ``ship`` take: the fidelity block is compiled from the contract
     and the emit entry, a block that declares statistics over a relationship is refused
-    (``FLX-5039``) before the slice is read, the slice is read and the store commits it.
+    (``FLX-5039``) before the slice is read, the slice is read and the store commits it. Records
+    whose document the reader would refuse are refused here (``FLX-5044``), before the store keeps
+    anything of them.
     The owner's *committed_at*, else *stamped_at*, dates a state formed for the first time. A
     state the store already holds keeps the date it was given, so two documents of one record set
     carry one time, and a *committed_at* that differs from the held one is refused (``FLX-5044``)
@@ -282,8 +284,11 @@ def form_state(
     _refuse_undeclared_levels(rows, compiled.block)
     # A trial formation, before the boundary keeps anything: a record set the statistic refuses
     # (a group below records.min, a value outside its range) must not leave an ordinal or a
-    # blinding value in the state directory for records that were never committed.
-    commit_state(
+    # blinding value in the state directory for records that were never committed. Nor must one
+    # whose document no reader would take, so the trial is written out with a stand-in for the
+    # slice's digest, which only the kept blinding value gives. It carries no signature, so only a
+    # document within some 250 bytes of the reader's bound on bytes can still be refused later.
+    trial = commit_state(
         rows=rows,
         compiled=compiled,
         ordinal=1,
@@ -291,6 +296,8 @@ def form_state(
         blinding=generate_blinding(),
         slice_reference=reference,
     )
+    trial = replace(trial, slice_sealed="hmac-sha256:" + "0" * 64)
+    _refuse_unreadable(render_state_document(trial), "the committed state")
     failure: Optional[str] = None
     state: Optional[CommittedState] = None
     try:
@@ -411,6 +418,21 @@ def render_state_document(state: CommittedState, *, signer: Optional[Any] = None
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 
 
+def _refuse_unreadable(text: str, where: str) -> None:
+    """Refuse the *text* of a document this reader would refuse.
+
+    A category of the data longer than the reader's bound, say, would otherwise leave the owner
+    with a file nobody can read.
+    """
+    unreadable: Optional[str] = None
+    try:
+        load_state_document(text.encode("ascii"), where="the document")
+    except FluxError as error:
+        unreadable = error.detail
+    if unreadable is not None:
+        _refuse(where, f"would not be a document this reader reads: {unreadable}")
+
+
 def write_state_document(
     path: Union[str, Path], state: CommittedState, *, signer: Optional[Any] = None
 ) -> Path:
@@ -422,15 +444,7 @@ def write_state_document(
     """
     target = Path(path)
     text = render_state_document(state, signer=signer)
-    # A document this reader would refuse is not written: a category of the data longer than the
-    # reader's bound, say, would otherwise leave the owner with a file nobody can read.
-    unreadable: Optional[str] = None
-    try:
-        load_state_document(text.encode("ascii"), where="the document")
-    except FluxError as error:
-        unreadable = error.detail
-    if unreadable is not None:
-        _refuse("the output", f"would not be a document this reader reads: {unreadable}")
+    _refuse_unreadable(text, "the output")
     failure: Optional[str] = None
     try:
         write_text_new(target, text, mode=0o600)

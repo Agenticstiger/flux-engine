@@ -30,7 +30,7 @@ import os
 import stat
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 import pytest
 
@@ -1009,3 +1009,67 @@ def test_a_path_in_a_ledger_refusal_is_printed_with_its_control_characters_writt
     ledger.path.write_text("not json", encoding="utf-8")
     message = _refused(lambda: ledger.refuse_stale(found, where=WHERE))
     assert "con\\u000asumer" in message and "con\nsumer" not in message
+
+
+# ---------------------------------------------------------------------------
+# An owner key of small order
+# ---------------------------------------------------------------------------
+
+_P = 2**255 - 19
+_D = -121665 * pow(121666, -1, _P) % _P
+
+
+def _sum(one: Tuple[int, int], other: Tuple[int, int]) -> Tuple[int, int]:
+    """The sum of two points of edwards25519, by the addition law of RFC 8032."""
+    (x1, y1), (x2, y2) = one, other
+    product = _D * x1 * x2 * y1 * y2 % _P
+    return (
+        (x1 * y2 + x2 * y1) * pow(1 + product, -1, _P) % _P,
+        (y1 * y2 + x1 * x2) * pow(1 - product, -1, _P) % _P,
+    )
+
+
+def _xs(y: int) -> List[int]:
+    """Every x with (x, y) on the curve."""
+    square = (y * y - 1) * pow(_D * y * y + 1, -1, _P) % _P
+    root = pow(square, (_P + 3) // 8, _P)
+    if root * root % _P != square:
+        root = root * pow(2, (_P - 1) // 4, _P) % _P
+    return sorted({root, -root % _P}) if root * root % _P == square else []
+
+
+def _small_order_encodings() -> List[bytes]:
+    """Every 32-byte encoding of a y below 2**255 whose points have an order that divides 8."""
+    found = []
+    for encoded in consumer_module._SMALL_ORDER_KEYS:
+        y = int.from_bytes(encoded, "little")
+        xs = _xs(y % _P)
+        assert xs, encoded.hex()
+        for x in xs:
+            point = (x, y % _P)
+            for _ in range(3):
+                point = _sum(point, point)
+            assert point == (0, 1), encoded.hex()
+        found.append(encoded)
+    return found
+
+
+def test_the_listed_keys_are_all_the_points_of_small_order_and_their_second_spellings() -> None:
+    encodings = _small_order_encodings()
+    ys = {int.from_bytes(encoded, "little") for encoded in encodings}
+    # Eight points in all: the identity, one of order 2, two of order 4 and four of order 8.
+    assert len({(x, y % _P) for y in ys for x in _xs(y % _P)}) == 8
+    assert all(y + _P in ys for y in ys if y + _P < 2**255)
+
+
+@pytest.mark.parametrize("sign", [0, 0x80])
+def test_an_owner_key_of_small_order_is_refused_whatever_was_signed(
+    signed: Dict[str, Any], sign: int
+) -> None:
+    for encoded in _small_order_encodings():
+        key = encoded[:31] + bytes([encoded[31] | sign])
+        document = copy.deepcopy(signed)
+        document["signature"]["keyId"] = owner_key_id(key)
+        read = _load(document)
+        message = _refused(lambda read=read, key=key: check_owner_signature(read, key, where=WHERE))
+        assert "small order" in message
