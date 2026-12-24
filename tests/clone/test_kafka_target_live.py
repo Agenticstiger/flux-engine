@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import subprocess
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
@@ -60,10 +61,14 @@ DAY = 86_400_000
 @dataclass(frozen=True)
 class Cluster:
     bootstrap: str
+    #: The broker's container, and its address for a command that runs in it.
+    container: str = ""
+    internal: str = ""
 
 
-@pytest.fixture(scope="module")
-def cluster() -> Iterator[Cluster]:
+@contextmanager
+def one_broker(**settings: str) -> Iterator[Cluster]:
+    """One Kafka node on a network of its own, with these ``KAFKA_*`` settings beside the tests' own."""
     if not _docker_works():
         pytest.skip("needs Docker to start Kafka")
     tag = uuid.uuid4().hex[:10]
@@ -87,15 +92,22 @@ def cluster() -> Iterator[Cluster]:
             "-e", "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0",
             "-e", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=false",
             "-e", f"KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS={RETENTION_CHECK_MS}",
+            *(word for name, value in settings.items() for word in ("-e", f"{name}={value}")),
             KAFKA_IMAGE,
         )  # fmt: skip
         bootstrap = f"127.0.0.1:{port}"
         admin = AdminClient({"bootstrap.servers": bootstrap})
         _wait("Kafka", lambda: admin.list_topics(timeout=3) is not None, 120)
-        yield Cluster(bootstrap=bootstrap)
+        yield Cluster(bootstrap=bootstrap, container=broker, internal=f"{broker}:19092")
     finally:
         subprocess.run(["docker", "rm", "-f", "-v", broker], capture_output=True)
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+@pytest.fixture(scope="module")
+def cluster() -> Iterator[Cluster]:
+    with one_broker() as found:
+        yield found
 
 
 @pytest.fixture(scope="module")
@@ -120,8 +132,10 @@ def target_of(cluster: Cluster, prefix: str) -> KafkaRowTarget:
     return KafkaRowTarget(settings, broker=broker, prefix_given=True)
 
 
-def read_all(cluster: Cluster, topic: str) -> List[Tuple[bytes, bytes]]:
-    """Every record a read-committed consumer sees on *topic*: ``(key, value)``."""
+def read_all(
+    cluster: Cluster, topic: str, isolation: str = "read_committed"
+) -> List[Tuple[bytes, bytes]]:
+    """Every record a consumer of this *isolation* sees on *topic*: ``(key, value)``."""
     consumer = Consumer(
         {
             "bootstrap.servers": cluster.bootstrap,
@@ -129,7 +143,7 @@ def read_all(cluster: Cluster, topic: str) -> List[Tuple[bytes, bytes]]:
             "enable.auto.commit": False,
             "enable.partition.eof": True,
             "auto.offset.reset": "earliest",
-            "isolation.level": "read_committed",
+            "isolation.level": isolation,
         }
     )
     try:
