@@ -1,0 +1,9 @@
+fluxVersion: "0.5.0"
+kind: Persona
+id: persona-lender
+name: Persona for the lending desks
+metadata:
+  owner:
+    team: reading-room
+spec:
+  traits: { digitalFluency: 0.5 }

@@ -31,12 +31,13 @@ def plans_of(
     counts: Optional[Mapping[str, Mapping[str, CountsEntry]]] = None,
     rules_for: Optional[Callable[[str], Mapping[str, Any]]] = None,
     asof_links: Optional[Collection[Tuple[str, str]]] = frozenset(),
+    linked_rows: bool = True,
 ) -> Dict[str, GeneratorPlan]:
     """The related plans of ``document``'s exposes; ``declared`` has each one's columns and rows.
 
     ``emit`` is the versioned expose: its ``sub_id`` is a related column too. ``rules_for`` names
-    the arguments of one expose's ``plan_rules`` beyond the usual ones,
-    and ``asof_links`` is :func:`relate_plans`' own.
+    the arguments of one expose's ``plan_rules`` beyond the usual ones, and ``asof_links`` and
+    ``linked_rows`` are :func:`relate_plans`' own.
     """
     keys = compile_keys(document)
     assert keys is not None
@@ -77,7 +78,16 @@ def plans_of(
             generator_version=GENERATOR_VERSION_2,
         )
     return relate_plans(
-        plans, keys, None, None, counts, document, None, dict(bindings), asof_links=asof_links
+        plans,
+        keys,
+        None,
+        None,
+        counts,
+        document,
+        None,
+        dict(bindings),
+        asof_links=asof_links,
+        linked_rows=linked_rows,
     )
 
 

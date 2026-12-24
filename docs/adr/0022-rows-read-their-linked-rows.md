@@ -311,3 +311,22 @@ specifies two forms for them: a copy of a foreign key, and a bounds form over an
   interval holds none keeps the key it drew and is counted infeasible.
 - A violating share, a path through the link such a rule sets, and a bounds form over a key with gaps are the next
   steps.
+
+## Amendment of 2026-12-23: a link whose key a dependency sets reads the row the key names
+
+Section 2 reads a link at the row its foreign key picked. A contract `dependency` can set that key: it draws the key once
+for each value it depends on, on a stream of its own (EXPR-SPEC-2 section 8), and every row of the value stores it. The
+link still read the relationship's own pick, so a rule that derives `branch_code` from `branch.code`, over a branch a
+genre decides, read another branch than the stored one on most rows. `fluxsim verify` joins the written keys, so it
+failed the run.
+
+- **The read.** The link repeats the dependency's draw for the row's values and reads the row it named. The draw is a
+  function of those values alone, so the row is the same wherever the link is read: by a rule or a `within` date of the
+  emit, by a copy, and by a path of another emit that crosses the link. No key moves, and nothing is searched for.
+- **The other rows.** A row with a NULL among those values is not covered, stores the key it drew for itself, and reads
+  that one. A NULL key, from the dependency's band or from a condition on the link, reaches no row.
+- **What stays refused.** A column drawn `given` a column of the linked row, a foreign key copied through the link, and
+  a weight or a layout on it are refused as before, since each takes the relationship's own pick.
+- **Plans.** The foreign key's entry in the generator plan says `linkedRow: "dependency"`, and the plan says
+  `linkedRows: "named"` (ADR 0017, the amendments of the same day), only where something reads through such a link. A
+  recorded plan without the key, and a clone of its run, keep the rows they were made with.

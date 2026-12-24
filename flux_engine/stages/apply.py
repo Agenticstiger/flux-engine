@@ -113,6 +113,8 @@ from flux_engine.stages.plan import (
     END_SHARE_PLAN_KEY,
     LINEAGE_NAMES_PLAN_KEY,
     LINEAGE_NAMES_WITHOUT_CREDENTIALS,
+    LINKED_ROWS_NAMED,
+    LINKED_ROWS_PLAN_KEY,
     MAX_ROWS_PLAN_KEY,
     PROJECTED_GIVENS_AFTER,
     PROJECTED_GIVENS_OVERRIDES,
@@ -151,6 +153,7 @@ __all__ = [
     "plan_projected_givens",
     "plan_override_givens",
     "plan_projected_reads",
+    "plan_linked_rows",
     "plan_lineage_names",
     "plan_kernel",
     "require_plan_shortfalls",
@@ -292,6 +295,7 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     plan_version_counts(document)
     plan_projected_givens(document)
     plan_projected_reads(document)
+    plan_linked_rows(document)
     plan_lineage_names(document)
     require_known_formats(document)
     require_known_text(document)
@@ -507,6 +511,22 @@ def plan_projected_reads(plan_document: Mapping[str, Any]) -> bool:
     )
 
 
+def plan_linked_rows(plan_document: Mapping[str, Any]) -> bool:
+    """Whether a recorded plan's links read the rows they name, or the refusal (``FLX-2102``).
+
+    A plan with ``linkedRows`` says ``"named"`` (ADR 0017, the amendments of 2026-12-23). A plan
+    without it reads through no such ``asOf`` entry and no key a history carries or a dependency sets,
+    or was made by an engine that read another row there; it is run that way, so it keeps its bytes.
+    Any other value is refused as ``historyEndShare`` is.
+    """
+    return _marker_named(
+        plan_document,
+        LINKED_ROWS_PLAN_KEY,
+        LINKED_ROWS_NAMED,
+        "reads the row a link picked where the entry or the stored key names another",
+    )
+
+
 def plan_lineage_names(plan_document: Mapping[str, Any]) -> bool:
     """Whether a recorded plan names its datasets without their credentials, or the refusal (``FLX-2102``).
 
@@ -552,6 +572,8 @@ def _recorded_era(plan_document: Mapping[str, Any]) -> "_pipeline.PlanEra":
         history_targets=True,
         emptied_keys=True,
         unnamed_versions=True,
+        linked_rows=plan_linked_rows(plan_document),
+        projected_links=True,
     )
 
 

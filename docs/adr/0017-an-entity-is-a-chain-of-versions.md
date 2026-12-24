@@ -1351,3 +1351,36 @@ A rule of any form that sets the natural entity, the start, the end, the `activa
 `FLX-6203`. A rule may read any of them. `init` tracks no column that a rule sets, with a `when` or without, and writes
 no `generates` onto a column the history tracks or ends on. A recorded plan that holds such a rule is run as it was
 made.
+
+## Amendment of 2026-12-23: an entry dates every read through its link
+
+An `asOf` entry says which version a path through a link reads, whoever's rule the path belongs to. The generator kept
+the entries of an emit with its rules, so an emit that had entries and no rule lost them. A rule of another emit that
+reached the link in the middle of its path, such as a payment's `invoice.subscription.plan` over an entry of the
+invoice, then read the version the invoice's key picked. A `within` date over such a path lay inside the wrong version,
+a column every version shares held a value where no version was valid, and a tracked column was refused (`FLX-6106`) with
+a message that asked for the entry the bundle had. `fluxsim verify` follows the entries of every emit (section 8), so it
+failed the run.
+
+- **The entry stands alone.** An emit with entries and no rule keeps them in its generator plan, as a `rules` member
+  with no rule in it, where a rule of another emit reads through one of them. The read is section 8's, with the same
+  NULL for a key that is NULL and for a date no version covers. A rule on the emit changes nothing about it.
+- **An entry nothing reads through** changes no row. The emit's plan holds nothing of it, and its `generatorDigest` is
+  the one it had.
+- **Recorded plans.** A new plan with such a read says `linkedRows: "named"`, which the plan digest covers. A
+  recorded plan without it replays the read it was made with. Every other plan keeps its bytes.
+
+## Amendment of 2026-12-23: a version's link reads the row its stored key names
+
+Section 6 carries a foreign key other than the parent's: every version stores the key its entity's first version
+picked. The reader of a link did not follow it. It worked out the pick on the version's own row, so on a later version
+a read through the link reached another row than the stored key names. That held for every reader: a rule of the
+history, a rule or a `within` date of another emit that crosses the link, a copy, and a column drawn `given` a column of
+the linked row when the column is drawn on each version. `fluxsim verify` joins the written keys, so it failed the run.
+
+- **The read.** A link through a carried key reads, on every version, the row the entity's first version picked. A
+  projection takes the value from the version, and a clone's later steps take it from the entity's last one, so both
+  follow. The `parent` relationship and a link with a `links` condition were read rightly and do not move.
+- **Recorded plans.** The key's entry in the history's generator plan says `linkedRow: "firstVersion"`, and the plan says
+  `linkedRows: "named"`, the key of the amendment above, only where something reads through such a link. A recorded
+  plan without the key, and a clone of its run, keep the rows they were made with. Every other plan keeps its bytes.

@@ -159,6 +159,7 @@ from flux_engine.generator.projections import (
     fallback_notes,
     project_plan,
     projection_of,
+    refuse_links_over_projected_keys,
 )
 from flux_engine.generator.rates import Rates
 from flux_engine.generator.reference import ReferenceRows, build_reference_plan
@@ -239,7 +240,7 @@ from flux_engine.runtime import (
     run_journeys,
 )
 from flux_engine.runtime.cast import strip_range
-from flux_engine.seam.asof import asof_entries_of
+from flux_engine.seam.asof import AsOfEntry, asof_entries_of
 from flux_engine.seam.bridges import bridge_entries_of
 from flux_engine.seam.conditions import (
     FLX_3643,
@@ -344,7 +345,9 @@ from flux_engine.stages._plugin_exposes import plugin_exposes, refuse_plugin_com
 from flux_engine.stages._prewarm import start_forkserver_early
 from flux_engine.stages._range_setters import (
     SetBy,
+    projected_columns,
     range_setter_notes,
+    replaced_columns,
     uncut_columns,
     validity_range,
 )
@@ -1780,6 +1783,7 @@ def plan_emit_rules(
     windowed: bool = True,
     time_bounds: Optional[Mapping[str, Any]] = None,
     history_targets: bool = False,
+    linked_rows: bool = True,
 ) -> Optional[RulePlan]:
     """The contract's rules for *resolved*'s expose, planned as ``plan`` plans them.
 
@@ -1790,8 +1794,8 @@ def plan_emit_rules(
     (:func:`counted_relationships`), the ones a summary over children generates over. *emits* is
     every emit of the Simulation, which a ``within`` entry reads its parent's lifetime from,
     *windowed* says that the run declares ``spec.timeBounds``, and *time_bounds* is that pair, which
-    the plan's check of the declared ranges reads (:func:`within_levels_of`). *history_targets* is
-    a recorded plan's (:class:`PlanEra`).
+    the plan's check of the declared ranges reads (:func:`within_levels_of`). *history_targets* and
+    *linked_rows* are a recorded plan's (:class:`PlanEra`).
     A projection key is refused here until its emits generate (ADR 0027).
     """
     refuse_projection(
@@ -1840,7 +1844,26 @@ def plan_emit_rules(
         asof=asof_entries_of(resolved.extension, resolved.expose_id),
         history_emits=resolved.history_emits,
         history_targets=history_targets,
+        lone_asof=_lone_asof(resolved, emits) if linked_rows else (),
     )
+
+
+def _lone_asof(resolved: ResolvedEmit, emits: Sequence[ResolvedEmit]) -> Tuple[AsOfEntry, ...]:
+    """The as-of entries *resolved* keeps when it has no rule, for the rules of other emits.
+
+    Not one on a link whose key a projection sets: such a link reads the row the relationship drew
+    and not the one the cell names (ADR 0027), so the date would pick a version of another entity.
+    """
+    entries = asof_entries_of(resolved.extension, resolved.expose_id)
+    if not entries or resolved.keys is None:
+        return entries
+    held = projected_columns(resolved, emits)
+    drawn = {
+        link.name
+        for link in resolved.keys.relationships
+        if not any(nfc(column) in held for column in link.from_columns)
+    }
+    return tuple(entry for entry in entries if entry.relationship in drawn)
 
 
 def emit_not_generated(
@@ -2090,6 +2113,14 @@ class PlanEra:
     2026-12-23).
     *unnamed_versions* is true for every recorded plan: a path in it may cross a history without
     saying which version it reads, which a new plan refuses (``FLX-6106``, ADR 0017 section 8).
+    *linked_rows* is false for a plan without ``linkedRows`` (ADR 0017, the amendment of
+    2026-12-23): the ``asOf`` entry of an emit with no rule of its own dates nothing, and a read
+    through its link reaches the version the key picked, as it was made; and a version's read through
+    a foreign key its history carries, or a row's through one a dependency sets, reaches the row
+    picked on the row itself, not the one the stored key names.
+    *projected_links* is true for every recorded plan: something in it may read through a projected
+    emit's link whose key the projection sets, which a new plan refuses (``FLX-3403``, ADR 0027, the
+    third amendment of 2026-12-23).
     """
 
     end_share: str = END_SHARE_OF_ENTITIES
@@ -2106,6 +2137,8 @@ class PlanEra:
     history_targets: bool = False
     emptied_keys: bool = False
     unnamed_versions: bool = False
+    linked_rows: bool = True
+    projected_links: bool = False
 
 
 def _run_bounds(era: PlanEra) -> RunBounds:
@@ -3751,6 +3784,7 @@ def _plan_emit(
     rows: Optional[int] = None,
     cut_ranges: bool = True,
     history_targets: bool = False,
+    linked_rows: bool = True,
 ) -> _PlannedEmit:
     """Decide how one emit's columns will be produced, refusing what cannot be.
 
@@ -3779,6 +3813,7 @@ def _plan_emit(
         windowed=simulation.get("spec", {}).get("timeBounds") is not None,
         time_bounds=simulation.get("spec", {}).get("timeBounds"),
         history_targets=history_targets,
+        linked_rows=linked_rows,
     )
     # What a plugin's expose cannot combine with is refused before anything is planned from it.
     refuse_plugin_combinations(
@@ -4021,6 +4056,7 @@ def _planned_with_projections(
             emits=resolved_emits,
             cut_ranges=era.cut_ranges,
             history_targets=era.history_targets,
+            linked_rows=era.linked_rows,
         )
 
     guesses = {index: _most_rows(resolved_emits, found) for index, found in projected.items()}
@@ -4442,8 +4478,17 @@ def _relate_group(
     contract_keys = compile_keys(resolved_emits[indexes[0]].contract_document)
     if contract_keys is None or not contract_keys.declares_keys:
         return
+    plans = _plans_by_expose([planned_emits[index] for index in indexes])
+    if not era.projected_links:
+        own = {nfc(resolved_emits[index].expose_id): resolved_emits[index] for index in indexes}
+        refuse_links_over_projected_keys(
+            plans,
+            contract_keys,
+            {name: projected_columns(emit, resolved_emits) for name, emit in own.items()},
+            {name: replaced_columns(emit, resolved_emits) for name, emit in own.items()},
+        )
     with_relations = relate_plans(
-        _plans_by_expose([planned_emits[index] for index in indexes]),
+        plans,
         contract_keys,
         _bridges_of([resolved_emits[index] for index in indexes]),
         _weights_of([resolved_emits[index] for index in indexes]),
@@ -4456,6 +4501,7 @@ def _relate_group(
             if era.unnamed_versions
             else asof_links_of([resolved_emits[index] for index in indexes])
         ),
+        linked_rows=era.linked_rows,
     )
     for index in indexes:
         planned = planned_emits[index]

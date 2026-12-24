@@ -302,7 +302,8 @@ def _foreign(pick: str, null: Any = None) -> Any:
 
 
 def _rules(*rules: Any, links: Any = (), asof: Any = ()) -> Any:
-    return SimpleNamespace(rules=rules, links=links, asof=asof)
+    only_dates = bool(asof) and not (rules or links)
+    return SimpleNamespace(rules=rules, links=links, asof=asof, only_dates=only_dates)
 
 
 ROWS_REFUSED: Dict[str, Any] = {
@@ -337,7 +338,7 @@ ROWS_REFUSED: Dict[str, Any] = {
         "copula",
     ),
     "a link": ({"rules": _rules(links=(object(),))}, "arrivals", "conditional or an as-of link"),
-    "an as-of link": ({"rules": _rules(asof=(object(),))}, "arrivals", "as-of link"),
+    "an as-of link": ({"rules": _rules(_Rule(), asof=(object(),))}, "arrivals", "as-of link"),
     "a path": ({"rules": _rules(_Rule(paths=(("branch",),)))}, "price", "reads another row"),
     "the version before": ({"rules": _rules(_Rule(previous=True))}, "price", "reads another row"),
     "a window over siblings": ({"rules": _rules(_Rule(windowed=True))}, "price", "another row"),
@@ -374,6 +375,12 @@ def test_a_history_whose_columns_read_their_own_row_is_taken() -> None:
     columns = {pick: _foreign(pick) for pick in ("uniform", "declared", "weighted")}
     rules = _rules(_Rule(reads=("grade",)), _Rule(paths=(("branch",),), by_layout=True))
     plan = _planned(columns, rules=rules, price_given=("grade",))
+    arrivals_mod.check_arrival_rows(w.EXPOSE, plan, ("sk",))
+
+
+def test_an_as_of_entry_beside_no_rule_is_taken() -> None:
+    """It dates what the rules of other emits read, so no cell of the new entity's row follows it."""
+    plan = _planned(rules=_rules(asof=(object(),)))
     arrivals_mod.check_arrival_rows(w.EXPOSE, plan, ("sk",))
 
 

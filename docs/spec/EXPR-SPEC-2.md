@@ -392,7 +392,9 @@ generated exactly as before.
 columns its dependencies (§8) and rules determine included, so it is the same wherever and in whatever slice either
 row is generated, and a run gives the same bytes for any `--jobs`. The row a link names is the row its foreign key
 picks (KERNEL-SPEC §8.2). Where a rule determines the foreign key itself, it is the row the rule's value names: for a
-copy (below), the row its source link names, and otherwise the row whose key equals the value. A link whose foreign key
+copy (below), the row its source link names, and otherwise the row whose key equals the value. Where a dependency (§8)
+sets it, that is the row the dependency draws for the row's key, and the foreign key's own pick on a row the dependency
+does not cover. A link whose foreign key
 is NULL, or whose value is no key of the target, reaches no row, and every path through it is NULL (§3). A path through
 a link reads the link's `fromColumns` as well as its target column, for the order of generation and for cycles
 (`FLX-6208`), so a rule that determines a link's own foreign key and reads through that link is a cycle. The plan of a

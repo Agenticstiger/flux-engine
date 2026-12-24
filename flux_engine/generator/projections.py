@@ -34,10 +34,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from typing import Any, Callable, Dict, FrozenSet, Iterable, Mapping, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Container,
+    Dict,
+    FrozenSet,
+    Iterable,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 import numpy as np
 
+from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError
 from flux_engine.core.seedtree import SeedTreeRoot
 from flux_engine.core.sizing import FLX_3405, MOST_ROWS
@@ -56,6 +68,7 @@ from flux_engine.generator.rows import (
     with_rules,
 )
 from flux_engine.generator.versionview import clear_views
+from flux_engine.seam.keys import ContractKeys
 from flux_engine.seam.projections import (
     EVENTS_KEY,
     GENERATED_PROJECTIONS,
@@ -75,6 +88,7 @@ __all__ = [
     "RunBounds",
     "chain_of",
     "derived_rows",
+    "drawn_in_some_kind",
     "fallback_notes",
     "held_givens",
     "implied_marginal",
@@ -83,6 +97,7 @@ __all__ = [
     "projection_rows",
     "project_plan",
     "refuse",
+    "refuse_links_over_projected_keys",
     "sources_of",
 ]
 
@@ -517,7 +532,7 @@ def _given_over_projected(
 
     A column the entry sets itself is replaced as well and is no source of a disagreement, unless
     it is one of *drawn*: a column some kinds of a periods entry override and the others leave to
-    the emit's draw (:func:`_drawn_in_some_kind`).
+    the emit's draw (:func:`drawn_in_some_kind`).
     """
     for column_plan in plan.columns:
         if column_plan.column.name in sets and column_plan.column.name not in drawn:
@@ -559,7 +574,7 @@ def held_givens(
     kinds = bounds.overrides and key == PERIODS_KEY
     if kinds:
         own = {name: own[name] for name in (entry.column, *entry.dates)}
-    drawn = _drawn_in_some_kind(entry, history) if kinds else frozenset()
+    drawn = drawn_in_some_kind(entry, _names_of(history)) if kinds else frozenset()
     held: Dict[str, None] = {}
     fallback: Dict[str, None] = {}
     marginals: Dict[str, Tuple[Tuple[str, str], ...]] = {}
@@ -744,7 +759,11 @@ def fallback_notes(plan: GeneratorPlan) -> Tuple[str, ...]:
     expose_id = plan.expose.expose_id
     sets = projected_cells(projection.kind, projection.entry, projection.history, plan)
     kinds = projection.kind == PERIODS_KEY
-    partly = _drawn_in_some_kind(projection.entry, projection.history) if kinds else frozenset()
+    partly = (
+        drawn_in_some_kind(projection.entry, _names_of(projection.history))
+        if kinds
+        else frozenset()
+    )
     notes = []
     for column_plan, parent in _given_over_projected(sets, plan, partly):
         if parent not in projection.fallback:
@@ -875,8 +894,14 @@ def _overrides_of(key: str, entry: Any) -> Tuple[Tuple[int, str, str], ...]:
     )
 
 
-def _drawn_in_some_kind(entry: Any, history: GeneratorPlan) -> FrozenSet[str]:
+def _names_of(plan: GeneratorPlan) -> FrozenSet[str]:
+    return frozenset(column_plan.column.name for column_plan in plan.columns)
+
+
+def drawn_in_some_kind(entry: Any, version: Container[str]) -> FrozenSet[str]:
     """The columns some kinds of a periods entry override that the other kinds' rows draw.
+
+    *version* is the names of the history's columns.
 
     A column of the version holds the version's value on those rows, and the period column the
     period's day (no kind overrides it), so neither is one.
@@ -885,15 +910,13 @@ def _drawn_in_some_kind(entry: Any, history: GeneratorPlan) -> FrozenSet[str]:
     for _, name, _ in _overrides_of(PERIODS_KEY, entry):
         counts[name] = counts.get(name, 0) + 1
     return frozenset(
-        name
-        for name, count in counts.items()
-        if count < len(entry.kinds) and not _has_column(history, name)
+        name for name, count in counts.items() if count < len(entry.kinds) and name not in version
     )
 
 
 def _has_column(plan: GeneratorPlan, name: str) -> bool:
     """Whether *plan*'s emit has a column called *name*."""
-    return name in {column_plan.column.name for column_plan in plan.columns}
+    return name in _names_of(plan)
 
 
 def _refuse_reads_through_projected_keys(
@@ -929,6 +952,96 @@ def _refuse_reads_through_projected_keys(
                     "drew, not the row the cell names; read the column on the row itself, or leave "
                     "the foreign key to the relationship"
                 )
+
+
+def refuse_links_over_projected_keys(
+    plans: Mapping[str, GeneratorPlan],
+    keys: ContractKeys,
+    projected: Mapping[str, FrozenSet[str]],
+    replaced: Mapping[str, FrozenSet[str]],
+) -> None:
+    """Refuse (``FLX-3403``) what reads through a projected emit's link whose key the projection sets.
+
+    *plans* are one contract's, *projected* is the columns each projected emit's entry sets, and
+    *replaced* those it sets on every row, whose own draw no row keeps. What
+    :func:`_refuse_reads_through_projected_keys` refuses of the emit's own rules holds for a rule of
+    another emit whose path crosses the link, for a column the emit draws ``given`` a column of
+    the linked row, and for a foreign key the emit copies from it: the link reads the row the relationship drew, not the one the cell names. The
+    key names an entity and not one of its versions, so no reading of the cell would say which row
+    is meant.
+    """
+    for expose_id in sorted(plans):
+        plan = plans[expose_id]
+        own = projected.get(expose_id, frozenset())
+        for name, relationship, what in _own_link_reads(plan):
+            key = _projected_key(expose_id, relationship, keys, own)
+            if key is not None and nfc(name) not in replaced.get(expose_id, frozenset()):
+                raise _refuse(
+                    f"column {name!r} of {expose_id!r} is {what}, and "
+                    f"{_projected_link(expose_id, relationship, key)}. {_projected_advice(expose_id)}"
+                )
+        for rule in () if plan.rules is None else plan.rules.rules:
+            for path in rule.paths:
+                _refuse_projected_hop(expose_id, rule, path, keys, projected)
+
+
+def _own_link_reads(plan: GeneratorPlan) -> Iterable[Tuple[str, str, str]]:
+    """Each column of *plan* that reads a linked row with no rule of its own: its name, the relationship, and how."""
+    for item in plan.columns:
+        given = item.statistics.given_link
+        if given is not None:
+            yield item.column.name, given[0], f"drawn given {'.'.join(given)}"
+    for copy in () if plan.rules is None else plan.rules.pick_copies:
+        yield copy.column, copy.through, f"copied through the relationship {copy.through!r}"
+
+
+def _projected_advice(expose_id: str) -> str:
+    return (
+        f"Read a column {expose_id!r} takes from its history, which holds the version's value; where "
+        f"the history has no such column, set one there by a rule, and give {expose_id!r} a column of "
+        "the same name"
+    )
+
+
+def _projected_key(
+    expose_id: str, relationship: str, keys: ContractKeys, projected: FrozenSet[str]
+) -> Optional[str]:
+    """The first of *relationship*'s columns on *expose_id* that is among *projected*, or ``None``."""
+    links = {link.name: link for link in keys.expose(expose_id).relationships}
+    link = links.get(relationship)
+    columns = () if link is None else link.from_columns
+    return next((column for column in columns if nfc(column) in projected), None)
+
+
+def _projected_link(expose_id: str, relationship: str, column: str) -> str:
+    return (
+        f"the projection of {expose_id!r} sets {column!r}, the key of its relationship "
+        f"{relationship!r}: the read would reach the row the relationship drew, not the row the "
+        "cell names"
+    )
+
+
+def _refuse_projected_hop(
+    expose_id: str,
+    rule: Any,
+    path: Sequence[str],
+    keys: ContractKeys,
+    projected: Mapping[str, FrozenSet[str]],
+) -> None:
+    source = expose_id
+    for hop, name in enumerate(path):
+        link = next((item for item in keys.expose(source).relationships if item.name == name), None)
+        if link is None:
+            return
+        # The emit's own rules are refused with the projection (ADR 0027), so a path starts free.
+        held = projected.get(source, frozenset()) if hop else frozenset()
+        column = _projected_key(source, name, keys, held)
+        if column is not None:
+            raise _refuse(
+                f"the rule {rule.id!r} of {expose_id!r} reads through {'.'.join(path)}, and "
+                f"{_projected_link(source, name, column)}. {_projected_advice(source)}"
+            )
+        source = link.target
 
 
 def refuse_rows(label: str, rows: int) -> None:
