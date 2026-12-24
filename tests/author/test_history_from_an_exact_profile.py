@@ -12,15 +12,20 @@ number column's histogram, and counts pairs of categorical columns. Pinned here,
   entities takes the published bins back, and its mean is not scored;
 * an outer bin of the first starts the profile leaves open is cut at the window, keeps its count,
   and the report says that the days inside it are not known;
+* a pair plan refuses beside a history file is left out: one of a column the file tracks, or one
+  that draws the column its entities end on given another.
 """
 
 from __future__ import annotations
 
+import copy
+import json
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
+import yaml
 
 from flux_engine.author.columns import SHAPED_REASON
 
@@ -210,3 +215,106 @@ class TestFirstStartsWithAnOpenEnd:
         profile = inferred._profile()
         result = inferred._init(tmp_path, profile)
         assert "first start" not in _said(result)
+
+
+class TestAHistoryFileBesideGroupedCounts:
+    """The profile counts ``status`` by ``tier``; the file tracks one and ends its entities on the other."""
+
+    def _inputs(self, tmp_path: Path) -> None:
+        profile = declared._profile_for_status()
+        columns = profile["tables"]["plan_version"]["columns"]
+        columns["status"]["statistics"].append(
+            inferred._transitions(
+                "tier",
+                declared.STATUS,
+                {"basic": [950, 50], "plus": [500, 100], "pro": [50, 200]},
+            )
+        )
+        declared._inputs(tmp_path, profile)
+
+    def test_the_pair_is_left_out_and_the_bundle_is_written(self, tmp_path: Path) -> None:
+        self._inputs(tmp_path)
+        result = declared._declared(tmp_path)
+        emit = declared._namespace(tmp_path)["emits"]["plan_version"]["fidelity"]["columns"]
+        assert "given" not in emit["status"] and "given" not in emit["tier"]
+        entry = inferred._states(result)["/tables/plan_version/columns/status/statistics/1"]
+        assert entry["state"] == "unused"
+        assert "the history file tracks tier" in entry["note"]
+
+    def _tier_by_status(self, tmp_path: Path) -> Dict[str, Any]:
+        """The file ends its entities on ``status`` and tracks nothing; ``tier`` is counted by ``status``."""
+        profile = declared._profile_for_status()
+        profile["tables"]["plan_version"]["columns"]["tier"]["statistics"].append(
+            inferred._transitions(
+                "status", inferred.TIER, {"active": [900, 500, 100], "ended": [50, 100, 200]}
+            )
+        )
+        declared._inputs(tmp_path, profile)
+        document = copy.deepcopy(declared.HISTORY_FILE)
+        del document["history"][0]["tracked"]
+        return document
+
+    def test_a_column_drawn_given_the_one_the_entities_end_on_keeps_its_pair(
+        self, tmp_path: Path
+    ) -> None:
+        document = self._tier_by_status(tmp_path)
+        declared._declared(tmp_path, document)
+        emit = declared._namespace(tmp_path)["emits"]["plan_version"]["fidelity"]["columns"]
+        assert emit["tier"]["given"] == "status"
+
+    def test_only_the_pair_plan_refuses_is_left_out_of_a_chain(self, tmp_path: Path) -> None:
+        # channel is the root, so status is drawn given it, and tier given status.
+        document = self._tier_by_status(tmp_path)
+        path = tmp_path / "plans.profile.json"
+        profile = yaml.safe_load(path.read_text(encoding="utf-8"))
+        profile["tables"]["plan_version"]["columns"]["status"]["statistics"].append(
+            inferred._transitions(
+                "channel", declared.STATUS, {"app": [1090, 10], "web": [410, 340]}
+            )
+        )
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        result = declared._declared(tmp_path, document)
+        emit = declared._namespace(tmp_path)["emits"]["plan_version"]["fidelity"]["columns"]
+        assert "given" not in emit["status"] and emit["tier"]["given"] == "status"
+        entry = inferred._states(result)["/tables/plan_version/columns/status/statistics/1"]
+        assert entry["state"] == "unused"
+        assert "the history file ends its entities on status" in entry["note"]
+
+    def test_a_refusal_of_the_file_itself_is_the_one_reported(self, tmp_path: Path) -> None:
+        self._inputs(tmp_path)
+        document = copy.deepcopy(declared.HISTORY_FILE)
+        del document["history"][0]["tracked"][0]["transitions"]["pro"]
+        result = declared._init(tmp_path, declared._write(tmp_path, document))
+        assert result.exit_code == 1
+        assert "transitions has no row for the level 'pro'" in result.stderr
+
+    def test_the_contracts_end_marker_leaves_the_pairs_as_they_are(self, tmp_path: Path) -> None:
+        document = self._tier_by_status(tmp_path)
+        del document["history"][0]["end"]
+        path = tmp_path / "plans.fluid.yml"
+        contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for expose in contract["exposes"]:
+            for entity in expose["semantics"]["entities"]:
+                if expose["exposeId"] == "plan_version" and entity["type"] == "natural":
+                    entity["lifecycle"] = {"endMarker": {"column": "status", "value": "ended"}}
+        path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+        declared._declared(tmp_path, document)
+        emit = declared._namespace(tmp_path)["emits"]["plan_version"]["fidelity"]["columns"]
+        assert emit["tier"]["given"] == "status"
+
+    def test_two_columns_the_file_does_not_set_keep_their_pair(self, tmp_path: Path) -> None:
+        profile = declared._profile_for_status()
+        columns = profile["tables"]["plan_version"]["columns"]
+        columns["channel"]["statistics"].append(
+            inferred._transitions(
+                "tier",
+                ["app", "web"],
+                {"basic": [900, 100], "plus": [150, 450], "pro": [50, 200]},
+            )
+        )
+        declared._inputs(tmp_path, profile)
+        document = copy.deepcopy(declared.HISTORY_FILE)
+        del document["history"][0]["tracked"]
+        declared._declared(tmp_path, document)
+        emit = declared._namespace(tmp_path)["emits"]["plan_version"]["fidelity"]["columns"]
+        assert emit["tier"]["given"] == "channel"

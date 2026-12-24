@@ -1410,5 +1410,14 @@ from writing a history, or a part of it. The generator is unchanged.
   the bin keeps its count. How the entities spread over the days inside it is not known: they are drawn evenly, and
   the report says so. Any other edge outside the window, and an open bin that lies outside it, leaves the histogram
   unused as before, which the report now names too where the entry is left without a `start`.
+- **A history file and the pairs.** `init` draws one column given another from their grouped counts, and chose the
+  pairs without a look at the history file. A column that changes between versions cannot be drawn given another, nor
+  another given it, and the column of the file's `end` declares levels, so it cannot be drawn given another; plan
+  refused the bundle. `init` now writes such a bundle once more without the pairs plan refuses, and their grouped
+  counts are unused with that reason. The other pairs stay, one drawn given the column of the `end` among them, and a
+  bundle plan takes at once is never written again. The rule is for the pairs within the history's table: a column
+  another table draws given a tracked one through a link, and a clique over a tracked column, are refused as before.
+  The contract's `lifecycle.endMarker` still gives way to a pair of its column, with the note that says so. A history
+  `init` infers is not touched: the amendment of 2026-11-27 carries a candidate that is drawn given another column.
 - **What moves.** Bundles that plan refused, or that were written without the history, and a new bundle from a
   profile with an open bin of first starts. Every other bundle keeps its bytes, and no recorded plan moves.
