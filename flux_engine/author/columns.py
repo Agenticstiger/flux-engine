@@ -89,6 +89,8 @@ __all__ = [
     "shape_to_mean",
     "SHAPED_REASON",
     "share_texts",
+    "take_uncut_bins",
+    "uncut_declaration",
     "weight_text",
     "widen_key_span",
 ]
@@ -283,6 +285,20 @@ class ColumnPlan:
     int_levels: bool = False
     #: The profile publishes an ungrouped ``mean/1`` of the column, which a ``mean`` property scores.
     mean_published: bool = False
+    #: The column's published bins as they were before :func:`shape_to_mean` cut them, for a
+    #: history whose key needs the values the cuts leave out (:func:`take_uncut_bins`).
+    uncut: Optional["UncutBins"] = None
+
+
+@dataclass(frozen=True)
+class UncutBins:
+    """The bins a profile publishes for a column whose declaration holds them cut to its mean."""
+
+    #: The declared ``bins`` that hold the cuts, by which a later change of them is seen.
+    cut: Tuple[Any, ...]
+    bins: Tuple[Any, ...]
+    weights: Tuple[str, ...]
+    labels: Tuple[Label, ...]
 
 
 # ---------------------------------------------------------------------------
@@ -1878,7 +1894,7 @@ def _from_histogram(
             ctx,
             plan,
             (
-                "the histogram's bins are shaped to its mean"
+                _SHAPED_READS[0]
                 if shaped is not None
                 else "checked against the histogram, which keeps it as near as its bins allow"
             ),
@@ -2211,6 +2227,12 @@ def _read_mean(ctx: ColumnContext, plan: ColumnPlan, how: str) -> None:
     """Record that the rules read the column's published mean, wherever it came from."""
     plan.reads.extend((tokens, how) for tokens in _mean_sources(ctx))
 
+
+#: How a published mean reads when the bins are cut to it: a histogram's bins, and other statistics'.
+_SHAPED_READS = (
+    "the histogram's bins are shaped to its mean",
+    "the bins are shaped to its mean",
+)
 
 #: How many halvings find the share that shapes a histogram to its mean: the share is
 #: then known to 2^-64, far finer than one grid step of any bin.
@@ -2588,7 +2610,7 @@ def _from_order_statistics(ctx: ColumnContext, plan: ColumnPlan, points: List[_P
             ctx,
             plan,
             (
-                "the bins are shaped to its mean"
+                _SHAPED_READS[1]
                 if shaped is not None
                 else "checked against the bins, which keep it as near as they allow"
             ),
@@ -2700,6 +2722,69 @@ def _shaped_bins(
     )
     plan.assumptions.append(_SHAPED_REASON)
     plan.choices.append(_SHAPED_REASON)
+    plan.uncut = _uncut(plan, shaped, edge_bases, weights_basis)
+
+
+def _uncut(
+    plan: ColumnPlan,
+    shaped: Tuple[List[Decimal], List[Fraction], List[bool]],
+    edge_bases: Sequence[Basis],
+    weights_basis: Union[Basis, Sequence[Basis]],
+) -> UncutBins:
+    """The published bins behind the cut ones *plan* declares, each with its whole weight."""
+    _, weights, inserted = shaped
+    declared = plan.declaration["bins"]
+    whole: List[Fraction] = []
+    for position, weight in enumerate(weights):
+        if inserted[position]:
+            whole[-1] += weight
+        else:
+            whole.append(weight)
+    per_bin = [weights_basis] * len(whole) if isinstance(weights_basis, Basis) else weights_basis
+    labels = [Label(("bins", str(at)), basis) for at, basis in enumerate(edge_bases)]
+    labels += [Label(("binWeights", str(at)), basis) for at, basis in enumerate(per_bin)]
+    return UncutBins(
+        cut=tuple(declared),
+        bins=tuple(edge for edge, new in zip(declared, inserted, strict=True) if not new),
+        weights=tuple(_decimal_text(weight) for weight in whole),
+        labels=tuple(labels),
+    )
+
+
+#: How a published mean reads once a history's key takes its uncut bins back.
+_MEAN_NOT_KEPT = (
+    "read and not kept: bins cut to the mean hold fewer values than the history has entities, so "
+    "the key keeps the bins the profile publishes"
+)
+
+
+def uncut_declaration(plan: ColumnPlan) -> Optional[Dict[str, Any]]:
+    """*plan*'s declaration with its published bins in place of the cut ones, or ``None`` without them.
+
+    ``None`` too where something has changed the bins since they were cut.
+    """
+    uncut = plan.uncut
+    if uncut is None or tuple(plan.declaration.get("bins", ())) != uncut.cut:
+        return None
+    return {**plan.declaration, "bins": list(uncut.bins), "binWeights": list(uncut.weights)}
+
+
+def take_uncut_bins(plan: ColumnPlan) -> None:
+    """Declare the bins the profile publishes in place of those cut to the column's mean."""
+    declaration = uncut_declaration(plan)
+    if declaration is None or plan.uncut is None:
+        return
+    plan.declaration = declaration
+    plan.labels = [
+        label for label in plan.labels if label.tokens[0] not in ("bins", "binWeights")
+    ] + list(plan.uncut.labels)
+    plan.assumptions = [line for line in plan.assumptions if line != _SHAPED_REASON]
+    plan.choices = [line for line in plan.choices if line != _SHAPED_REASON]
+    plan.reads = [
+        (tokens, _MEAN_NOT_KEPT if how in _SHAPED_READS else how) for tokens, how in plan.reads
+    ]
+    plan.how = f"a key over the {len(plan.uncut.weights)} bins the profile publishes"
+    plan.uncut = None
 
 
 #: What a column's one published value is drawn as, by kind: how far apart two values of the

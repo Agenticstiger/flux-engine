@@ -49,7 +49,9 @@ def _binned(counts: Any, mean: Any = None, edges: List[str] = EDGES) -> Dict[str
                 "definition": "mean/1",
                 "sampleSize": {"min": 1850, "max": 1850},
                 "disclosure": "acro-default",
-                "groups": [{"group": "", "k": 1850, "Sx": str(mean * 1850 * 2**16), "status": "F"}],
+                "groups": [
+                    {"group": "", "k": 1850, "Sx": str(int(mean * 1850 * 2**16)), "status": "F"}
+                ],
             }
         )
     return profile
@@ -177,7 +179,9 @@ def test_a_filled_key_does_not_score_its_mean_over_the_versions(tmp_path: Path) 
 
 
 def test_a_key_whose_bins_fit_keeps_its_mean_property(tmp_path: Path) -> None:
-    _init(tmp_path, _binned([185, 1665], mean=500))
+    # 500.5 is the mean the two bins draw, so no bin is cut to it and they hold the 1000 entities.
+    _init(tmp_path, _binned([185, 1665], mean=500.5))
+    assert [entry["emit"] for entry in _entries(tmp_path)] == ["plan_version"]
     (kept,) = _key_properties(tmp_path, "mean")
     assert kept["column"] == "plan_id"
     applied_and_verified(tmp_path, scored=True)

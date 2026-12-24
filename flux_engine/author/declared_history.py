@@ -26,7 +26,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
+from flux_engine.author.given import SetByHistory
 from flux_engine.author.window import WINDOW_END_LIMIT_MS, WindowError, instant_ms, parse_window
+from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 
@@ -35,6 +37,7 @@ __all__ = [
     "DeclaredHistory",
     "DeclaredHistoryError",
     "check_entries",
+    "columns_set_by_file",
     "declared_spans",
     "parent_relationships",
     "projected_emits",
@@ -243,6 +246,24 @@ def parent_relationships(declared: DeclaredHistory) -> FrozenSet[Tuple[str, str]
         if isinstance(parent, Mapping) and isinstance(parent.get("relationship"), str):
             found.add((str(entry["emit"]), str(parent["relationship"])))
     return frozenset(found)
+
+
+def columns_set_by_file(declared: Optional[DeclaredHistory]) -> Dict[str, SetByHistory]:
+    """The columns each history of the file tracks, and those it ends its entities on, by emit."""
+    found: Dict[str, SetByHistory] = {}
+    for entry in declared.history if declared is not None else ():
+        end, listed = entry.get("end"), entry.get("tracked")
+        ended = [end.get("column")] if isinstance(end, Mapping) else []
+        tracked = [
+            item.get("column")
+            for item in (listed if isinstance(listed, list) else ())
+            if isinstance(item, Mapping)
+        ]
+        found[str(entry["emit"])] = SetByHistory(
+            tracked=frozenset(nfc(name) for name in tracked if isinstance(name, str)),
+            ended=frozenset(nfc(name) for name in ended if isinstance(name, str)),
+        )
+    return found
 
 
 def declared_spans(declared: DeclaredHistory) -> List[Tuple[int, int]]:

@@ -1391,3 +1391,33 @@ the linked row when the column is drawn on each version. `fluxsim verify` joins 
 - **Recorded plans.** The key's entry in the history's generator plan says `linkedRow: "firstVersion"`, and the plan says
   `linkedRows: "named"`, the key of the amendment above, only where something reads through such a link. A recorded
   plan without the key, and a clone of its run, keep the rows they were made with. Every other plan keeps its bytes.
+
+## Amendment of 2026-12-24: `init` writes the history an exact profile publishes
+
+An exact profile, checked before it leaves its owner, withholds the ends of a column few records hold, publishes a
+mean beside each number column's histogram, and counts pairs of categorical columns. Each of the three kept `init`
+from writing a history, or a part of it. The generator is unchanged.
+
+- **A whole-number key and its mean.** `init` cuts a number column's bins toward its published mean (ADR 0014),
+  before anything knows that a history lays the column out, one value for each entity. The amendment of 2026-11-27
+  fills a bin to its width, and a cut bin has too little of it: 320 ids counted in bins up to 500 were left 262 values.
+  Where the cut bins hold fewer values than the entry has entities, and the published ones hold enough, the key takes
+  the published ones. Its mean is then read and not scored, since they do not keep it, and the report says so. Where
+  neither holds enough, plan's refusal stands. A key whose cut bins hold its entities keeps them, and its bytes.
+- **An open bin of first starts.** A profiler that withholds the earliest start runs the outer bin to the end of its
+  ladder, the first instant of the year 1; for the latest start it is the last of the year 9999. Such an edge says
+  that there is no published end, not that an entity starts there. `init` cuts it at the window, or at `until`, and
+  the bin keeps its count. How the entities spread over the days inside it is not known: they are drawn evenly, and
+  the report says so. Any other edge outside the window, and an open bin that lies outside it, leaves the histogram
+  unused as before, which the report now names too where the entry is left without a `start`.
+- **A history file and the pairs.** `init` draws one column given another from their grouped counts, and chose the
+  pairs without a look at the history file. A column that changes between versions cannot be drawn given another, nor
+  another given it, and the column of the file's `end` declares levels, so it cannot be drawn given another; plan
+  refused the bundle. `init` now writes such a bundle once more without the pairs plan refuses, and their grouped
+  counts are unused with that reason. The other pairs stay, one drawn given the column of the `end` among them, and a
+  bundle plan takes at once is never written again. The rule is for the pairs within the history's table: a column
+  another table draws given a tracked one through a link, and a clique over a tracked column, are refused as before.
+  The contract's `lifecycle.endMarker` still gives way to a pair of its column, with the note that says so. A history
+  `init` infers is not touched: the amendment of 2026-11-27 carries a candidate that is drawn given another column.
+- **What moves.** Bundles that plan refused, or that were written without the history, and a new bundle from a
+  profile with an open bin of first starts. Every other bundle keeps its bytes, and no recorded plan moves.

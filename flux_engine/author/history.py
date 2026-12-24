@@ -72,7 +72,16 @@ from flux_engine.author.children import (
     count_children,
     declare_counted,
 )
-from flux_engine.author.columns import ColumnPlan, cell_weights, count_cells, share_texts
+from flux_engine.author.columns import (
+    ColumnContext,
+    ColumnPlan,
+    PropertyPlan,
+    cell_weights,
+    count_cells,
+    share_texts,
+    take_uncut_bins,
+    uncut_declaration,
+)
 from flux_engine.author.date_spread import DateSpread, declared_spread
 from flux_engine.author.gap_fit import GAP_FIT_ITERATIONS, GapFit, Interval, fit_gap
 from flux_engine.author.noisy import READ_TOGETHER
@@ -87,6 +96,7 @@ from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, MEAN
 
 __all__ = [
     "CHAIN_HOLDS_AT_LEAST",
+    "KEY_UNCUT",
     "HistoryReads",
     "HistorySource",
     "HistoryWritten",
@@ -97,6 +107,7 @@ __all__ = [
     "declare_tracked_keys",
     "decline_history",
     "declared_lifecycle_members",
+    "fit_key_bins",
     "parent_candidates",
     "profile_relationship",
     "release_relationship",
@@ -114,6 +125,10 @@ _DAY_MS = 86_400_000
 _EPOCH = date(1970, 1, 1)
 _UNITS = (LogicalKind.DATE, LogicalKind.TIMESTAMP)
 _CHAINS = ("nextStart", "dayBefore")
+#: The ends of the ladder a profiler counts dates on, in milliseconds: the first instant of the year
+#: 1 and the last of the year 9999. A histogram whose outer edge is one of them publishes no
+#: earliest, or no latest, value: its outer bin is open.
+_LADDER_ENDS = (-62_135_596_800_000, 253_402_300_799_999)
 _MEMBERS = ("versionsPerEntity", "firstStart", "versionLength", "chain", "lastVersion", "reasons")
 
 #: A pointer into the profile, with how it was used or why it was not.
@@ -320,10 +335,28 @@ def _bin_weights(
     return weights if sum(weights, Fraction(0)) > 0 else None
 
 
+def _open_ends_cut(edges_ms: Sequence[int], edges: Sequence[int], low: int, high: int) -> List[int]:
+    """*edges* with an open outer end cut at the window, where its bin reaches into the window.
+
+    *edges_ms* are the edges as published and *edges* the same in the chain's unit, as *low* and
+    *high* are. Any other edge stays as it is.
+    """
+    cut = list(edges)
+    if edges_ms[0] == _LADDER_ENDS[0] and cut[0] < low < cut[1]:
+        cut[0] = low
+    if edges_ms[-1] == _LADDER_ENDS[1] and cut[-2] < high < cut[-1]:
+        cut[-1] = high
+    return cut
+
+
 def _start_histogram(
     node: Any, pointer: Tuple[str, ...], kind: LogicalKind, until: int, source: HistorySource
 ) -> Dict[str, Any]:
-    """The ``start`` of the entry: the histogram of first starts, its edges inside the window."""
+    """The ``start`` of the entry: the histogram of first starts, its edges inside the window.
+
+    An outer bin the profile leaves open (:data:`_LADDER_ENDS`) is cut at the window and keeps its
+    count.
+    """
     group = _group(node)
     ms = _edges_ms(node.get("bins")) if group is not None else None
     if group is None or ms is None:
@@ -333,8 +366,8 @@ def _start_histogram(
     weights = _bin_weights(node, group, pointer, source)
     if weights is None:
         raise _Skip("its cells hold no count")
-    edges = [_unit(kind, value) for value in ms]
     low, _ = _window_units(source, kind)
+    edges = _open_ends_cut(ms, [_unit(kind, value) for value in ms], low, until)
     if any(edge < low or edge > until for edge in edges):
         raise _Skip("a bin edge lies outside [timeBounds.start, until]")
     merged = _merged(edges, weights)
@@ -2219,6 +2252,47 @@ def _read_lifecycle(
     return lifecycle
 
 
+#: Why a history's whole-number key keeps the bins the profile publishes.
+KEY_UNCUT = (
+    "The key's bins cut to its published mean hold fewer values than the history has entities, so "
+    "the key keeps the bins the profile publishes, and its mean is not scored."
+)
+
+
+def fit_key_bins(
+    plans: Mapping[str, ColumnPlan],
+    contexts: Mapping[str, ColumnContext],
+    held: Optional[ExposeKeys],
+    entry: Mapping[str, Any],
+) -> Optional[List[PropertyPlan]]:
+    """Give a history's natural key its published bins back where the cut ones cannot hold its entities.
+
+    A number column's bins are cut to its published mean before anything knows that a history lays
+    the column out, one value for each entity. Where the cut bins hold fewer values than the entry
+    has entities and the published ones hold enough, the key takes those (ADR 0017, amendment of
+    2026-12-24), and the property that scores its mean, which they do not keep, goes. Returns the
+    properties left out, or ``None`` when the key keeps the bins it has.
+    """
+    from flux_engine.generator.relations import key_bins_hold
+
+    natural = [item.column for item in held.entities if item.kind == "natural"] if held else []
+    entities = entry.get("entities")
+    if len(natural) != 1 or not isinstance(entities, int) or isinstance(entities, bool):
+        return None
+    plan, context = plans.get(natural[0]), contexts.get(natural[0])
+    declaration = uncut_declaration(plan) if plan is not None else None
+    if plan is None or context is None or declaration is None:
+        return None
+    if key_bins_hold(context.column, {"columns": {plan.name: plan.declaration}}, entities):
+        return None
+    if not key_bins_hold(context.column, {"columns": {plan.name: declaration}}, entities):
+        return None
+    take_uncut_bins(plan)
+    dropped = [item for item in plan.properties if item.document.get("property") == "mean"]
+    plan.properties = [item for item in plan.properties if item not in dropped]
+    return dropped
+
+
 def declared_lifecycle_members(
     source: HistorySource, entry: Mapping[str, Any]
 ) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
@@ -2413,6 +2487,8 @@ def _first_starts(
         written.unused.append((base + ("firstStart",), str(skipped)))
         column = _column_start(source, start, kind, until) if withheld else None
         if column is None:
+            if not _withheld(history.get("firstStart")):
+                written.notes.append(("history start", _START_UNUSED.format(why=skipped)))
             return None
         written.used.append((column[1], _START_FROM_COLUMN))
         written.derived[("start",)] = _START_FROM_COLUMN
@@ -2421,6 +2497,10 @@ def _first_starts(
     written.used.append(
         (base + ("firstStart",), "the histogram of first starts, as the entry's start")
     )
+    published = _edges_ms(history["firstStart"].get("bins")) or []
+    for at, sentence in ((0, _START_CUT_LOW), (-1, _START_CUT_HIGH)):
+        if published and _spell(kind, _unit(kind, published[at])) != found["bins"][at]:
+            written.notes.append(("history start", sentence))
     return found
 
 
@@ -2530,6 +2610,20 @@ _KEY_ENTITIES = (
 _EVEN_VERSIONS = (
     "The release withholds the number of versions per entity, so the versions are spread over the "
     "entities as evenly as whole counts allow."
+)
+_START_CUT_LOW = (
+    "The profile publishes no earliest first start, so the first bin of its histogram has no lower "
+    "end. The bin is cut at the window's start and keeps its count; how its entities spread over the "
+    "days inside it is not known, and they are drawn evenly."
+)
+_START_CUT_HIGH = (
+    "The profile publishes no latest first start, so the last bin of its histogram has no upper "
+    "end. The bin is cut at the history's until and keeps its count; how its entities spread over the "
+    "days inside it is not known, and they are drawn evenly."
+)
+_START_UNUSED = (
+    "The entry writes no start, so the first starts are spread evenly over what each entity has "
+    "room for: the profile's histogram of first starts is not used, because {why}."
 )
 _START_FROM_COLUMN = (
     "the histogram of first starts, which the release withholds: the start column's own "

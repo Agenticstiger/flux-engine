@@ -134,6 +134,7 @@ from flux_engine.author.declared_history import (
     DeclaredHistory,
     DeclaredHistoryError,
     check_entries,
+    columns_set_by_file,
     declared_spans,
     parent_relationships,
     projected_emits,
@@ -157,8 +158,9 @@ from flux_engine.author.derived_dates import (
     record_assumption,
 )
 from flux_engine.author.exact import EXACT_HOW, allot_small_tables
-from flux_engine.author.given import choose_givens
+from flux_engine.author.given import SetByHistory, choose_givens
 from flux_engine.author.history import (
+    KEY_UNCUT,
     DeclaredKeyHeld,
     HistoryReads,
     HistorySource,
@@ -169,6 +171,7 @@ from flux_engine.author.history import (
     declared_end,
     declared_lifecycle_members,
     decline_history,
+    fit_key_bins,
     restate_assumptions,
     write_history,
 )
@@ -657,6 +660,7 @@ def _plan_expose(
     cliques: Sequence[CliqueEntry] = (),
     asked: Optional[Mapping[str, Tuple[Tuple[str, Tuple[str, ...]], ...]]] = None,
     rows_given: Optional[Tuple[int, Basis, Optional[str]]] = None,
+    set_by_history: Optional[SetByHistory] = None,
 ) -> AuthoredExpose:
     """Declare every column of one expose; its properties are chosen once every key is laid out."""
     expose_id = str(expose.get("exposeId"))
@@ -731,6 +735,7 @@ def _plan_expose(
         minimum_cell,
         rounding_base,
         expose_index,
+        set_by_history,
     )
     return authored
 
@@ -883,6 +888,7 @@ def _settle_expose(
     minimum_cell: int,
     rounding_base: int,
     expose_index: int,
+    set_by_history: Optional[SetByHistory] = None,
 ) -> None:
     """Record the rules and copies on the planned columns, then draw the cliques and choose givens."""
     from flux_engine.core.kernels import new_plan_is_counter_based
@@ -925,6 +931,7 @@ def _settle_expose(
         determined=set(authored.derives) | set(authored.copies) | drawn,
         rounding_base=rounding_base,
         drawn_by_cliques=set(drawn),
+        set_by_history=set_by_history,
     )
 
 
@@ -3742,6 +3749,7 @@ def _histories(
             result.entries.append(written.entry)
             _ended_status(expose, written.entry)
             restate_assumptions(expose)
+            result.notes.extend(_fit_history_key(expose, held, written.entry))
             result.notes.extend(_drop_filled_key_scores(expose, held, written.entry))
             reads.release(expose.expose_id, written)
             declare_date_ranges(plans, expose.kinds, window, written.exempt)
@@ -3793,6 +3801,19 @@ def _filled_sentence(filled: Sequence[int], dropped: Sequence[str]) -> str:
         their="their" if several else "its",
         scored=scored,
     )
+
+
+def _fit_history_key(
+    expose: AuthoredExpose, held: Optional[ExposeKeys], entry: Mapping[str, Any]
+) -> List[Tuple[str, str]]:
+    """Give the key of a history the bins its entities need (:func:`fit_key_bins`), and say so."""
+    plans = {plan.name: plan for plan in expose.columns}
+    dropped = fit_key_bins(plans, expose.contexts, held, entry)
+    if dropped is None:
+        return []
+    expose.properties = [item for item in expose.properties if item not in dropped]
+    restate_assumptions(expose)
+    return [(f"{expose.expose_id}: history key", KEY_UNCUT)]
 
 
 def _drop_filled_key_scores(
@@ -4184,6 +4205,10 @@ def _declared_histories(
         )
         _ended_status(expose, entry)
         _parent_key(expose, entry, keys)
+        held_keys = keys.expose(expose.expose_id)
+        fitted = _fit_history_key(expose, held_keys, entry)
+        if fitted:
+            result.notes.extend(fitted + _drop_filled_key_scores(expose, held_keys, entry))
         try:
             took = declare_tracked_keys(
                 entry,
@@ -4711,6 +4736,9 @@ class _Fallbacks:
     #: The ones a rule could draw a column from in the bundle written last, with the column, in the
     #: profile's order.
     candidates: Tuple[Tuple[Tuple[str, ...], str], ...] = ()
+    #: Whether the pairs of the columns a history file sets are left out where the plan refuses them:
+    #: it refused the bundle that had them (:func:`_author_with_a_file`).
+    unpaired: bool = False
     #: Whether the bundle is written only to learn if the plan accepts it (:class:`_PlanAccepts`).
     trying: bool = False
 
@@ -4885,8 +4913,7 @@ def _author_with_fallbacks(inputs: AuthorInputs, fallbacks: _Fallbacks) -> Autho
     for, and a later one can be about what is missing after a layer was left out.
     """
     if inputs.history is not None:
-        # The history file is the person's: a refusal is theirs to read, not a reason to drop it.
-        return _author_giving_way(inputs, fallbacks, _LeftOut())
+        return _author_with_a_file(inputs, fallbacks)
     if inputs.window is not None:
         return _author_in_a_window(inputs, fallbacks)
     first: Optional[AuthorError] = None
@@ -4903,6 +4930,27 @@ def _author_with_fallbacks(inputs: AuthorInputs, fallbacks: _Fallbacks) -> Autho
         else:
             fallbacks.left_out = left_out
             return written
+
+
+def _author_with_a_file(inputs: AuthorInputs, fallbacks: _Fallbacks) -> AuthoredBundle:
+    """:func:`_author_with_fallbacks` with ``--history``, whose histories are never left out.
+
+    The file is the person's, so a refusal of it is theirs to read. A draw init chose from the
+    profile gives way to it, though: ``choose_givens`` can pair a column the file tracks, or ends
+    its entities on, which the plan refuses (``FLX-3403``). Such a bundle is written once more
+    without those pairs, and a refusal of that one is the file's own.
+    """
+    from flux_engine.generator.relations import FLX_3403
+
+    try:
+        return _author_giving_way(inputs, fallbacks, _LeftOut())
+    except _DeclaredRefused as refused:
+        # `validate` reports its problems as texts, so the code is read in what the refusal says.
+        if fallbacks.unpaired or FLX_3403.code not in str(refused):
+            raise
+    fallbacks.unpaired = True
+    fallbacks.pairs.clear()  # they were counted on the bundle that is refused
+    return _author_giving_way(inputs, fallbacks, _LeftOut())
 
 
 def _author_in_a_window(inputs: AuthorInputs, fallbacks: _Fallbacks) -> AuthoredBundle:
@@ -5108,6 +5156,9 @@ class _Reading:
     references: Mapping[str, Any]
     minimum_cell: int
     fractional_bits: int
+    #: The columns a history file sets, by emit (:func:`columns_set_by_file`), once the plan has
+    #: refused the bundle with their pairs.
+    set_by_history: Mapping[str, SetByHistory] = field(default_factory=dict)
 
     @property
     def scored(self) -> Any:
@@ -5300,6 +5351,7 @@ def _plan_guarded(
             cliques=_cliques_of(scored_tables.get(expose_id)),
             asked=_asked(needs, expose_id, reading.scored),
             rows_given=rows_given,
+            set_by_history=reading.set_by_history.get(expose_id),
         )
     except FluxError as error:
         return AuthoredExpose(expose_id=expose_id, skipped=printable(str(error)))
@@ -6080,7 +6132,7 @@ def _laid_out(
     unwritten: FrozenSet[str] = frozenset()
     passes = 0
     while True:
-        planned = _plan_bundle(inputs, unwritten, fallbacks.ungiven)
+        planned = _plan_bundle(inputs, unwritten, fallbacks.ungiven, fallbacks.unpaired)
         passes += 1
         if passes > len(planned.held | unwritten) + 1:
             raise RuntimeError(
@@ -6123,13 +6175,15 @@ def _plan_bundle(
     inputs: AuthorInputs,
     unwritten: FrozenSet[str] = frozenset(),
     ungiven: Mapping[Tuple[str, str], str] = MappingProxyType({}),
+    unpaired: bool = False,
 ) -> _Planned:
     """Read the contract and the profile of *inputs*, plan each expose and draw what links them.
 
     No counts entry lays out a relationship into a table with a history, so those relationships are
     held back, except those into the tables of *unwritten*, for which no history is written: they
     are counted as they would be without one. A column of *ungiven* is not drawn given a column of
-    its linked row, for the reason held there.
+    its linked row, for the reason held there. With *unpaired*, no column is drawn in a pair the
+    plan refuses beside the history file.
     """
     contract_path = Path(inputs.contract_path)
     contract, contract_bytes = _read_contract(contract_path)
@@ -6141,6 +6195,8 @@ def _plan_bundle(
     except FluxError as error:
         raise AuthorError(f"the contract's keys do not resolve: {error}") from error
     needs = _consumers_plan(inputs.consumers_path, contract, keys)
+    if unpaired:
+        reading = replace(reading, set_by_history=columns_set_by_file(inputs.history))
 
     exposes = _plan_exposes(contract, reading, keys, needs)
     _skip_unreadable_references(exposes, keys)

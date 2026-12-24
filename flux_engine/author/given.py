@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
-from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
 from flux_engine.author.basis import Basis, Label, assumed, from_profile
 from flux_engine.author.columns import (
@@ -45,7 +45,7 @@ from flux_engine.seam.contract import LogicalKind
 from flux_engine.seam.coverage import printable
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM
 
-__all__ = ["choose_givens", "note_no_range"]
+__all__ = ["SetByHistory", "choose_givens", "note_no_range"]
 
 _LEVELS = LEVEL_HISTOGRAM.identifier
 _HISTOGRAM = MARGINAL_HISTOGRAM.identifier
@@ -493,6 +493,36 @@ def _grouped_property(
     )
 
 
+@dataclass(frozen=True)
+class SetByHistory:
+    """The columns of one emit that a history file sets, by what the file does with them."""
+
+    #: The columns its versions change.
+    tracked: FrozenSet[str] = frozenset()
+    #: The columns an ended entity's last version holds the end's value of.
+    ended: FrozenSet[str] = frozenset()
+
+    def refused(self, parent: str, child: str) -> Optional[str]:
+        """Why plan refuses *child* drawn given *parent*, or ``None`` when it takes the pair.
+
+        A tracked column moves from version to version, so it follows no other column and none
+        follows it. The end's column declares levels of its own, so it follows none; another may
+        follow it, since both keep their first value until the end.
+        """
+        for name in (child, parent):
+            if name in self.tracked:
+                return (
+                    f"the history file tracks {printable(name)}, which changes between versions, so "
+                    "it is not drawn given another column, nor another given it"
+                )
+        if child in self.ended:
+            return (
+                f"the history file ends its entities on {printable(child)}, so the column declares "
+                "levels of its own and is not drawn given another"
+            )
+        return None
+
+
 def choose_givens(
     columns: Sequence[ColumnPlan],
     kinds: Mapping[str, LogicalKind],
@@ -503,6 +533,7 @@ def choose_givens(
     determined: Optional[Set[str]] = None,
     rounding_base: int = 1,
     drawn_by_cliques: Optional[Set[str]] = None,
+    set_by_history: Optional[SetByHistory] = None,
 ) -> None:
     """Draw columns given others where the profile's grouped statistics say how.
 
@@ -512,7 +543,8 @@ def choose_givens(
     that matches the child's declaration also gives the child a grouped
     property, which the run is scored on. *drawn_by_cliques* are those of
     *determined* the noisy cliques draw, which a statistic left unused names as
-    a clique's, not a rule's.
+    a clique's, not a rule's. *set_by_history* are the columns a history file sets, for a bundle
+    plan refused with their pairs: those it refuses are left out.
     """
     determined = set(determined or ())
     cliqued = set(drawn_by_cliques or ())
@@ -565,13 +597,9 @@ def choose_givens(
                 plan.passed.append((tokens, "no group of it is a table the draw can read"))
                 continue
             tables.append(table)
-    if not tables:
-        return
-    parents = {name for name, plan in plans.items() if _parent_levels(plan) is not None}
-    categorical = {name for name in parents if name not in determined}
-    leaves = {table.child for table in tables if table.child not in categorical}
-    scored = [(_information(table), table.parent, table.child) for table in tables]
-    edges = _oriented_forest(scored, tables, plans, categorical, leaves)
+    tables, edges = _forest_beside_history(
+        tables, plans, determined, set_by_history or SetByHistory()
+    )
     chosen: Dict[str, Tuple[str, _Table]] = {}
     explained: Set[Tuple[str, ...]] = set()
     for edge in edges:
@@ -645,6 +673,42 @@ def choose_givens(
                 "information"
             )
         plans[table.child].passed.append((table.tokens, why))
+
+
+def _forest_beside_history(
+    tables: List[_Table],
+    plans: Mapping[str, ColumnPlan],
+    determined: Set[str],
+    history: SetByHistory,
+) -> Tuple[List[_Table], List[Any]]:
+    """The tables the forest is chosen from and its links, none of which a history file rules out.
+
+    Where the forest would draw a link plan refuses beside the history
+    (:meth:`SetByHistory.refused`), the tables of that link are left out, each with the reason, and
+    the forest is chosen again from the rest, until plan takes every link of it.
+    """
+    parents = {name for name, plan in plans.items() if _parent_levels(plan) is not None}
+    while tables:
+        categorical = {name for name in parents if name not in determined}
+        leaves = {table.child for table in tables if table.child not in categorical}
+        scored = [(_information(table), table.parent, table.child) for table in tables]
+        edges = _oriented_forest(scored, tables, plans, categorical, leaves)
+        refused = {
+            frozenset((edge.parent, edge.child)): why
+            for edge in edges
+            if (why := history.refused(edge.parent, edge.child)) is not None
+        }
+        if not refused:
+            return tables, edges
+        kept: List[_Table] = []
+        for table in tables:
+            reason = refused.get(frozenset((table.parent, table.child)))
+            if reason is None:
+                kept.append(table)
+            else:
+                plans[table.child].passed.append((table.tokens, reason))
+        tables = kept
+    return [], []
 
 
 def _drawable(

@@ -6392,16 +6392,45 @@ def filled_key_bins(
     says (ADR 0017, amendment of 2026-11-27). Empty when the plain allotment fits, and for a
     declaration the layout would refuse. Read by the layout's own rule, so the two cannot disagree.
     """
+    found = _laid_key_bins(column, fidelity, entities)
+    if found is None:
+        return []
+    spans, counts, weights = found
+    if not _overflows(spans, counts) or _held(spans, weights) < entities:
+        return []
+    return _fill(spans, counts, weights, entities, "")[1]
+
+
+def key_bins_hold(column: CompiledColumn, fidelity: Mapping[str, Any], entities: int) -> bool:
+    """Whether the weighted bins of a history's natural key hold a value for each of *entities*.
+
+    ``True`` too for a declaration the layout refuses for another reason, which is the plan's to
+    say. Read by the layout's own rule, as :func:`filled_key_bins` is.
+    """
+    found = _laid_key_bins(column, fidelity, entities)
+    return found is None or _held(found[0], found[2]) >= entities
+
+
+def _laid_key_bins(
+    column: CompiledColumn, fidelity: Mapping[str, Any], entities: int
+) -> Optional[Tuple[List[Tuple[int, int]], List[int], Sequence[Decimal]]]:
+    """The spans, the plain allotment over *entities* and the weights of a history key's bins.
+
+    ``None`` for a key without weighted bins, and for a declaration the layout would refuse.
+    """
     try:
         statistics = statistics_for(column, fidelity)
         if statistics.bins is None or statistics.bin_weights is None:
-            return []
+            return None
         spans, counts = _key_spans(column, statistics, entities, _exponent(column), "", "entities")
-        if not _overflows(spans, counts):
-            return []
-        return _fill(spans, counts, statistics.bin_weights, entities, "")[1]
     except FluxError:
-        return []
+        return None
+    return spans, counts, statistics.bin_weights
+
+
+def _held(spans: Sequence[Tuple[int, int]], weights: Sequence[Decimal]) -> int:
+    """The values the bins with a weight above zero hold."""
+    return sum(spans[index][1] for index, weight in enumerate(weights) if weight > 0)
 
 
 def _fill_to_widths(
@@ -6432,7 +6461,7 @@ def _fill(
     where: str,
 ) -> Tuple[List[int], List[int]]:
     """The filled allotment of an overflowing key, and the bins that were filled to their widths."""
-    held = sum(width for (_first, width), weight in zip(spans, weights, strict=True) if weight > 0)
+    held = _held(spans, weights)
     if held < entities:
         raise _refuse(
             f"{where}: its bins with a weight above zero hold {held} values, fewer than its "
