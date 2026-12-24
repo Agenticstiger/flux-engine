@@ -1245,10 +1245,10 @@ class RulePlan:
         summary.
         """
         found: List[Tuple[PlannedRule, str, Tuple[str, ...], str]] = []
-        checks = self.checks()
+        checks = {id(rule) for rule in self.checks()}
         for rule in self.rules:
             texts: List[Optional[Checked]] = []
-            if rule in checks:
+            if id(rule) in checks:
                 texts.extend(self.predicate_of(rule))
             elif rule.windowed:
                 texts.extend(

@@ -14,3 +14,5 @@
   `fluxsim init` wrote. It used to refuse every place inside the bundle directory (`FLX-2125`). A file directly beside
   the bundle's documents is still refused, and so is one in a folder the engine reads or fills: `run/`, where the
   evidence pack puts the run, `store/`, which holds stored tables, and the records of earlier runs. `fluxsim ship` packs what lies in the bundle's folders, except the folder it writes to and state directories.
+  A name typed inside the bundle directory that a link further up leads out of it is refused (`FLX-2118`): name a file in
+  a folder of the bundle that is no link, or a place outside it.

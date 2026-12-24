@@ -13,6 +13,7 @@ from typing import Any, List
 import pytest
 
 from flux_engine.concordance.integrity import CHECKS, KeyIntegrity, link_integrity, unique_key
+from flux_engine.concordance.shares import Holds
 from flux_engine.seam.keys import Relationship
 from flux_engine.stages._module_checks import ModuleChecks
 
@@ -134,6 +135,18 @@ def test_a_broken_key_fails_the_run_and_names_the_relationship() -> None:
         "share": "0.5",
     }
     assert ModuleChecks(links=(_integrity([[1, 0, "a"]], [[1, 0]]),)).failures() == []
+
+
+def test_a_name_with_a_line_break_leaves_each_line_whole() -> None:
+    link = replace(_link(), name="own\ner", source="chi\nld", target="par\nent")
+    found = link_integrity(link, CHILD_NAMES, [[1, 0, "a"]], PARENT_NAMES, [[1, 0]])
+    assert found.line() == (
+        "'chi\\nld'.'own\\ner' -> 'par\\nent': found 1 of 1 (100.00%); unique 1 of 1 (100.00%)"
+    )
+    key = KeyIntegrity("ta\nble", ("i\nd", "day"), Holds(1, 1))
+    assert key.line() == "'ta\\nble' key ('i\\nd', day): unique 1 of 1 (100.00%)"
+    plain = KeyIntegrity("table", ("id", "day"), Holds(1, 1))
+    assert plain.line() == "table key (id, day): unique 1 of 1 (100.00%)"
 
 
 @pytest.mark.parametrize("declared", ["INT", "STRING", "UUID"])

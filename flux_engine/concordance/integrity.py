@@ -43,6 +43,7 @@ import numpy as np
 
 from flux_engine.concordance.decoded import DecodedRows
 from flux_engine.concordance.shares import Holds
+from flux_engine.seam.coverage import printable
 from flux_engine.seam.keys import Relationship
 from flux_stats.reading import ValueDomain
 
@@ -152,7 +153,8 @@ class LinkIntegrity:
         parts = "; ".join(
             f"{CHECK_WORDING.get(name, name)} {holds.text()}" for name, holds in self.checks
         )
-        return f"{self.child}.{self.name} -> {self.parent}: {parts}"
+        child, name, parent = map(printable, (self.child, self.name, self.parent))
+        return f"{child}.{name} -> {parent}: {parts}"
 
 
 @dataclass(frozen=True)
@@ -189,7 +191,8 @@ class KeyIntegrity:
 
     def line(self) -> str:
         """``membership_version key (membership_version_id): unique 7000 of 7149 (97.92%)``."""
-        told = f"{self.expose_id} key ({', '.join(self.columns)}): unique {self.unique.text()}"
+        columns = ", ".join(map(printable, self.columns))
+        told = f"{printable(self.expose_id)} key ({columns}): unique {self.unique.text()}"
         if self.enforced:
             return told
         return f"{told} (not enforced: {self.unheld})"

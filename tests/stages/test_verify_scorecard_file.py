@@ -189,6 +189,38 @@ def test_a_pinned_run_handed_no_profile_gets_no_file(
     assert not (pinned.run_dir / SCORECARD_FILE).exists()
 
 
+@pytest.mark.parametrize("where", ["linked/cards", "linked/new", "linked/.."])
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_that_a_link_leads_out_of_the_bundle_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any], where: str
+) -> None:
+    """The link is higher up than the folder the file goes to, which is no link itself."""
+    pinned = Pinned(tmp_path, own_profile)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "cards").mkdir(parents=True)
+    (pinned.bundle / "linked").symlink_to(elsewhere, target_is_directory=True)
+
+    refused = pinned.verify(
+        profile=pinned.profile, scorecard_out=pinned.bundle / where / "card.json"
+    )
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2118", refused.stderr
+    assert "goes through a link out of the bundle directory" in refused.stderr
+    assert "is no link" in refused.stderr and "outside it" in refused.stderr
+    assert not list(tmp_path.rglob("card.json")), "nothing was written"
+
+
+@pytest.mark.parametrize(
+    "typed", ["bundle/out/scorecard.json", "far/card.json", "bundle/../c.json"]
+)
+def test_a_place_no_link_leads_out_of_the_bundle_is_accepted(tmp_path: Path, typed: str) -> None:
+    from flux_engine.stages.verify import _check_scorecard_out
+
+    (tmp_path / "bundle").mkdir()
+
+    _check_scorecard_out(tmp_path / typed, tmp_path / "state", tmp_path / "bundle")
+
+
 def test_a_sampled_verify_forms_no_scorecard_and_writes_none(
     tmp_path: Path, own_profile: Dict[str, Any]
 ) -> None:

@@ -136,6 +136,7 @@ from flux_engine.core.trace import (
 from flux_engine.evidence.register import render_register_line
 from flux_engine.governance.gate import run_conformance_vectors
 from flux_engine.safeio import (
+    FLX_2118,
     is_inside,
     is_regular_file,
     json_lines,
@@ -3628,7 +3629,8 @@ def _unwritten_note(run_dir: Path) -> str:
 def _check_scorecard_out(target: Path, state_dir: Path, bundle_directory: Path) -> None:
     """Refuse (``FLX-2125``, or ``FLX-2118`` for a linked directory) a place the scorecard may not go.
 
-    A directory that is a link is ``FLX-2118``, and a name that is a directory, that cannot be
+    A directory that is a link is ``FLX-2118``, as is a name typed inside the bundle directory that
+    a link further up leads out of it, and a name that is a directory, that cannot be
     written, or that lies inside the state directory (which holds only what the engine writes), is
     ``FLX-2125``, as is a name directly in the bundle directory or in a folder of it that is not the
     user's own (:func:`_check_place_in_bundle`). A link at the name is refused when it leads to the state or the
@@ -3676,6 +3678,9 @@ def _check_scorecard_out_place(target: Path, state_dir: Path, bundle_directory: 
 def _check_place_in_bundle(target: Path, bundle_directory: Path) -> None:
     """Refuse a name directly in the bundle directory, or in a folder of it the engine reads or fills.
 
+    A name typed inside the bundle directory that a link leads out of it is refused too
+    (``FLX-2118``); a name typed outside it is left as it is.
+
     The bundle's reader takes every file directly in the directory, and the stored tables of its
     ``store`` folder (:func:`flux_engine.seam.resolve.load_bundle`). The evidence pack puts the run in
     ``run``, and a folder laid out as a state directory holds the records of earlier runs. A file in
@@ -3686,6 +3691,12 @@ def _check_place_in_bundle(target: Path, bundle_directory: Path) -> None:
 
     named, root = target.parent.resolve() / target.name, bundle_directory.resolve()
     if not is_inside(named, root):
+        if is_inside(os.path.abspath(target.parent), root):
+            raise FluxError(
+                FLX_2118,
+                f"{target} goes through a link out of the bundle directory {bundle_directory}; name "
+                "a file in a folder of it that is no link, or a place outside it",
+            )
         return
     if laid_out_as_state(root):
         raise FluxError(
