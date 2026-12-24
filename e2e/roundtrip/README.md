@@ -6,7 +6,9 @@ asks `fluxsim init` for a bundle from the contract and the profile alone, runs
 that bundle, and measures how far the synthetic copy is from the truth.
 
 It is a separate uv project, like [`e2e/aws`](../aws/README.md). It is not part
-of the repository's workspace, it ships in no wheel, and no CI job runs it.
+of the repository's workspace and it ships in no wheel. The
+[Round trip](../../.github/workflows/roundtrip.yml) workflow runs it on every pull request
+that touches the engine, `flux-stats` or this directory, and weekly with the newest forge-cli.
 
 ## What a run does
 
@@ -22,16 +24,18 @@ of the repository's workspace, it ships in no wheel, and no CI job runs it.
    - `invoice` (20,000 rows): `invoice_id`, `account_id` (a skewed spread over the
      accounts), `issued_on`, `net`, and two contract `derive` rules,
      `vat = ROUND(net * 0.081, 2)` and `gross = net + vat`.
-2. **Profile.** The truth's rows go to Parquet, and `fluid profile` runs on each
-   table at its default settings. The per-table documents are joined into the
-   one profile a Simulation pins (as `e2e/aws/flux_e2e/owner.py` does).
+2. **Profile.** The truth's rows go to Parquet, and one `fluid profile` call of the
+   released forge-cli profiles the three tables with its default statistics. It gets
+   `--allow-non-dp-release`: a profile without a differential privacy guarantee is
+   written only when it is asked for, and the truth is generated, so it holds nobody's
+   records.
 3. **Round trip.** `fluxsim init <dir> --contract C --profile P --json`, then
    `fluxsim run <dir> --profile P --verify --json`. Both JSON envelopes are kept
    in the work directory.
 4. **Judge.** Pure Python, on both sides' rows and on what the engine said. This
    is not the engine: the judges read records, which the engine never does.
 
-A run takes about fifteen seconds.
+A run takes about twenty seconds.
 
 ## Run it
 
@@ -43,12 +47,14 @@ uv run python -m flux_roundtrip run --record
 The run's files go to `$XDG_DATA_HOME/flux-roundtrip` (`~/.local/share/flux-roundtrip`
 by default), replaced on every run. Options:
 
-- `--record` appends one JSON line to `history.jsonl`: the UTC date, the engine's
-  git commit (`+dirty` when its source differs from it), the forge-cli commit the
-  harness pins, every figure below, and which targets passed. The file is
+- `--record` appends one JSON line to `history.jsonl`: the UTC date, the last
+  commit that changed the engine (`+dirty` when its source differs from it), the forge-cli
+  release (a commit in the first line), every figure below, and which targets passed. The file is
   committed, so it keeps the history of scores. It holds no path.
-- `--report-only` prints the targets but exits 0 when one fails. Without it the
-  exit code is 1 when any target fails.
+- `--report-only` prints the targets and exits 0 whatever they say. Without it the
+  exit code is 1 when a target is missed, unless `KNOWN_MISSES` in `flux_roundtrip/cli.py`
+  names it with these numbers, and when one that it names is met.
+- `--summary FILE` appends the targets to a file as a Markdown table, as the workflow does.
 - `--work-root DIR` puts the run's files somewhere else.
 
 `uv run python -m flux_roundtrip repin` writes the digest of `truth/contract.fluid.yaml`
@@ -62,7 +68,10 @@ Each is printed as `PASS` or `FAIL` with its numbers.
 
 | Target | Meaning |
 |---|---|
+| `verify` passes | `fluxsim run --verify` exited 0. |
+| The profile holds children per parent | Per relationship, the profile publishes how many child rows each parent has. Without it `init` assumes the spread, and the childless and top 1 % shares would judge the assumption. |
 | No `CONSTANT` shape flag | `verify` raised no `CONSTANT` flag (a column the run drew as one value) on a column whose profile shows two or more levels or bins. A profile with no histogram for a column shows its published `distinctCount` instead. |
+| The truth is skewed | In the generated truth at least 10 % of the parents have no child, the top 1 % of them hold at least 20 % of the children, and Cramér's V of `segment` and `tier` is at least 0.30. A copy that is close to a flat truth would say nothing. |
 | Childless share within 0.10 | Per relationship, the share of parents with no child, truth against synthetic. |
 | Top 1 % share within 0.10 | Per relationship, the share of children held by the 1 % of parents with the most children (at least one parent), truth against synthetic. |
 | Grouped shares within 0.10 | For `tier` given `segment`, the largest absolute difference between a truth share and the same synthetic share of a tier within a segment. |
@@ -86,22 +95,18 @@ Reported, with no target:
 
 ## Reading the numbers
 
-The children-per-parent spread is an approximation. `fluxsim init` lays the
-profile's count classes over the parent's keys and weights each class, and the
-generator then draws each child's parent independently, so a parent in a class of
-mean `m` receives a Poisson-like number of children and about `e^-m` of them
-receive none (ADR 0014, section 5). The childless share therefore comes out
-larger than the profile says by about that much, and the exact counts need the
-parents drawn first. Targets of 0.10 leave room for it.
+`fluxsim init` lays the profile's count classes over the parent's keys, and the engine
+draws each parent's number of children from its class. The childless share is a class of its
+own, so it comes out almost exactly. The top class is open ended (20 children or more), so the
+largest parents, and the share of children they hold, are only as close as the total allows.
+The targets of 0.10 leave room for that.
 
-`fluid profile` is pinned by commit in `pyproject.toml`, and the harness profiles the
-whole product in one call. That profiler does not yet publish children per parent, so
-the two relationship targets (childless share, top 1 % share) measure what `init` does
-with a profile's `relationships`, which the engine's tests exercise with hand-written
-profiles. They stay red on the profiler's defaults until it publishes them.
+One target is missed today and listed in `KNOWN_MISSES`: 0 unused statistics. forge-cli
+publishes calendar, date-pair and exposure statistics that only a rule or a lifetime in the
+contract would use, and this contract declares none for its dates. `init` names each statistic
+it leaves out, with the reason, in its ledger.
 
-The baseline line in `history.jsonl` was recorded against a forge-cli that
-publishes no histogram and no children per parent by default. Its profile holds
-counts, sums, order statistics and the mean of each column, so `init` assumes
-the levels, the grouped shares and the key spreads, and the targets on those fail
-there. That is expected: it is the measurement the next change is judged by.
+`forge-cli` is pinned to a release in `pyproject.toml`. To move the pin, change it there, run
+`uv lock`, then a run with `--record`. The engine and `flux-stats` come from this repository, so
+forge-cli profiles with the `flux-stats` of the working tree, as a data owner's install will
+after the next release.

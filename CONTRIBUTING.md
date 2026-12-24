@@ -75,7 +75,8 @@ publish --extra kafka --group publish-test`.
 CI on a pull request installs the versions that `uv.lock` records
 (`scripts/ci_install.sh`), so a new release of a dependency changes nothing
 until a pull request moves the lock. If you change a dependency in
-`pyproject.toml`, run `uv lock` in the same pull request. To move one pin, run
+`pyproject.toml`, run `uv lock` in the same pull request, and `uv lock` in
+`e2e/roundtrip` too when the engine or `flux-stats` depends on it. To move one pin, run
 `uv lock --upgrade-package <name>`. Dependabot moves the direct dependencies
 weekly, and any pin that has a security advisory. The
 scheduled runs install the newest releases that the ranges allow, so a release
@@ -135,10 +136,11 @@ measures the method on a TPC-DS-shaped dataset that holds no real people, and
 is not a privacy guarantee.
 
 A second harness, [`e2e/roundtrip`](e2e/roundtrip/README.md), needs no cloud. It
-generates a truth, profiles it with `fluid profile`, writes a bundle back
-from the profile with `fluxsim init`, runs it, and judges the copy against the
-truth. It is a uv project of its own too, is run by hand, and keeps its score
-history in `history.jsonl`.
+generates a truth, profiles it with `fluid profile` of a released forge-cli, writes
+a bundle back from the profile with `fluxsim init`, runs it, and judges the copy
+against the truth. It is a uv project of its own too. The `Round trip` workflow runs
+it on pull requests that touch the engine, `flux-stats` or the harness, and weekly
+with the newest forge-cli. `history.jsonl` keeps the scores of runs recorded by hand.
 
 ## Record the change
 

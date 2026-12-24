@@ -309,11 +309,37 @@ def profile_levels(column: Mapping[str, Any]) -> int:
     return 0
 
 
-def constant_flags(verify: Mapping[str, Any], profile: Mapping[str, Any]) -> List[str]:
-    """``table.column`` of every CONSTANT flag on a column whose profile shows 2+ levels or bins."""
+def holds_children_per_parent(
+    profile: Mapping[str, Any], child: str, foreign_key: str, parent: str
+) -> bool:
+    """Whether the profile publishes how many child rows each parent has, for this relationship.
+
+    Without it ``init`` assumes a spread, and a target on the spread would judge the assumption.
+    """
+    for entry in profile.get("relationships", []):
+        if (
+            entry["child"] == {"table": child, "columns": [foreign_key]}
+            and entry["parent"]["table"] == parent
+        ):
+            return any(
+                statistic.get("definition") == "marginalHistogram/1"
+                and any(group.get("status") == "F" for group in statistic.get("groups", []))
+                for statistic in entry.get("statistics", [])
+            )
+    return False
+
+
+def constant_flags(verify: Mapping[str, Any], profile: Mapping[str, Any]) -> Optional[List[str]]:
+    """``table.column`` of every CONSTANT flag on a column whose profile shows 2+ levels or bins.
+
+    ``None`` when ``verify`` did not check the shapes, which is not the same as no flag.
+    """
     document = (verify.get("scorecard") or {}).get("document") or {}
+    shapes = document.get("shapeFlags") or {}
+    if shapes.get("status") != "checked":
+        return None
     found: List[str] = []
-    for entry in (document.get("shapeFlags") or {}).get("tables", []):
+    for entry in shapes["tables"]:
         table = entry.get("exposeId")
         profiled = profile["tables"].get(table, {}).get("columns", {})
         for column in entry.get("columns", []):

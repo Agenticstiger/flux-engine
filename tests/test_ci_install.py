@@ -36,9 +36,15 @@ AGENTIC_PINS = ".github/ci/agentic.txt"
 
 #: Requirements taken at their newest on purpose, by workflow. The two tool environments of a
 #: benchmark that no required check waits for: forge's latest release, and SDNist, each with its pip.
+#: The weekly round trip, which no required check waits for either, takes forge's latest release too.
 _ON_PURPOSE = {
     ("fidelity-bench.yml", "data-product-forge[privacy]"),
     ("fidelity-bench.yml", "pip"),
+    ("roundtrip.yml", "data-product-forge[profile]"),
+    # The two packages of the checkout, named so that the upgrade keeps them. They are built with
+    # the newest setuptools, as every job on the newest releases builds them.
+    ("roundtrip.yml", "."),
+    ("roundtrip.yml", "packages/flux-stats"),
 }
 #: Jobs that install the newest releases on every trigger, by workflow. The determinism matrix
 #: sets a NumPy floor against the newest NumPy; it runs daily, by hand, or when a label asks.
@@ -71,6 +77,11 @@ _BUILD = re.compile(r"\s-m\s+build\b|\buv\s+build\b")
 _UV = re.compile(
     r"\buv" + _OPTIONS + r"\s+(?:sync|run|add|tool\s+(?:install|run|upgrade))\b|\buvx\b|\bpipx\b"
 )
+#: The one project whose lock may be taken as it is. The lock of e2e/roundtrip records the version of
+#: the engine, which it installs from this checkout, so --locked would fail at every release.
+#: --frozen installs the versions of the lock too, but nothing says when the lock is stale, so the
+#: engine's own uv.lock keeps --locked.
+_FROZEN = re.compile(r"\ssync\s+--frozen\s+--project\s+e2e/roundtrip(?=\s|$)")
 #: The same tools as a Python script passes them to a subprocess.
 _PY_INSTALL = re.compile(
     r'\[\s*"uvx"|"pip",\s*"(?:install|wheel|download)"|"uv",\s*"(?:pip|sync|run|add|tool|build)"'
@@ -132,7 +143,8 @@ def _floating(command: str, held: set[str] | None = None) -> list[str]:
         if re.search(r"\b(?:sync|run)$", other.group(0)) and " tool" not in other.group(0):
             if "--with" in command:
                 return [other.group(0)]
-            return [] if re.search(r"--locked\b", command) else [other.group(0)]
+            held_by_lock = re.search(r"--locked\b", command) or _FROZEN.search(command)
+            return [] if held_by_lock else [other.group(0)]
         return [] if held and _RUNS_ITS_WHEEL in command else [other.group(0)]
     pip = _PIP.search(command)
     if not pip:
@@ -462,6 +474,7 @@ def test_the_guard_accepts_what_the_constraints_hold(tmp_path: Path) -> None:
         "pip install --no-index dist/flux_stats-1.whl",
         "python -m build --no-isolation --outdir dist .",
         "uv sync --locked --extra dev",
+        "python -m uv sync --frozen --project e2e/roundtrip",
         "uvx --exclude-newer 2026-12-18 --from cffconvert==2.0.0 cffconvert --validate",
         '{ echo "the extra is missing: uv sync --extra dev" >&2',
         'pip install "uv==0.11.23" > /dev/null 2>&1',
@@ -469,6 +482,22 @@ def test_the_guard_accepts_what_the_constraints_hold(tmp_path: Path) -> None:
 )
 def test_the_guard_accepts_an_install_that_cannot_float(command: str) -> None:
     assert _floating(command) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uv sync --frozen",
+        "uv sync --frozen --extra dev",
+        "uv sync --frozen --project .",
+        "uv sync --frozen --project e2e/aws",
+        "uv sync --frozen --project e2e/roundtrip-two",
+        "uv run --frozen --project e2e/roundtrip pytest",
+    ],
+)
+def test_the_guard_takes_a_frozen_lock_from_the_round_trip_alone(command: str) -> None:
+    assert _floating(command), "a stale lock would go unseen"
 
 
 @pytest.mark.unit

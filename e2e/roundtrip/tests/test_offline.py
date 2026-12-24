@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-import math
+import re
 from fractions import Fraction
 
 import pytest
@@ -211,6 +211,7 @@ def test_constant_flags_name_only_columns_the_profile_shows_levels_for() -> None
     assert judges.constant_flags(verify, shown) == ["t.c"]
     assert judges.constant_flags(verify, hidden) == []
     assert judges.constant_flags(_verify(None, flags=[{"alert": "IMBALANCE"}]), shown) == []
+    assert judges.constant_flags({}, shown) is None
 
 
 def test_unused_statistics_reads_the_ledger_counts() -> None:
@@ -221,6 +222,8 @@ def test_unused_statistics_reads_the_ledger_counts() -> None:
 def _figures(**overrides: object) -> dict:
     relationship = {"childlessShare": 0.2, "topShare": 0.3, "mostChildren": 10}
     figures: dict = {
+        "verify": {"exit": 0, "says": "reproducible: not checked"},
+        "childrenPerParent": {"a.b": True},
         "constantFlags": [],
         "relationships": {"a.b": {"truth": relationship, "synthetic": dict(relationship)}},
         "grouped": {
@@ -242,13 +245,17 @@ def _figures(**overrides: object) -> dict:
 def test_targets_all_pass_on_a_faithful_copy() -> None:
     checks = cli.targets(_figures())
     assert all(passed for _, passed, _ in checks)
-    assert len(checks) == 1 + 2 + 2 + 1 + 1 + 1
+    assert len(checks) == 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1
 
 
 @pytest.mark.parametrize(
     ("override", "failing"),
     [
+        ({"verify": {"exit": 1, "says": "FLX-2110: not the run's rows"}}, "verify passes"),
+        ({"childrenPerParent": {"a.b": False}}, "children per parent"),
         ({"constantFlags": ["t.c"]}, "CONSTANT"),
+        ({"constantFlags": None}, "CONSTANT"),
+        ({"unusedStatistics": None}, "unused"),
         ({"unusedStatistics": 3}, "unused"),
         ({"derives": {"vatShare": 1.0, "grossShare": 0.99, "bothShare": 0.99}}, "derives"),
         ({"scorecard": {"coverageStated": False}}, "coverage"),
@@ -307,6 +314,93 @@ def test_duckdb_types_of_the_contract_types() -> None:
         owner.duckdb_type("MAP")
 
 
-def test_forge_cli_pin_is_a_full_commit() -> None:
-    pin = cli.forge_cli_pin()
-    assert len(pin) == 40 and math.isfinite(int(pin, 16))
+@pytest.fixture
+def known(monkeypatch: pytest.MonkeyPatch) -> str:
+    """One target that is known to miss by 3, whatever the list holds today."""
+    monkeypatch.setattr(cli, "KNOWN_MISSES", {"0 unused statistics": ("unused: 3", "a reason")})
+    return "0 unused statistics"
+
+
+def test_a_run_fails_on_every_miss_but_the_known_one(known: str) -> None:
+    assert cli.broken(cli.targets(_figures(unusedStatistics=3))) == []
+    missed = cli.broken(cli.targets(_figures(unusedStatistics=3, constantFlags=["t.c"])))
+    assert len(missed) == 1 and "CONSTANT" in missed[0] and "flagged: t.c" in missed[0]
+
+
+@pytest.mark.parametrize("unused", [4, 2, None])
+def test_a_known_miss_by_other_numbers_fails(known: str, unused: object) -> None:
+    checks = cli.targets(_figures(unusedStatistics=unused))
+    assert cli.broken(checks) == [f"missed: {known} (unused: {unused})"]
+
+
+def test_a_known_miss_that_is_met_or_gone_fails(known: str) -> None:
+    checks = cli.targets(_figures(unusedStatistics=0))
+    assert cli.broken(checks) == [f"met, so take it out of KNOWN_MISSES: {known}"]
+    rest = [check for check in checks if check[0] != known]
+    assert cli.broken(rest) == [f"in KNOWN_MISSES, but no target: {known}"]
+
+
+def test_the_summary_is_a_table_of_every_target_and_what_failed(known: str) -> None:
+    says = {"exit": 0, "says": "one | two"}
+    checks = cli.targets(_figures(unusedStatistics=3, verify=says))
+    text = cli.summary(checks)
+    rows = [line for line in text.splitlines() if line.startswith("| ")][1:]
+    assert len(rows) == len(checks)
+    assert all(len(re.split(r"(?<!\\)\|", row)) == 5 for row in rows), rows
+    assert "FAIL" not in text and len([row for row in rows if "known miss" in row]) == 1
+    text = cli.summary(cli.targets(_figures(unusedStatistics=4)))
+    assert "**FAIL**" in text and f"- missed: {known} (unused: 4)" in text
+
+
+@pytest.mark.parametrize("flat", ["childlessShare", "topShare", "cramersVTruth"])
+def test_a_flat_truth_is_no_truth_to_be_close_to(flat: str) -> None:
+    shares = {"childlessShare": 0.2, "topShare": 0.3, "mostChildren": 10}
+    figures = _figures()
+    if flat in shares:
+        side = {**shares, flat: 0.05}
+        figures["relationships"] = {"a.b": {"truth": side, "synthetic": side}}
+    else:
+        figures["grouped"]["tier|segment"][flat] = 0.05
+    assert [name for name, passed, _ in cli.targets(figures) if not passed] == [
+        "the truth is skewed and its tiers depend on the segment"
+    ]
+
+
+@pytest.mark.parametrize(
+    "where", ["/usr/lib/python3", str(cli.ROOT / ".venv/lib/python3.12/site-packages")]
+)
+def test_only_the_engine_of_the_checkout_is_judged(
+    monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    import flux_stats
+
+    cli.from_the_checkout()
+    monkeypatch.setattr(flux_stats, "__file__", f"{where}/flux_stats/__init__.py")
+    with pytest.raises(RuntimeError, match="flux_stats is .*, not the one of this checkout"):
+        cli.from_the_checkout()
+
+
+def test_children_per_parent_are_held_only_where_they_are_published() -> None:
+    def profile(**statistic: object) -> dict:
+        published = {"definition": "marginalHistogram/1", "groups": [{"status": "F"}], **statistic}
+        return {
+            "relationships": [
+                {
+                    "child": {"table": "account", "columns": ["org_id"]},
+                    "parent": {"table": "organisation", "columns": ["org_id"]},
+                    "statistics": [published],
+                }
+            ]
+        }
+
+    link = ("account", "org_id", "organisation")
+    assert judges.holds_children_per_parent(profile(), *link) is True
+    assert judges.holds_children_per_parent(profile(groups=[{"status": "A"}]), *link) is False
+    assert judges.holds_children_per_parent(profile(definition="count/1"), *link) is False
+    assert judges.holds_children_per_parent(profile(), "invoice", "org_id", "organisation") is False
+    assert judges.holds_children_per_parent({}, *link) is False
+
+
+def test_the_installed_forge_cli_is_the_release_the_project_pins() -> None:
+    text = (cli.ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'"data-product-forge[profile]=={cli.forge_cli_version()}"' in text

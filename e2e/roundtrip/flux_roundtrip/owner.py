@@ -85,16 +85,18 @@ def export_parquet(run_dir: Path, contract: Path, out_dir: Path, scratch: Path) 
 def profile_product(
     fluid: str, contract: Path, parquet_dir: Path, tables: Sequence[str], out: Path
 ) -> str:
-    """Run ``fluid profile`` once for the whole product, with its default settings.
+    """Run ``fluid profile`` once for the whole product, with its default statistics.
 
     Each expose gets its own ``--source <exposeId>=<location>``, so one call writes the one
-    document a Simulation pins. Returns the document's digest.
+    document a Simulation pins. forge-cli writes a profile with no differential privacy
+    guarantee only when it is asked to: the truth here is generated, so nobody's records are
+    in it. Returns the document's digest.
     """
     out.parent.mkdir(parents=True, exist_ok=True)
     command = [fluid, "profile", str(contract)]
     for table in tables:
         command += ["--expose", table, "--source", f"{table}={parquet_dir / f'{table}.parquet'}"]
-    command += ["--out", str(out)]
+    command += ["--out", str(out), "--allow-non-dp-release"]
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     return "sha256:" + hashlib.sha256(out.read_bytes()).hexdigest()
 
