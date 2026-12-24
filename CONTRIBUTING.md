@@ -82,8 +82,8 @@ that breaks something shows there and not on your pull request.
 The tests that start Kafka brokers and a schema registry in Docker are not
 part of `make ci-local`. CI runs a few of them on every pull request
 (`make kafka-smoke`), and the `Kafka integration` workflow runs all of them
-daily and on demand. Where Docker is running, `make kafka-integration` and
-`make kafka-failures` run them too.
+daily and on demand. Where Docker is running, `make kafka-integration`,
+`make kafka-failures` and `make kafka-clones` run them too.
 
 Two benchmarks run by hand and on no CI. `make bench` runs
 `tests/bench/test_kafka_sink_overhead.py` and the other sink benchmarks; it

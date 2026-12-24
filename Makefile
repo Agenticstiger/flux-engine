@@ -50,7 +50,7 @@
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
         fast-durations test-vectors test-digests test-memo-check test-memo-check-shard memo-partition test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
-        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration kafka-failures kafka-smoke test-published-spec \
+        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration kafka-failures kafka-clones kafka-smoke test-published-spec \
         third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench \
         docs-tools docs-prose docs-markdown docs-links docs-links-external citation-check docs-guards docs-lint
 
@@ -664,6 +664,14 @@ kafka-failures:
 	@mkdir -p $(CI_SCRATCH)
 	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_failures.py --junitxml=$(CI_SCRATCH)/kafka-failures.xml
 	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-failures.xml kafka-failures
+
+# A living clone's Kafka target against a real broker, and the broker `clone up --local` starts
+# (tests/clone/test_kafka_target_live.py and tests/clone/test_local_broker_live.py). It also needs
+# Docker, and fails in the same way when a test skips.
+kafka-clones:
+	@mkdir -p $(CI_SCRATCH)
+	$(BIN)pytest $(OFFLINE) -m slow -rs tests/clone/test_kafka_target_live.py tests/clone/test_local_broker_live.py --junitxml=$(CI_SCRATCH)/kafka-clones.xml
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-clones.xml kafka-clones
 
 # The part of both suites that CI's `Kafka smoke` job runs on every event: a delivery read back in
 # order, a producer that dies and one that aborts leaving nothing, a node killed in the middle of a
