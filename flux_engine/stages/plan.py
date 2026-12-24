@@ -1145,10 +1145,13 @@ def plan_with_result(
                     "plan_digest": digested.ref.value,
                     "input_digest": result.input_digest.ref.value,
                 },
-                stdout=(
-                    f"run {run_id_for(digested.ref.value)} keeps its stored plugin output: it is "
-                    "never generated again, and a new sample needs a new run, for example "
-                    "another seed"
+                stdout="\n".join(
+                    [
+                        f"run {run_id_for(digested.ref.value)} keeps its stored plugin output: it "
+                        "is never generated again, and a new sample needs a new run, for example "
+                        "another seed",
+                        *_tier_lines_of(pinned),
+                    ]
                 ),
             ),
             None,
@@ -1254,6 +1257,7 @@ def plan_with_result(
                         for name in sorted(result.scale_floors)
                     ),
                     *([_staged_line(result, layout)] if staged_path is not None else []),
+                    *_tier_lines_of(pinned),
                     # Parameter register: the shares, for a Simulation that declares a register.
                     *([render_register_line(register)] if register is not None else []),
                     *([unchecked_line()] if unchecked else []),
@@ -1262,6 +1266,15 @@ def plan_with_result(
         ),
         result,
     )
+
+
+def _tier_lines_of(pinned: Optional[Any]) -> List[str]:
+    """The line ``init`` prints for a pinned profile whose tier is not ``full``; none for any other plan."""
+    if pinned is None:
+        return []
+    from flux_engine.stages._confidentiality import tier_lines, tier_report
+
+    return tier_lines(tier_report(pinned.profile))
 
 
 def _staged_line(result: "_pipeline.PipelineResult", layout: RunLayout) -> str:

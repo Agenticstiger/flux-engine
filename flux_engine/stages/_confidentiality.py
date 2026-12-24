@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Collection, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from flux_stats.confidentiality import Confidentiality
+from flux_stats.confidentiality import KIND_DOMAIN, Confidentiality
 from flux_stats.profile import Profile
 
 if TYPE_CHECKING:
@@ -30,11 +30,16 @@ __all__ = [
     "confidentiality_document",
     "report_lines",
     "stream_confidentiality",
+    "tier_lines",
+    "tier_report",
     "verify_report",
     "written_columns",
 ]
 
 CONFIDENTIALITY_PLAN_KEY = "confidentiality"
+
+#: The bands of how far a released figure lies from the measured one, the narrowest first.
+_BANDS = ("under2", "2to5", "5andOver")
 
 
 def written_columns(emits: Iterable["EmitOutcome"]) -> Dict[str, Tuple[str, ...]]:
@@ -106,12 +111,28 @@ def stream_confidentiality(
     }
 
 
+def _widest_band(block: Confidentiality, table: str, column: str) -> Dict[str, str]:
+    """``distortion``: the widest band of the statistics in the column's own list, or nothing when none has one.
+
+    Only a column with a ``scale`` transform has bands, and a perturbed statistic of it has none.
+    """
+    table, column = (name.replace("~", "~0").replace("/", "~1") for name in (table, column))
+    own = f"/tables/{table}/columns/{column}/"
+    bands = [
+        item.distortion
+        for item in block.sensitive_statistics
+        if item.distortion is not None and item.at.startswith(own)
+    ]
+    return {"distortion": max(bands, key=_BANDS.index)} if bands else {}
+
+
 def verify_report(profile: Profile) -> Optional[Dict[str, Any]]:
     """What ``verify`` reports of the block of the profile it scores against, or ``None``.
 
-    The classification, the tier, the transforms as table, column, kind and family, and the RFC 6901
-    pointers of the perturbed statistics. ``None`` when the profile holds no block, so a verify of
-    such a profile has no key and no line for it. Names, classes and pointers only.
+    The classification, the tier, the transforms as table, column, kind and family, with the widest
+    distortion band of a scaled column's statistics, and the RFC 6901 pointers of the perturbed
+    statistics. ``None`` when the profile holds no block, so a verify of such a profile has no key
+    and no line for it. Names, classes, bands and pointers only.
     """
     block = profile.confidentiality
     if block is None:
@@ -120,7 +141,13 @@ def verify_report(profile: Profile) -> Optional[Dict[str, Any]]:
         "classification": block.classification,
         "tier": list(block.tier),
         "transforms": [
-            {"table": item.table, "column": item.column, "kind": item.kind, "family": item.family}
+            {
+                "table": item.table,
+                "column": item.column,
+                "kind": item.kind,
+                "family": item.family,
+                **_widest_band(block, item.table, item.column),
+            }
             for item in block.transforms
         ],
         "perturbed": sorted(block.perturbed_at()),
@@ -136,7 +163,51 @@ def report_lines(report: Mapping[str, Any]) -> List[str]:
         lines.append(
             f"    transform {printable(item['table'])}.{printable(item['column'])}: "
             f"{item['kind']}, family {printable(item['family'])}"
+            + (f", distortion {item['distortion']}" if "distortion" in item else "")
         )
     for pointer in report["perturbed"]:
         lines.append(f"    perturbed statistic {printable(pointer)}")
     return lines
+
+
+def tier_report(profile: Profile) -> Optional[Dict[str, Any]]:
+    """:func:`verify_report` with the limits a coarse release kept, when the tier is not ``full``; else ``None``."""
+    report = verify_report(profile)
+    block = profile.confidentiality
+    if report is None or block is None or report["tier"] == ["full"]:
+        return None
+    if block.coarsening is not None:
+        report["coarsening"] = {
+            "maxBins": block.coarsening.max_bins,
+            "maxLevels": block.coarsening.max_levels,
+            "shareStep": f"{block.coarsening.share_step:f}",
+        }
+    return report
+
+
+def tier_lines(report: Optional[Dict[str, Any]]) -> List[str]:
+    """One line naming the profile's tier and what its release did to the numbers; none for ``full``.
+
+    ``init``, ``plan`` and ``run`` print it, in these words, for the report of :func:`tier_report`.
+    """
+    if report is None:
+        return []
+    parts: List[str] = []
+    limits = report.get("coarsening")
+    if limits is not None:
+        parts.append(
+            f"sensitive columns held to {limits['maxBins']} bins and {limits['maxLevels']} "
+            f"levels, shares in steps of {limits['shareStep']}"
+        )
+    kinds = {item["kind"] for item in report["transforms"]}
+    if kinds:
+        moved = len(report["transforms"])
+        parts.append(
+            f"{moved} column{'s' if moved != 1 else ''} transformed by "
+            f"{', '.join(kind for kind in KIND_DOMAIN if kind in kinds)}"
+        )
+    if report["perturbed"]:
+        noisy = len(report["perturbed"])
+        parts.append(f"{noisy} statistic{'s' if noisy != 1 else ''} perturbed")
+    named = ", ".join(report["tier"])
+    return [f"profile tier: {named} ({'; '.join(parts)})" if parts else f"profile tier: {named}"]
