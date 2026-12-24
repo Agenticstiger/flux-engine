@@ -61,6 +61,7 @@ from flux_engine.concordance.projection_checks import projection_entry_of
 from flux_engine.concordance.rule_shares import (
     RuleShare,
     RuleSource,
+    counted_history_parents,
     score_rules,
     stored_rows_of,
     tables_needed,
@@ -179,6 +180,20 @@ class _Tables:
             notes.note(f"{what} {listed}, which this run does not emit")
 
 
+def _rule_part(share: RuleShare) -> str:
+    """One rule in the line of its emit: its id, its share, and what a reader has to know beside it."""
+    if share.met is None:
+        state = " (not enforced)"
+    elif share.met:
+        state = ""
+    elif share.band is not None:
+        state = " (outside its band)"
+    else:
+        state = " (outside its target)" if share.target is not None else " (violated)"
+    said = "" if share.note is None else f" ({share.note})"
+    return f"{share.rule_id} {share.holds.text()}{state}{said}"
+
+
 @dataclass(frozen=True)
 class ModuleChecks:
     """The shares ``verify`` found on a run's rows, and what it could not check."""
@@ -238,7 +253,7 @@ class ModuleChecks:
             (
                 share.expose_id,
                 f"rule {share.name}: {share.holds.text()} of the rows it covers hold it, "
-                f"outside what the rule allows",
+                "outside what the rule allows" + ("" if share.note is None else f" ({share.note})"),
             )
             for share in self.rules
             if share.met is False
@@ -290,22 +305,7 @@ class ModuleChecks:
             return [f"  rules and integrity: not checked -- {self.skipped}"]
         out: List[str] = []
         for expose_id in sorted({share.expose_id for share in self.rules}):
-            parts = []
-            for share in (s for s in self.rules if s.expose_id == expose_id):
-                state = (
-                    ""
-                    if share.met is True
-                    else (
-                        " (outside its band)"
-                        if share.met is False and share.band is not None
-                        else (
-                            " (outside its target)"
-                            if share.met is False and share.target is not None
-                            else " (violated)" if share.met is False else " (not enforced)"
-                        )
-                    )
-                )
-                parts.append(f"{share.rule_id} {share.holds.text()}{state}")
+            parts = [_rule_part(share) for share in self.rules if share.expose_id == expose_id]
             out.append(f"  rules {expose_id}: " + "; ".join(parts))
         out.extend(f"  integrity {link.line()}" for link in self.links)
         if self.keys:
@@ -696,6 +696,13 @@ def _plan_rule_job(
         if absent:
             tables.report(notes, expose_id, absent, f"{expose_id}: its rules read")
             return
+        parents = counted_history_parents(emit.planning_document, expose_id, emit.extension)
+        without = tables.absent(parents)
+        if without:
+            tables.report(
+                notes, expose_id, without, f"{expose_id}: the lines on its history's parents read"
+            )
+        needed |= parents.difference(without)
         made, unmade = (
             _usable_copies(emit, tables, group, needed, notes, [found.emit for found in histories])
             for group in copy_groups

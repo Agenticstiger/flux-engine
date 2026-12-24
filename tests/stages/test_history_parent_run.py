@@ -540,4 +540,4 @@ def test_a_hidden_lifetime_column_of_the_parent_leaves_the_line_out(
     assert list(left_out) == [f"{EMIT}.history:within_parent"]
     assert f"the hidden column {DEPOT}.{column};" in left_out[f"{EMIT}.history:within_parent"]
     scored = {line["rule"] for line in rules["emits"][EMIT]}
-    assert scored == {"history:no_gaps_no_overlap", "history:one_current"}
+    assert scored == {"history:no_gaps_no_overlap", "history:one_current", "history:min_children"}

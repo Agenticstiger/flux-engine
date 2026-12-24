@@ -11,9 +11,9 @@ holds the same, and :func:`refuse_unnamed_versions` refuses the rest: a ``within
 lifetime can differ from one version to the next, any path that goes on through a foreign key of
 the history that can, and a column that can where a check that sets no column reads it, which
 ``verify`` counts, or a window over siblings does. What any other rule reads on the version itself is
-refused beside it (:func:`flux_engine.generator.relations.readable_without_asof`). Two reads take the picked version
-whatever an entry says, so an entry does not help them: the lifetime of a parent that is itself a
-history (``parent.lifetime``), and the column of a linked row that a column is drawn ``given``.
+refused beside it (:func:`flux_engine.generator.relations.readable_without_asof`). Three reads take no date, so an
+entry does not help them: the lifetime of a parent that is itself a history (``parent.lifetime``), the condition
+such a parent is eligible by (``parent.parentWhen``), and the column of a linked row that a column is drawn ``given``.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from flux_engine.expr2.errors import FLX_6106
 from flux_engine.generator.history import largest_count
 from flux_engine.generator.relations import (
     FLX_3403,
+    ForeignKey,
     LinkedGiven,
     history_pick_of,
     names_one_version,
@@ -291,6 +292,7 @@ def refuse_unnamed_versions(
             if rule.within is not None:
                 undated.append((expose_id, ".".join(path), rule.within.column))
         found.extend(_differing_parent_life(expose_id, plan, versions))
+        found.extend(_differing_condition(expose_id, plan, versions))
         for given in _differing_givens(expose_id, plan, versions):
             found.append(_unnamed_given(expose_id, given))
             ungiven.append((expose_id, given.column))
@@ -338,6 +340,41 @@ def _differing_parent_life(
             "can differ from one version of a parent to the next, so the bound would hold an entity "
             "to an arbitrary one. Let every version hold the same: a column with no duration and no "
             "within entry is drawn once for an entity",
+        )
+
+
+def _differing_condition(
+    expose_id: str, plan: "GeneratorPlan", versions: _Versions
+) -> Iterator[UnnamedVersion]:
+    """The refusal of a history whose parents are eligible by what their versions differ in.
+
+    Each version of a parent is a row the condition is read on, and one that meets it was enough. An
+    entity has no date of its own that says which version decides, so an ``asOf`` entry is not read here.
+    """
+    pick = history_pick_of(plan)
+    if pick is None or pick.entry.parent is None or plan.relations is None:
+        return
+    name = pick.entry.parent.relationship
+    conditions = (
+        driver.counted.parent_when
+        for _, driver in plan.relations.drivers
+        if isinstance(driver, ForeignKey)
+        and driver.relationship == name
+        and driver.counted is not None
+    )
+    condition = next((found for found in conditions if found is not None), None)
+    if condition is None:
+        return
+    target, differing = versions.picked(expose_id, name, condition.reads)
+    if differing:
+        yield UnnamedVersion(
+            FLX_3403,
+            f"history ({expose_id}).parent.parentWhen reads {_named(differing)} of {target!r}, which "
+            "can differ from one version of a parent to the next, and nothing says which version "
+            f"decides. Let the condition read a column that every version of {target!r} holds alike "
+            "(one with no duration and no within entry, that the history does not track, is drawn "
+            f"once for an entity), or let the relationship {name!r} reference the key of one version, "
+            f"the primary key of {target!r}",
         )
 
 

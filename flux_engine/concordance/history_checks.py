@@ -64,8 +64,18 @@ NO_GAPS_NO_OVERLAP = "history:no_gaps_no_overlap"
 ONE_CURRENT = "history:one_current"
 ENDED_IS_LAST = "history:ended_is_last"
 WITHIN_PARENT = "history:within_parent"
+MIN_CHILDREN = "history:min_children"
+PARENT_WHEN = "history:parent_when"
 OPEN_END = "history:open_end"
-HISTORY_RULE_IDS = (NO_GAPS_NO_OVERLAP, ONE_CURRENT, ENDED_IS_LAST, WITHIN_PARENT, OPEN_END)
+HISTORY_RULE_IDS = (
+    NO_GAPS_NO_OVERLAP,
+    ONE_CURRENT,
+    ENDED_IS_LAST,
+    MIN_CHILDREN,
+    PARENT_WHEN,
+    WITHIN_PARENT,
+    OPEN_END,
+)
 #: The first year a contract's range reads as an open end (``seam.range_rules.WINDOW_END_LIMIT_MS``).
 OPEN_YEAR = 9999
 

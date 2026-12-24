@@ -302,7 +302,7 @@ An aggregate over a relationship that is not counted is refused with [FLX-6210](
 
 ## What `fluxsim verify` checks
 
-`fluxsim verify` checks the layout on the run's rows. Each `counts` entry adds two lines to the rules of the child: `counts:<relationship>.minChildren` and `counts:<relationship>.parentWhen`. The first is the share of eligible parents with at least `minChildren` children. The second is the share of parents outside the condition that have no child. Both are enforced, so one violating parent fails the run. A contract `derive` with `aggregate` over a counted relationship is checked on every parent row, joining each child to its parent through the relationship, and is enforced too.
+`fluxsim verify` checks the layout on the run's rows. A `counts` entry with a `minChildren` above 0 adds the line `counts:<relationship>.minChildren` to the rules of the child: the share of eligible parents with at least that many children. An entry with a `parentWhen` adds `counts:<relationship>.parentWhen`: the share of parents outside the condition that have no child. An entry with neither adds no line. Both lines are enforced, so one violating parent fails the run. A contract `derive` with `aggregate` over a counted relationship is checked on every parent row, joining each child to its parent through the relationship, and is enforced too.
 
 ```console
 $ fluxsim verify . --run-id $(ls .flux/runs)

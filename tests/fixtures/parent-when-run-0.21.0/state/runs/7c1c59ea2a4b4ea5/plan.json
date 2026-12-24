@@ -1,0 +1,109 @@
+{
+  "columnProvenanceDigest": "sha256:56f6b113366b1c5845cf2640283d2d3df6a128d0339ddfb0e0781603b95fdf3f",
+  "emits": {
+    "customer": {
+      "G": "sha256:bd23b87f224c2e801a4d7a6f053808b49cffce60dd3e18f533926a64aa9ae9dd",
+      "H": "sha256:30259c02ecd71c99d6278526e4fe2235b88b779dcbec054fc37cdcf5ed1c7112",
+      "declaresFidelity": true,
+      "fidelity": {
+        "G": "sha256:bd23b87f224c2e801a4d7a6f053808b49cffce60dd3e18f533926a64aa9ae9dd",
+        "H": "sha256:30259c02ecd71c99d6278526e4fe2235b88b779dcbec054fc37cdcf5ed1c7112",
+        "encoding": {
+          "fractionalBits": 16,
+          "rounding": "floor"
+        },
+        "exposeId": "customer",
+        "fieldCapacityBits": 253,
+        "properties": [
+          {
+            "columns": [
+              "customer_sk"
+            ],
+            "epsilon": "0.0000152587890625",
+            "magnitudeBits": {
+              "meanComparison": 78,
+              "sum": 43,
+              "value": 23
+            },
+            "margin": "999.9999847412109375",
+            "maxNonMembers": null,
+            "property": "mean",
+            "propertyId": "000:mean:customer_sk"
+          }
+        ]
+      },
+      "generator": {
+        "columns": [
+          "customer_sk",
+          "customer_id",
+          "valid_from",
+          "valid_to",
+          "region"
+        ],
+        "generatorDigest": "sha256:389f011fc31b9721f509a9c35f2b98de03804a660a38baa31583a68a9e6c3e4b",
+        "rows": 70
+      },
+      "productRef": "billing.subscriptions"
+    },
+    "subscription_version": {
+      "G": "sha256:0a72e27793f210998611eb99dbdb2f4dc3179aa14cd27c0feec1569ea08e7d31",
+      "H": "sha256:322e4f97ada6931fce7161f3f648bd2f06d41f327df1e66d761a315e6f2d9c3b",
+      "declaresFidelity": true,
+      "fidelity": {
+        "G": "sha256:0a72e27793f210998611eb99dbdb2f4dc3179aa14cd27c0feec1569ea08e7d31",
+        "H": "sha256:322e4f97ada6931fce7161f3f648bd2f06d41f327df1e66d761a315e6f2d9c3b",
+        "encoding": {
+          "fractionalBits": 16,
+          "rounding": "floor"
+        },
+        "exposeId": "subscription_version",
+        "fieldCapacityBits": 253,
+        "properties": [
+          {
+            "columns": [
+              "subscription_sk"
+            ],
+            "epsilon": "0.0000152587890625",
+            "magnitudeBits": {
+              "meanComparison": 80,
+              "sum": 44,
+              "value": 24
+            },
+            "margin": "999.9999847412109375",
+            "maxNonMembers": null,
+            "property": "mean",
+            "propertyId": "000:mean:subscription_sk"
+          }
+        ]
+      },
+      "generator": {
+        "columns": [
+          "subscription_sk",
+          "subscription_id",
+          "customer_id",
+          "valid_from",
+          "valid_to",
+          "plan",
+          "status",
+          "started_on"
+        ],
+        "generatorDigest": "sha256:2462fad8480cc08546b1415ea762b3c79d0ded11f2517eabe6c28be71777b07e",
+        "rows": 200
+      },
+      "productRef": "billing.subscriptions"
+    }
+  },
+  "fidelity": "deterministic",
+  "generated_at": "2026-12-24T22:38:08+00:00",
+  "inputDigest": "sha256:65c6ba42769fd7f792213224cb5593338d963615a64714fcb35d5920edadd7ad",
+  "kernelVersion": "0.2.0",
+  "planDigest": "sha256:7c1c59ea2a4b4ea5ecec56964fd7b23258293ee28a0fd52abf6edea13b6f4798",
+  "seed": 42,
+  "seedTreeDigest": "sha256:ebca70b85ebb32ffc40ae68ebab64192e4d1d86da98057193b3470aaa8f6e488",
+  "seedTreeShapes": {
+    "world.subject.products": 1
+  },
+  "seedTreeVersion": "flux-seed/2",
+  "simulationId": "sim-subscriptions",
+  "versionCounts": "fit"
+}

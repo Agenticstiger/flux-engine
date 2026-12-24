@@ -248,7 +248,7 @@ note: history (subscription_version): the 200 version rows cannot be laid out ov
 $ fluxsim verify . --run-id $(ls .flux/runs)
 ...
   rules invoice: amount_of_plan 600 of 600 (100.00%); asOf:subscription.invoice_date 600 of 600 (100.00%) (not enforced)
-  rules subscription_version: plan_before 200 of 200 (100.00%); history:no_gaps_no_overlap 60 of 60 (100.00%); history:one_current 60 of 60 (100.00%); history:ended_is_last 60 of 60 (100.00%)
+  rules subscription_version: plan_before 200 of 200 (100.00%); history:no_gaps_no_overlap 60 of 60 (100.00%); history:one_current 60 of 60 (100.00%); history:ended_is_last 60 of 60 (100.00%); history:min_children 50 of 50 (100.00%)
 ...
 ```
 
@@ -339,7 +339,7 @@ A history never writes a version it knows breaks the bound:
 |---|---|
 | `emit` | The expose that holds the versions. Its contract declares one `natural` entity and two time dimensions with `validityParams`, `isStart` and `isEnd`, both DATE or both TIMESTAMP. Required. |
 | `entities` | A whole number above zero: how many entities. `--scale` scales it as it scales `rows`; the emit's `rows` is the number of versions. Required. |
-| `parent` | Optional: `{relationship, minChildren, parentWhen, children, lifetime}`. A to-one relationship of the emit whose parent holds each entity, with the three layout keys of a [`counts` entry](./give-every-parent-its-children.md#the-counts-key), read over entities instead of rows. `lifetime: true` keeps the history to its parent's lifetime: see below. |
+| `parent` | Optional: `{relationship, minChildren, parentWhen, children, lifetime}`. A to-one relationship of the emit whose parent holds each entity, with the three layout keys of a [`counts` entry](./give-every-parent-its-children.md#the-counts-key), read over entities instead of rows. When the parent is a history too, `parentWhen` reads only what every version of a parent holds alike, unless the relationship references the key of one version. `lifetime: true` keeps the history to its parent's lifetime: see below. |
 | `versions` | Optional: the shape of the number of versions per entity, `levels` with `levelWeights` or `bins` with `binWeights` over whole counts of at least 1. |
 | `start` | Optional: a histogram of an entity's first start, `bins` and `binWeights` over values of the start column's type, with edges inside the window and not after `until`. Without it the first start is spread evenly over what the entity has room for. |
 | `length` | Required: a version's length, a histogram whose edges are whole days of at least one, in the spelling of a fidelity `distribution` (`bins`, `binWeights`, `closed`). A TIMESTAMP chain draws whole milliseconds inside its day bins. |
@@ -417,9 +417,13 @@ Each line is enforced, so one violating entity fails the run, except the `asOf:`
 | `history:no_gaps_no_overlap` | an entity's versions meet end to start, as the chain says. |
 | `history:one_current` | an entity has one open version, its last, unless it ended under `closeLast`, when it has none. |
 | `history:ended_is_last` | with an `end.column` and `end.value`, the value appears only on an entity's last version. |
+| `history:min_children` | with `parent.minChildren`: an eligible parent has at least that many entities. Eligible is a parent that meets `parentWhen`, or every parent without a condition. |
+| `history:parent_when` | with `parent.parentWhen`: a parent that does not meet the condition has no entity. |
 | `history:within_parent` | with `parent.lifetime: true`: an entity's first start is not before its parent's start, no version starts after the parent's last day, every closed end is at or before it, and an entity whose parent ended by `until` has ended. With no `end` column, a closed last version is allowed only when the parent's last day is at most `until`; any other entity keeps its last version open. It covers the entities whose parent row has a start. |
 | `history:open_end` | with an `openEnd`, no version's end is NULL and only an entity's last version carries the `openEnd` value, so an end column that mixes NULL and the value fails. Without one, the line is present only when some end is in the year 9999 or later, an open end the entry does not declare, and each entity with one fails it. |
 | `asOf:<relationship>.<date>` | how many rows read a version. Not enforced. |
+
+When the parent is a history too, both lines count by the key the relationship references: the entity's key makes all versions of a parent one parent, and the key of one version makes each version a parent of its own, with its own `minChildren`. When the parent table is hidden, the run holds no rows of it, so the two lines are left out and a note says so. A plan recorded by 0.21.0 or older may hold a `parentWhen` that reads a column its parents' versions differ in, which a new plan refuses. There a parent is eligible when any one of its versions meets the condition, as the run was laid out, and the two lines say so.
 
 A rule that reads `previous` is checked like any other rule, on every row.
 
@@ -442,6 +446,7 @@ Every refusal comes before a row exists.
   - `until` is outside the window, a `start` bin lies outside it, or a `length` bin edge is below one day;
   - the first starts have no room for the most versions an entity takes;
   - with `parent.lifetime: true`, a parent whose lifetime leaves room for not even one version of an entity, and a parent emit that declares a history whose versions can differ in the lifetime columns: a column the history does not carry, an end that a `duration` draws, or a date that a `within` entry sets;
+  - a `parent.parentWhen` on a parent emit that declares a history, when the condition reads a column that can differ from one version of a parent to the next. Read a column that every version of a parent holds alike, such as a carried one, or let the relationship reference the key of one version, the parent's primary key;
   - `dayBefore` on TIMESTAMP columns;
   - a primary key other than one column, or the natural entity's columns and the start;
   - a primary or `unique` column that is the foreign key of a relationship too, since every version of an entity copies it and the versions would share the key. Declare the key on a column of the version's own, and the relationship as `many_to_one`. A history that gives each entity one version may keep such a key;
