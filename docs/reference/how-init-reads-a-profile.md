@@ -164,6 +164,10 @@ These rules shape the assumptions:
 - With `--history`, a bundle the plan refuses for a pair of columns of the history's table is written
   again without it: a column the file tracks takes part in no pair, and the column the file ends its
   entities on is not drawn given another. The grouped statistics of such a pair are listed as unused.
+- A number column drawn given another takes the grouped histogram's bins, cut at the range its
+  contract declares; a group with no record inside is drawn evenly over it. Where the range leaves so
+  few of the published records that no draw inside it meets the histogram within its margin, no
+  histogram property is written, and the column's assumptions say so.
 - A histogram's outer edges are often round numbers beyond the data. Its draw keeps to
   the published `min` and `max`, while the check reads the histogram's own edges.
 - Drawn evenly within its quartile bins, a column would average a value away from the published

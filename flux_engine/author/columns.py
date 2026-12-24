@@ -74,6 +74,7 @@ __all__ = [
     "PropertyPlan",
     "assumed_check",
     "cell_weights",
+    "contract_bounds",
     "count_cells",
     "declared_span",
     "copy_column",
@@ -84,6 +85,8 @@ __all__ = [
     "few_int_levels",
     "per_entity",
     "drawn_span",
+    "exact_text",
+    "grid_step",
     "plan_column",
     "recheck_key",
     "shape_to_mean",
@@ -3822,6 +3825,28 @@ def _range_bounds(
     return grid_bounds(ctx.range_rule, Fraction(_grid(ctx)))
 
 
+def contract_bounds(
+    ctx: ColumnContext,
+) -> Optional[Tuple[Optional[Fraction], Optional[Fraction]]]:
+    """The bounds a drawn number column is held to (:func:`_within_range`), or ``None`` for none.
+
+    A key and a foreign key take their values from the key's layout, not from a draw.
+    """
+    if ctx.key or ctx.keyed or ctx.foreign is not None:
+        return None
+    return _range_bounds(ctx)
+
+
+def grid_step(ctx: ColumnContext) -> Decimal:
+    """The step between the values the generator draws for a number column (:func:`_grid`)."""
+    return _grid(ctx)
+
+
+def exact_text(value: Fraction) -> str:
+    """*value* as an exact decimal text (:func:`_exact_text`)."""
+    return _exact_text(value)
+
+
 def _exact_text(value: Fraction) -> str:
     """*value* as an exact decimal text: a bound or a half step has a finite expansion.
 
@@ -3878,9 +3903,7 @@ def _within_range(ctx: ColumnContext, plan: ColumnPlan) -> None:
     compares the profile's statistic over exactly those (``FLX-5037``), and a value drawn
     inside the contract's range lies inside them.
     """
-    if ctx.key or ctx.keyed or ctx.foreign is not None:
-        return
-    bounds = _range_bounds(ctx)
+    bounds = contract_bounds(ctx)
     if bounds is None:
         return
     low, high = bounds
