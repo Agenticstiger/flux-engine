@@ -4454,7 +4454,7 @@ def _verdict(
         and (allow_declared_baseline_drift or not declared_baseline_drift)
     )
 
-    headline = verdict.headline()
+    headline = verdict.headline() + legs.module.summary()
     stderr_parts: List[str] = []
     if not ok:
         stderr_parts.extend(legs.about_the_run())

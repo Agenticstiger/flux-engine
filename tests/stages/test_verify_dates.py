@@ -614,3 +614,5 @@ def test_the_evidence_report_of_a_run_with_nothing_unscored_adds_no_line(tmp_pat
         scorecard
     )
     assert "not scored" not in _scorecard_summary_text(scorecard)
+    left_out = _scorecard_summary_text(scorecard, (), (("customer.r", "why"),))
+    assert left_out.splitlines()[-1] == "- rule `customer.r` not scored: why"

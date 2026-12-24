@@ -446,7 +446,11 @@ def test_the_command_line_runs_plan_apply_and_verify_on_a_bundle_with_a_hidden_c
     )
     verified = json.loads(capsys.readouterr().out)
     assert verified["stage"] == "verify"
-    assert "signup" not in json.dumps(verified["artifacts"].get("rules", {}))
+    rules = verified["artifacts"]["rules"]
+    left_out = {each["rule"]: each["reason"] for each in rules["notScored"]}
+    assert set(left_out) == {"account.since_copy", "customer.signup_copy"}
+    assert all("the hidden column customer.signup;" in reason for reason in left_out.values())
+    assert "signup" not in json.dumps(rules["emits"])  # no scored line reads it
 
 
 @pytest.mark.integration

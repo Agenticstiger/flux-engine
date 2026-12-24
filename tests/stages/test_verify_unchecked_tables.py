@@ -7,8 +7,9 @@
 A note stands in place of a check. It fails the run when the check could have failed it: a rule the
 engine refuses, rows it cannot read, a relationship whose rows cannot be read, a table the Simulation
 emits and the run lacks. It stays a note when the engine leaves the check out by design: what reads a
-hidden table or a hidden column, and a declared identifier format no column is generated in. ``ship`` withholds the
-table a failing note is about and prints the notes that stay, in the words of ``verify``.
+hidden table, and a declared identifier format no column is generated in. A rule that reads a hidden
+column is left out alone and named. ``ship`` withholds the table a failing note is about and prints
+what stays, in the words of ``verify``.
 
 Each run is planned and applied as any other; only what reads it afterwards is made to refuse.
 """
@@ -16,6 +17,7 @@ Each run is planned and applied as any other; only what reads it afterwards is m
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from importlib import import_module
 from pathlib import Path
@@ -33,6 +35,7 @@ from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.plan import plan
 from flux_engine.stages.ship import ship
 from flux_engine.stages.verify import verify
+from tests.bundles import repin_contract
 from tests.fixtures.temporal.bundle import copy_bundle
 
 from .test_counts_given_run import given_bundle
@@ -138,7 +141,7 @@ CAUSES = {
         "FLX-3403",
     ),
     "a rule refused on the rows": (
-        "rule_shares",
+        "score_rules",
         1,
         Expr2Error(FLX_3403, "this version does not take the text"),
         "FLX-3403",
@@ -329,17 +332,154 @@ def test_an_unlisted_format_that_cannot_be_read_stays_a_note_in_both(tmp_path: P
     assert f"checks: not run -- {note}" in shipped.stdout
 
 
-def test_rules_that_read_a_hidden_column_stay_a_note_in_both(tmp_path: Path) -> None:
+#: The rules of the hidden-column bundle, each of which reads the customer's hidden ``signup``.
+ON_SIGNUP = ("account.since_copy", "customer.signup_copy")
+SIGNUP_REASON = (
+    "it reads the hidden column customer.signup; the run's streams hold no hidden column and no "
+    "hidden table"
+)
+
+
+def test_a_rule_on_a_hidden_column_is_left_out_by_name_in_both(tmp_path: Path) -> None:
     """The run's rows hold no hidden column, so a healthy run leaves those rules out."""
     run = Recorded(hidden_column_bundle(tmp_path))
     after = run.verify()
     assert after.success, after.stderr
-    notes = _notes(after)
-    assert {note.partition(":")[0] for note in notes} == {"account", "customer"}
-    assert all("hidden column" in note and "signup" not in note for note in notes)
+    assert not _notes(after)
+    assert after.artifacts["rules"]["notScored"] == [
+        {"rule": name, "reason": SIGNUP_REASON} for name in ON_SIGNUP
+    ]
+    assert after.stdout.splitlines()[0].endswith(" | 2 rules not scored")
     shipped = run.ship()
     assert shipped.success, shipped.stderr
-    assert all(f"checks: not run -- {note}" in shipped.stdout for note in notes)
+    for name in ON_SIGNUP:
+        line = f"  rules: not scored -- {name}: {SIGNUP_REASON}"
+        assert line in after.stdout.splitlines() and line in shipped.stdout.splitlines()
+
+
+#: What the bundle gains for a path of two links: each customer links to a region with a hidden date.
+REGION_CONTRACT = (
+    (
+        "        - { name: cu_age, type: INT, required: false }\n",
+        "        - { name: cu_region, type: STRING, required: false }\n",
+    ),
+    (
+        "        - { name: customer, type: primary, expr: cu_id }\n",
+        "      relationships:\n"
+        "        - name: region\n          to: region\n          fromColumns: [cu_region]\n"
+        "          toColumns: [r_id]\n          cardinality: many_to_one\n"
+        "  - exposeId: region\n    kind: table\n"
+        "    binding:\n      platform: aws\n      format: glue_table\n"
+        "      location: { database: retail, table: region, region: eu-west-1 }\n"
+        "    contract:\n      schema:\n"
+        "        - { name: r_id, type: STRING, required: true }\n"
+        "        - { name: r_size, type: INT, required: false }\n"
+        "    semantics:\n      entities:\n"
+        "        - { name: region, type: primary, expr: r_id }\n",
+    ),
+)
+REGION_EMIT = """\
+      region:
+        rows: 5
+        hiddenColumns:
+          - { name: opened, type: DATE }
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            r_size: { range: { min: '1', max: '9' } }
+            opened: { range: { min: '2026-01-01', max: '2026-06-30' } }
+          properties:
+            - property: mean
+              column: r_size
+              tolerance: { type: absolute, value: "100" }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle
+"""
+
+
+def _with_region(bundle: Path) -> Path:
+    """*bundle* with the regions, a copy of their hidden date, and accounts that link to no customer."""
+    contract, simulation = bundle / "store-star.fluid.yml", bundle / "simulation.flux.yml"
+    text = contract.read_text("utf-8")
+    for anchor, added in REGION_CONTRACT:
+        assert text.count(anchor) == 1
+        text = text.replace(anchor, anchor + added)
+    contract.write_text(text, "utf-8")
+    text = simulation.read_text("utf-8")
+    head, mark, account = text.partition(
+        "    - productRef: retail.store_star\n      exposeId: account\n"
+    )
+    pinned, extension, emits = account.partition("extensions:\n  com.agentics.flux/1:\n")
+    assert mark and extension
+    links = (
+        "    links:\n      - emit: account\n        relationship: customer\n"
+        "        when: \"a_score > 50\"\n        sentinels: { a_since: '2000-01-01' }\n"
+    )
+    region = mark.replace("exposeId: account", "exposeId: region")
+    copied = 'expr: "ADD_DAYS(customer.signup, 0)"'
+    assert emits.count(copied) == 1
+    emits = emits.replace(copied, 'expr: "customer.region.opened"')
+    simulation.write_text(
+        head + mark + pinned + region + pinned + extension + links + emits + REGION_EMIT, "utf-8"
+    )
+    repin_contract(contract, simulation, "retail.store_star")
+    return bundle
+
+
+def test_a_sentinel_beside_a_copy_of_a_hidden_column_reads_the_linked_rows(tmp_path: Path) -> None:
+    """Only the copy names the customer, and it is left out: its rows still say which links reach one."""
+    after = Recorded(_with_region(hidden_column_bundle(tmp_path))).verify()
+    assert after.success, after.stderr
+    assert {each["rule"] for each in after.artifacts["rules"]["notScored"]} == set(ON_SIGNUP)
+    (sentinel,) = [
+        each
+        for each in after.artifacts["rules"]["emits"]["account"]
+        if each["rule"].startswith("sentinel:")
+    ]
+    assert sentinel["rule"] == "sentinel:customer.a_since" and sentinel["met"] is True
+    assert sentinel["satisfied"] == sentinel["total"] > 0
+
+
+#: A check of the customer that its rows break, beside the rule that reads the hidden column.
+AGE_RULE = """\
+          - id: older_than_drawn
+            language: flux-expr/3
+            check: "EXTRACT(YEAR FROM cu_signup) > 2100"
+"""
+
+
+def _enforced(real: Callable[..., Any]) -> Callable[..., Any]:
+    """*real*, but with ``older_than_drawn`` enforced: `plan` would refuse to generate it."""
+
+    def call(*args: Any, **options: Any) -> Any:
+        found = real(*args, **options)
+        return found._replace(
+            shares=tuple(
+                replace(share, enforced=True) if share.rule_id == "older_than_drawn" else share
+                for share in found.shares
+            )
+        )
+
+    return call
+
+
+def test_a_broken_rule_beside_one_on_a_hidden_column_fails_and_withholds_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = hidden_column_bundle(tmp_path)
+    path = bundle / "simulation.flux.yml"
+    text, copy = path.read_text("utf-8"), "          - id: signup_copy\n"
+    assert text.count(copy) == 1
+    path.write_text(text.replace(copy, AGE_RULE + copy), "utf-8")
+    run = Recorded(bundle)
+    monkeypatch.setattr(checks_module, "score_rules", _enforced(checks_module.score_rules))
+    after = run.verify()
+    assert after.exit_code == 1
+    assert "rule customer.older_than_drawn: 0 of 40" in after.stderr
+    assert {each["rule"] for each in after.artifacts["rules"]["notScored"]} == set(ON_SIGNUP)
+    shipped = run.ship()
+    assert shipped.artifacts["withheld"] == ["customer"]
 
 
 def test_a_rule_refused_beside_a_hidden_column_still_fails(
@@ -347,8 +487,8 @@ def test_a_rule_refused_beside_a_hidden_column_still_fails(
 ) -> None:
     run = Recorded(hidden_column_bundle(tmp_path))
     refused = Expr2Error(FLX_3403, "this version does not take the text")
-    real = checks_module.rule_shares
-    monkeypatch.setattr(checks_module, "rule_shares", _refusing(real, 1, refused))
+    real = checks_module.score_rules
+    monkeypatch.setattr(checks_module, "score_rules", _refusing(real, 1, refused))
     after = run.verify()
     assert (after.exit_code, after.error_code) == (1, "FLX-3403")
     assert "check not run: account:" in after.stderr
@@ -406,7 +546,12 @@ def _ticket_job(hidden: List[str]) -> Any:
     schema = planning["exposes"][0]["contract"]["schema"]
     schema.extend({"name": name, "type": "STRING"} for name in hidden)
     return checks_module.RuleJob(
-        contract, None, True, ("ticket",), planning_document=planning if hidden else None
+        contract,
+        None,
+        True,
+        ("ticket",),
+        planning_document=planning if hidden else None,
+        hidden=frozenset(("ticket", name) for name in hidden),
     )
 
 
@@ -419,11 +564,15 @@ def test_a_dependency_on_a_hidden_column_is_told_from_one_on_no_column(
             return [{"t_id": "a", "t_kind": "x"}], None
 
     notes = checks_module._Notes()
-    found, _ = checks_module._rule_pass(Rows(), _ticket_job(hidden), "ticket", notes)
-    (line,) = notes.lines
-    assert found == () and line.startswith("ticket:")
-    assert bool(notes.not_made) is fails
-    assert ("hidden column" in line) is not fails
+    found, _, left_out = checks_module._rule_pass(Rows(), _ticket_job(hidden), "ticket", notes)
+    assert found == () and bool(notes.not_made) is fails
+    if fails:
+        (line,) = notes.lines
+        assert line.startswith("ticket:") and left_out == ()
+    else:
+        ((name, reason),) = left_out
+        assert name == "ticket.kind_of_id" and "the hidden column ticket.batch;" in reason
+        assert notes.lines == []
 
 
 def test_an_instant_open_end_is_read_on_no_rows() -> None:
@@ -453,8 +602,8 @@ def test_rules_on_a_hidden_column_cost_no_date_fact(tmp_path: Path) -> None:
     run = _temporal(tmp_path, LIFETIMES, edit)
     after = run.verify()
     assert after.success, after.stderr
-    assert [note for note in _notes(after) if note.startswith("customer:")] == [
-        "customer: its rules read a hidden column, which the run's rows do not hold"
+    assert [each["rule"] for each in after.artifacts["rules"]["notScored"]] == [
+        "customer.churn_known"
     ]
     lines = {entry["rule"] for entry in after.artifacts["rules"]["emits"]["customer"]}
     assert any(line.startswith("lifetime:") for line in lines)

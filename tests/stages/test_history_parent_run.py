@@ -505,3 +505,39 @@ def test_a_parent_that_ends_before_it_starts_reads_as_open() -> None:
     rows = [{"vehicle": 1, "depot": 1, "valid_from": date(2024, 2, 1), "valid_to": None}]
     parent = {"o": date(2024, 1, 1), "c": date(2023, 12, 1)}
     assert _share("2024-12-31", parent, rows) == (1, 1)
+
+
+@pytest.mark.parametrize("column", ["opened_on", "closed_on"])
+def test_a_hidden_lifetime_column_of_the_parent_leaves_the_line_out(
+    tmp_path: Path, column: str
+) -> None:
+    """The run's rows do not hold the depot's date, so no entity can be held to it."""
+    target = _bundle(tmp_path)
+    contract = yaml.safe_load((target / CONTRACT).read_text("utf-8"))
+    depot = next(each for each in contract["exposes"] if each["exposeId"] == DEPOT)
+    schema = depot["contract"]["schema"]
+    (hidden,) = [each for each in schema if each["name"] == column]
+    schema.remove(hidden)
+    measured = depot["semantics"]["dimensions"]
+    depot["semantics"]["dimensions"] = [each for each in measured if each["name"] != column]
+    repin(target, contract)
+    path = target / "simulation.flux.yml"
+    document = yaml.safe_load(path.read_text("utf-8"))
+    document["extensions"][NAMESPACE]["emits"][DEPOT]["hiddenColumns"] = [
+        {"name": column, "type": hidden["type"]}
+    ]
+    path.write_text(yaml.safe_dump(document, sort_keys=False), "utf-8")
+    layout = run_bundle(target, tmp_path / "state")
+    result = verify(
+        target,
+        run_id=layout.run_id,
+        state_dir=tmp_path / "state",
+        allow_declared_baseline_drift=True,
+    )
+    assert result.success, result.stderr
+    rules = result.artifacts["rules"]
+    left_out = {each["rule"]: each["reason"] for each in rules["notScored"] if "rule" in each}
+    assert list(left_out) == [f"{EMIT}.history:within_parent"]
+    assert f"the hidden column {DEPOT}.{column};" in left_out[f"{EMIT}.history:within_parent"]
+    scored = {line["rule"] for line in rules["emits"][EMIT]}
+    assert scored == {"history:no_gaps_no_overlap", "history:one_current"}

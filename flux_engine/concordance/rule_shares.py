@@ -47,7 +47,7 @@ Nothing here quotes a row or a value: the result is counts.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -116,10 +116,12 @@ from flux_stats.spelling import render_exact
 __all__ = [
     "FORM_CHECK",
     "RowRule",
+    "RuleScores",
     "RuleShare",
     "RuleSource",
     "row_rule",
     "rule_shares",
+    "score_rules",
     "stored_column",
     "stored_rows",
     "stored_rows_of",
@@ -248,6 +250,17 @@ class RuleSource:
     #: The as-of entries of every emit (ADR 0017 section 8): a rule's path may cross the link of
     #: another emit than the rule's own.
     asof: Tuple[AsOfEntry, ...] = ()
+    #: The hidden columns of every emit, each ``(exposeId, column)`` (ADR 0024 section 2). The rows
+    #: hold none of them, so a rule that reads one is left out and named (:class:`RuleScores`).
+    hidden: FrozenSet[Tuple[str, str]] = frozenset()
+
+
+class RuleScores(NamedTuple):
+    """What :func:`score_rules` found: the share of each rule, and the rules the rows cannot decide."""
+
+    shares: Tuple[RuleShare, ...]
+    #: Each rule left out, as its id and the hidden columns it reads, each ``(exposeId, column)``.
+    left_out: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...]
 
 
 # ---------------------------------------------------------------------------
@@ -869,17 +882,32 @@ def rule_shares(
     tables: Mapping[str, Sequence[Mapping[str, Any]]],
     source: Optional[RuleSource] = None,
 ) -> Tuple[RuleShare, ...]:
+    """The shares of :func:`score_rules`, for rows that hold every column of the contract."""
+    return score_rules(contract_document, expose_id, tables, source).shares
+
+
+def score_rules(
+    contract_document: Mapping[str, Any],
+    expose_id: str,
+    tables: Mapping[str, Sequence[Mapping[str, Any]]],
+    source: Optional[RuleSource] = None,
+) -> RuleScores:
     """The share of rows that holds each rule of *expose_id*, in declared order: the contract's, then the bundle's.
 
     *tables* holds the stored rows (:func:`stored_rows`) of *expose_id* and of every expose its
     rules read. Raises what the contract's own texts raise when one does not check (the plan
     refused such a contract before the run existed), and ``KeyError`` when a table is missing.
+
+    For a run with hidden columns *contract_document* is the one the plan read the rules against,
+    which holds them, and ``source.hidden`` names them. A rule that reads one is left out, and so is
+    a ``derive`` or a sentinel that an earlier rule's condition on one decides: every other rule is
+    scored.
     """
     source = source if source is not None else RuleSource()
     target = nfc(expose_id)
     entry = declared_exposes(contract_document).get(target)
     if entry is None:
-        return ()
+        return RuleScores((), ())
     model = model_from_contract(
         contract_document,
         open_to=frozenset(entry.emit for entry in source.histories if entry.emit != target),
@@ -901,7 +929,7 @@ def rule_shares(
     _score_history(scoring)
     _score_asof(scoring)
     _score_projection(scoring, tables)
-    return tuple(scoring.found)
+    return RuleScores(tuple(scoring.found), tuple(scoring.left_out))
 
 
 @dataclass
@@ -918,6 +946,27 @@ class _Scoring:
     found: List[RuleShare] = field(default_factory=list)
     #: The conditions of the ``derive`` rules met so far, in declared order, by the column they set.
     conditions: Dict[str, List[Optional[Checked]]] = field(default_factory=dict)
+    #: The rules the rows cannot decide, as :attr:`RuleScores.left_out` lists them.
+    left_out: List[Tuple[str, Tuple[Tuple[str, str], ...]]] = field(default_factory=list)
+
+    def leaves(
+        self,
+        rule_id: str,
+        texts: Sequence[Optional[Checked]],
+        columns: Sequence[str] = (),
+        of: Optional[str] = None,
+    ) -> bool:
+        """Leave a rule out when it reads a hidden column, and say whether it does.
+
+        It reads the columns *texts* read, and the *columns* of the expose *of*, which is the
+        scored one when not given.
+        """
+        read = {(each.expose, each.column) for text in texts if text for each in text.reads}
+        read.update((of or self.target, column) for column in columns)
+        hidden = tuple(sorted(read & self.source.hidden))
+        if hidden:
+            self.left_out.append((nfc(rule_id), hidden))
+        return bool(hidden)
 
     def earlier(self, column: str, when: Optional[Checked]) -> Tuple[Optional[Checked], ...]:
         """The conditions of the rules that come before one on *column*, whose own is *when*."""
@@ -962,6 +1011,9 @@ class _Scoring:
     ) -> None:
         """Record one ``derive`` rule's share, and its share counted alone where a rule came before it."""
         earlier = self.earlier(column, when)
+        # Which rows are this rule's is decided by the conditions before it, so it needs them too.
+        if self.leaves(rule_id, (value, when, *earlier), (column,)):
+            return
 
         def share(before: Sequence[Optional[Checked]]) -> Holds:
             return _derive_share(
@@ -992,12 +1044,10 @@ def _score_contract_rules(scoring: _Scoring, entry: Mapping[str, Any]) -> None:
             generated = isinstance(settings.get(rule_id), Mapping) and bool(
                 settings[rule_id].get("generates")
             )
-            holds = _check_share(
-                _predicate(invariant["check"], scoring.model, scoring.target),
-                when,
-                scoring.rows,
-                scoring.target,
-            )
+            checked = _predicate(invariant["check"], scoring.model, scoring.target)
+            if scoring.leaves(rule_id, (checked, when)):
+                continue
+            holds = _check_share(checked, when, scoring.rows, scoring.target)
             scoring.add(rule_id, FORM_CHECK, ORIGIN_CONTRACT, holds, generated, band)
 
 
@@ -1008,6 +1058,8 @@ def _score_contract_dependency(
     raw = invariant["dependency"]
     sources = [nfc(str(name)) for name in raw["from"]]
     targets = [nfc(str(name)) for name in raw["to"]]
+    if scoring.leaves(rule_id, (), (*sources, *targets)):
+        return
     holds = _dependency_share(sources, targets, scoring.rows, scoring.target, scoring.model)
     scoring.add(rule_id, FORM_DEPENDENCY, ORIGIN_CONTRACT, holds, True, band)
 
@@ -1041,6 +1093,8 @@ def _score_bundle_rules(scoring: _Scoring) -> None:
         band = _declared_band(flux_entry, f"rule {flux_rule.id!r}")
         if flux_rule.derive is None:
             generated = "generates" in flux_entry
+            if scoring.leaves(flux_rule.id, (flux_rule.value, flux_rule.when)):
+                continue
             holds = _check_share(flux_rule.value, flux_rule.when, rows, target)
             # A check that generates nothing is reported and promises nothing, its band included.
             scoring.add(
@@ -1080,12 +1134,16 @@ def _score_copies(scoring: _Scoring) -> None:
     for copy_id, column, text, language in scoring.source.copies:
         value = _checked_copy(text, language, column, model, target)
         _note(scoring.copied, links, nfc(column), value)
+        if scoring.leaves(copy_id, (value,), (nfc(column),)):
+            continue
         reach = _copy_reach(scoring, nfc(column), value)
         holds = _derive_share(value, nfc(column), None, rows, target, model, reach)
         scoring.add(copy_id, FORM_DERIVE, ORIGIN_SHARED, holds, True)
     for copy_id, column, text, language in scoring.source.reported:
         try:
             value = _checked_copy(text, language, column, model, target)
+            if scoring.leaves(copy_id, (value,), (nfc(column),)):
+                continue
             reach = _copy_reach(scoring, nfc(column), value)
             holds = _derive_share(value, nfc(column), None, rows, target, model, reach)
         except (Expr2Error, FluxError):
@@ -1098,26 +1156,20 @@ def _score_links(scoring: _Scoring) -> None:
     model, rows, target = scoring.model, scoring.rows, scoring.target
     for link_entry in scoring.links:
         if link_entry.when is not None:
-            holds = _condition_share(link_entry, rows, target, model)
-            scoring.add(
-                f"{LINK_RULE_PREFIX}{link_entry.relationship}",
-                FORM_CHECK,
-                ORIGIN_BUNDLE,
-                holds,
-                True,
-            )
+            rule_id = f"{LINK_RULE_PREFIX}{link_entry.relationship}"
+            if not scoring.leaves(rule_id, (_predicate(link_entry.when, model, target),)):
+                holds = _condition_share(link_entry, rows, target, model)
+                scoring.add(rule_id, FORM_CHECK, ORIGIN_BUNDLE, holds, True)
         for column, text in link_entry.sentinels:
             copy = scoring.copied.get((link_entry.relationship, column))
             if copy is None:
                 continue  # `plan` refuses a sentinel no copy through the relationship holds
+            rule_id = f"{SENTINEL_RULE_PREFIX}{link_entry.relationship}.{column}"
+            # What the copy reads does not matter: the sentinel's rows are those the path reaches none from.
+            if scoring.leaves(rule_id, copy.earlier, (column,)):
+                continue
             holds = _sentinel_share(column, text, copy.path, rows, target, model, copy.earlier)
-            scoring.add(
-                f"{SENTINEL_RULE_PREFIX}{link_entry.relationship}.{column}",
-                FORM_CHECK,
-                ORIGIN_BUNDLE,
-                holds,
-                True,
-            )
+            scoring.add(rule_id, FORM_CHECK, ORIGIN_BUNDLE, holds, True)
 
 
 def _score_bridges(scoring: _Scoring) -> None:
@@ -1152,7 +1204,9 @@ def _score_associations(scoring: _Scoring) -> None:
             held = counts.get(name)
             if held is None or held.children is None:
                 continue
-            degrees = _children_per_parent(held, scoring.rows, scoring.target, scoring.model)
+            # The condition is not asked: every parent's children count here, eligible or not.
+            unasked = replace(held, parent_when=None)
+            degrees = _children_per_parent(unasked, scoring.rows, scoring.target, scoring.model)
             overlap = degree_overlap([children for children, _ in degrees], held.children)
             if overlap is None:
                 continue
@@ -1197,8 +1251,15 @@ def _score_counts(scoring: _Scoring) -> None:
             scoring.model.exposes[scoring.target].links
         ):
             continue
-        held = _children_per_parent(entry, scoring.rows, scoring.target, scoring.model)
         prefix = f"{COUNTS_RULE_PREFIX}{entry.relationship}"
+        if entry.parent_when is not None:
+            link = scoring.model.exposes[scoring.target].links[entry.relationship]
+            condition = _predicate(entry.parent_when, scoring.model, link.target)
+            if scoring.leaves(f"{prefix}.parentWhen", (condition,)):
+                if entry.min_children:  # it counts the parents the condition admits
+                    scoring.leaves(f"{prefix}.minChildren", (condition,))
+                continue
+        held = _children_per_parent(entry, scoring.rows, scoring.target, scoring.model)
         if entry.min_children:
             eligible = [children for children, admitted in held if admitted]
             holds = Holds(sum(1 for n in eligible if n >= entry.min_children), len(eligible))
@@ -1233,6 +1294,9 @@ def _score_within_parent(scoring: _Scoring, entry: HistoryEntry, versions: Any) 
     link = scoring.model.exposes[scoring.target].links.get(parent.relationship)
     lifetime = None if link is None else scoring.source.lifetimes.get(link.target)
     if link is None or lifetime is None or link.target not in scoring.rows.tables:
+        return
+    # The contract declares the history's own columns; the parent's lifetime may be a hidden one.
+    if scoring.leaves(WITHIN_PARENT, (), [name for name in lifetime if name], link.target):
         return
     parents = {
         tuple(row.get(column) for column in link.to_columns): row

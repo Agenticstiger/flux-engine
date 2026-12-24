@@ -832,10 +832,18 @@ requires one, as it does of every column (`FLX-3402`).
   member that is a key or a foreign key, and a `sharedColumns` entry through a relationship of the expose to itself. A
   Simulation that does not declare `copies: true` has no copy line at all, scored or reported, under either kernel. What
   the run made is read from its recorded plan, not from the bundle. When the Simulation hides the parent expose or does
-  not emit it, `verify` names the copy in its notes as one that cannot be checked and fails nothing. The same holds for
-  the rules of an expose when one of them reads a hidden column; its date facts are still scored. When the Simulation
+  not emit it, `verify` names the copy in its notes as one that cannot be checked and fails nothing. When the Simulation
   emits the parent expose and the run lacks its rows, or when the engine refuses a rule or cannot read the rows, the
   check could not be made and the run fails.
+- A rule that reads or sets a hidden column (SEAM-FIDELITY-SPEC.md section 2) cannot be scored, since the run's rows
+  hold none. `fluxsim verify` leaves out that rule alone, lists it in `rules.notScored` as `<exposeId>.<ruleId>` with
+  the hidden columns it reads, and scores the other rules of the expose. The same holds for a dependency, a copy, a
+  conditional link, a `counts` condition with the minimum it admits parents to, and `history:within_parent` where the
+  parent's lifetime names a hidden column. A `derive` is left out too when an earlier `derive` of its column has a
+  `when` that reads one, because that condition decides which rows are left to it, and so is a sentinel after such a
+  `derive`. A sentinel whose copy alone reads a hidden column is scored: its rows are those the path reaches none from.
+  A rule left out fails nothing and never counts as passing, and the first line of `verify` says how many there are.
+  Where a rule of the expose reads a hidden table, none of its rules is scored, and one note says so.
 - `fluxsim verify` reports each conditional link and each sentinel as a line of the `rules` of its emit as well, of
   form `check` and origin `bundle`. A conditional link is `link:<relationship>`: it covers the rows whose key names a
   row of the target, whether or not a version of it is valid on the date of an `asOf` entry, and a covered row holds
