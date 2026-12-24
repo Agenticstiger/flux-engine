@@ -192,7 +192,8 @@ option given twice is a usage error. The model-assisted mode is still in no rele
   statistic is now unused, with the reason.
 - `fluxsim verify` and `fluxsim ship` check that every key the contract keeps unique is unique in its table. They
   checked only the key another table points to, so a repeated primary key passed in a table nothing points to and in a
-  table with versions.
+  table with versions. The check reads the whole column of the key: on a table of 1.2 million rows with a STRING key
+  `verify` takes 7.4 s of processor time where it took 4.9 s; with an INT key the difference was too small to measure.
 - Reading a running clone's `live.json` or `control.json` while it is being replaced no longer refuses it as a file with
   more than one name. The reader opens the file again and checks it from the start, five times at most, and then refuses
   it as replaced. A paused clone could be reported as running when its `live.json` was refused this way, and a clone
@@ -258,18 +259,20 @@ option given twice is a usage error. The model-assisted mode is still in no rele
 - `fluxsim plan` refuses (`FLX-6106`) a path into a table with a `history` that does not say which version it reads: a
   `within` date over such a link, and a rule or a `within` date that goes on through it to a further table, when the
   versions of one entity can differ in what is read there (the lifetime's start or end, or the key of the further
-  link). The message names the link and the `asOf` entry to declare. The run read the version the row's key picked and
-  `fluxsim verify` the first one, so `verify` could pass a run that broke the date and fail one that was right. This
-  closes the known issue of 0.20.0 about a `within` date without an `asOf` entry, and the one about a rule that reads
-  a further table through a history whose link a `links` condition decides per version. No entry is needed where the
-  declarations show that every version holds the same, or where the link names a version by its own key. **A bundle
-  that 0.20.0 planned can be refused now.** A recorded plan runs and replays as before; do not trust a `verify` of
-  such a run.
+  link). The message names the link and the `asOf` entry to declare. Where a `within` entry sets the only date of the
+  table, an `asOf` entry on that date would go in a circle: leave the `duration` out of the parent's history instead.
+  The run read the version the row's key picked and `fluxsim verify` the first one, so `verify` could pass a run that
+  broke the date and fail one that was right. This closes the known issue of 0.20.0 about a `within` date without an
+  `asOf` entry, and the one about a rule that reads a further table through a history whose link a `links` condition
+  decides per version. No entry is needed where the declarations show that every version holds the same, or where the
+  link names a version by its own key. **A bundle that 0.20.0 planned can be refused now.** A recorded plan runs and
+  replays as before; do not trust a `verify` of such a run.
 - `fluxsim plan` refuses (`FLX-6106`) a `check` that sets no column when it reads a column that the versions of one
   entity can differ in, with no `asOf` entry for the link. It was accepted, while a rule that sets a column from the
   same path was refused. `fluxsim verify` counted such a check on the first version of each entity, and a contract's
   `check` with a band passed or failed on that count. **A bundle that 0.20.0 planned can be refused now**; declare the
-  `asOf` entry, and the check is counted on the version valid on the row's date. A recorded plan runs and replays.
+  `asOf` entry, and the check is counted on the version valid on the row's date. A table with no date column cannot
+  declare one: give it a date column, or take the check out of the contract. A recorded plan runs and replays.
 - `fluxsim plan` refuses (`FLX-6106`) the same read inside a window over siblings, such as
   `FIRST_VALUE(subscription.plan) OVER (PARTITION BY customer ORDER BY id)`. A FLUX-side `derive` with one
   set its column from the versions the keys picked.
@@ -316,12 +319,15 @@ option given twice is a usage error. The model-assisted mode is still in no rele
   levels for the rows that violate the rule, and the summary says so. Where a column of a table it writes has none, `init` names
   it and what the profile lacks. A kept draw also counts as a declared column, so a table `init` left out for declaring none is now
   written, or named in that message.
-- `fluxsim init` no longer refuses its own bundle when a joined-row histogram (profile format `1-8-0`) would have a rule draw a
-  column the engine cannot draw there: one with NULLs under a rule that allows no violation, one that a date statistic, a
-  dependency, a `derive` or a copy already sets, a key, a column in a circle of rules, and a date read over an `asOf` link among others. When the plan
-  refuses a bundle and accepts it without such draws, `init` leaves out those it refuses and keeps the rest. The ledger lists
-  each histogram left out as unused, with the plan's reason. This comes before a projection, a history or a date
-  within its parent's lifetime is left out, and works with `--history` and `--window` too.
+- `fluxsim init` no longer refuses its own bundle when a joined-row histogram (profile format `1-8-0`) would have a
+  rule draw a column the engine cannot draw there: one with NULLs under a rule that allows no violation, one that a
+  date statistic, a dependency, a `derive` or a copy already sets, a key, a column in a circle of rules, and a date
+  read over an `asOf` link among others. When the plan refuses a bundle and accepts it without such draws, `init`
+  leaves out those it refuses and keeps the rest. The ledger lists each histogram left out as unused, with the plan's
+  reason. The report names the rule such a draw would have kept, since `fluxsim verify` fails a run in which more rows
+  break it than it allows. This comes before a projection or a history is left out, and works with `--history` and
+  `--window` too. A date within its parent's lifetime, and a column drawn `given` another, give way before a draw
+  instead: without them only a statistic is unused.
 - `fluxsim init` no longer writes a bundle that the plan it makes of it refuses because of a table of periods, events or snapshots.
   It made that plan to count the rows of a periodic table, was refused, and wrote the bundle all the same. That plan still
   stops at a row budget of its own (2,000,000 counted rows), and a bundle it refuses at a smaller scale is planned at its full size only when the

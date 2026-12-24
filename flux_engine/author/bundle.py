@@ -5070,9 +5070,9 @@ def _author_giving_way(
     another one of the same column can take its place. A bundle refused without them too is refused
     for another reason, which is raised as it is, and nothing is held back.
 
-    A refusal that names no version of a history (:func:`_raise_unnamed_versions`) is asked about in
-    the same way: a column a rule draws can differ between the versions of an entity where its own
-    draw would not, so the draw gives way before the entry or the ``given`` that reads it.
+    A date or a ``given`` that names no version of a history (:func:`_raise_unnamed_versions`) is no such
+    refusal and is not caught here: it gives way before a draw does. Without its draw nothing makes the
+    rows hold the contract's rule, and without the date or the ``given`` only a statistic is unused.
     """
 
     def write() -> AuthoredBundle:
@@ -5080,14 +5080,14 @@ def _author_giving_way(
 
     try:
         return write()
-    except _REFUSED as refused:
+    except AuthorError as refused:
         held = dict(fallbacks.held_back)
         listed = tuple(draw for draw in fallbacks.candidates if draw[0] not in held)
         if not listed:
             raise
         first = refused
 
-    def refusal(kept: Tuple[Tuple[Tuple[str, ...], str], ...]) -> Optional[Exception]:
+    def refusal(kept: Tuple[Tuple[Tuple[str, ...], str], ...]) -> Optional[AuthorError]:
         """Why the plan refuses the bundle with the draws *kept* alone, or ``None`` when it does not."""
         fallbacks.held_back = {
             **held,
@@ -5098,7 +5098,7 @@ def _author_giving_way(
             write()
         except (_PlanAccepts, _PeriodsCounted):
             return None
-        except _REFUSED as error:
+        except AuthorError as error:
             return error
         finally:  # a range to widen, or a date to leave undated, is for the caller to answer first
             fallbacks.held_back, fallbacks.trying = held, False
@@ -5109,7 +5109,7 @@ def _author_giving_way(
     def bring_back(
         kept: Tuple[Tuple[Tuple[str, ...], str], ...],
         some: Tuple[Tuple[Tuple[str, ...], str], ...],
-        why: Optional[Exception],
+        why: Optional[AuthorError],
     ) -> Tuple[Tuple[Tuple[str, ...], str], ...]:
         """*kept* and the draws of *some* the plan accepts beside them; *why* it refuses them all."""
         if why is None:
@@ -5131,13 +5131,9 @@ def _author_giving_way(
     return write()
 
 
-#: What refuses a bundle that draws from joined-row statistics, and can accept it without one of them.
-_REFUSED = (AuthorError, _LinkDeclined, _GivenDeclined)
-
-
-def _not_drawn(column: str, error: Exception) -> str:
+def _not_drawn(column: str, error: AuthorError) -> str:
     """Why no rule draws *column* from a joined-row statistic: what the plan said of the bundle that did."""
-    said = str(error if isinstance(error, AuthorError) else error.__cause__)
+    said = str(error)
     return (
         f"the plan refuses a bundle in which a rule draws column {column!r} from this statistic: "
         f"{said[max(said.find('FLX-'), 0):]}"
