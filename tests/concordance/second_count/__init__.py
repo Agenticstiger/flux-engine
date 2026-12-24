@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A second count of data rules in DuckDB SQL, written from the specification documents."""
 
-from .declared import declared, undecided
+from .declared import declared, not_scored, undecided
 from .sql_integrity import (
     found,
     nulls,
@@ -31,6 +31,7 @@ __all__ = [
     "dependency_rows",
     "derive_rows",
     "found",
+    "not_scored",
     "nulls",
     "one_to_one",
     "relationship_checks",

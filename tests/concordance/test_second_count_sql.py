@@ -15,6 +15,7 @@ from .second_count import (
     dependency_rows,
     derive_rows,
     found,
+    not_scored,
     nulls,
     one_to_one,
     relationship_checks,
@@ -511,3 +512,115 @@ def test_declared_aggregate_needs_the_counted_layout():
         assert undecided(contract, bundle) == {}
     namespace["counts"] = [{"emit": "fine", "relationship": "loan"}]
     assert declared(contract, bundle) == {("loan", "n")}
+
+
+def gym(rules, emits=None, invariants=(), copies=(), emitted=("pass", "locker")):
+    """Two exposes; `pass` carries the rules and links to `locker`."""
+    link = rel("locker", "locker", ["locker_id"], ["id"], sharedColumns=list(copies))
+    contract = {
+        "id": "gym",
+        "exposes": [
+            expose("locker"),
+            expose("pass", rels=[link], invariants=invariants),
+        ],
+    }
+    blocks = {"locker": {}, "pass": {"rules": rules}}
+    for name, extra in (emits or {}).items():
+        blocks[name].update(extra)
+    namespace = {"emits": blocks, "copies": True}
+    bundle = {
+        "kind": "Simulation",
+        "extensions": {"com.agentics.flux/1": namespace},
+        "spec": {"emits": [{"productRef": "gym", "exposeId": e} for e in emitted]},
+    }
+    return contract, bundle
+
+
+def flux(name, **parts):
+    return {"id": name, "language": "flux-expr/2", **parts}
+
+
+HIDDEN = {
+    "pass": {"hiddenColumns": [{"name": "mood", "type": "INT"}, {"name": "age", "type": "INT"}]}
+}
+
+
+def test_a_rule_on_a_hidden_column_is_left_out_alone():
+    rules = [
+        flux("reads", check="mood > age"),
+        flux("in_when", check="visits > 0", when="row.age > 1"),
+        flux("in_window", check="RANK() OVER (PARTITION BY locker ORDER BY mood) = 1"),
+        flux("sets", derive="mood", expr="1"),
+        flux("kept", check="visits > 0"),
+    ]
+    contract, bundle = gym(
+        rules, HIDDEN, invariants=[{"id": "plain", "check": "visits > 0"}], copies=["zone"]
+    )
+    assert declared(contract, bundle) == {
+        ("pass", "kept"),
+        ("pass", "plain"),
+        ("pass", "locker.zone"),
+    }
+    assert not_scored(contract, bundle) == {
+        ("pass", "reads"): ["age", "mood"],
+        ("pass", "in_when"): ["age"],
+        ("pass", "in_window"): ["mood"],
+    }
+    # Which columns a rule that sets one is listed with is not said.
+    assert set(undecided(contract, bundle)) == {("pass", "sets")}
+
+
+def test_later_derive_after_a_hidden_when():
+    rules = [
+        flux("first", derive="fee", expr="1", when="mood > 1"),
+        flux("second", derive="fee", expr="2"),
+        flux("other", derive="due", expr="mood"),
+        flux("after_other", derive="due", expr="0"),
+    ]
+    contract, bundle = gym(rules, HIDDEN)
+    assert declared(contract, bundle) == {("pass", "after_other")}
+    assert not_scored(contract, bundle) == {
+        ("pass", "first"): ["mood"],
+        ("pass", "other"): ["mood"],
+    }
+    assert set(undecided(contract, bundle)) == {("pass", "second")}
+
+
+def test_a_hidden_column_of_another_expose():
+    emits = {"locker": {"hiddenColumns": [{"name": "wear", "type": "INT"}]}}
+    rules = [flux("far", check="locker.wear > 0"), flux("near", check="visits > 0")]
+    contract, bundle = gym(rules, emits)
+    assert declared(contract, bundle) == {("pass", "near")}
+    assert not_scored(contract, bundle) == {}
+    assert set(undecided(contract, bundle)) == {("pass", "far")}
+
+
+def test_a_hidden_table_darkens_the_expose_that_reads_it():
+    emits = {"locker": {"hidden": True}}
+    rules = [flux("far", check="locker.id > 0"), flux("near", check="visits > 0")]
+    contract, bundle = gym(rules, emits, copies=["zone"])
+    assert declared(contract, bundle) == set()
+    assert undecided(contract, bundle) == {}
+    # A copy alone: the copy is out, and what that means for the other rules is open.
+    contract, bundle = gym(rules[1:], emits, copies=["zone"])
+    assert declared(contract, bundle) == set()
+    assert set(undecided(contract, bundle)) == {("pass", "near")}
+
+
+def test_what_the_documents_leave_open_is_left_out():
+    far = [flux("far", check="locker.id > 0"), flux("near", check="visits > 0")]
+    contract, bundle = gym(far, emitted=("pass",))
+    assert declared(contract, bundle) == {("pass", "near")}
+    assert set(undecided(contract, bundle)) == {("pass", "far")}
+    drawn = flux(
+        "drawn", check="visits >= 0", generates="visits", distribution={"of": "visits - mood"}
+    )
+    contract, bundle = gym([drawn], HIDDEN)
+    assert declared(contract, bundle) == set()
+    assert set(undecided(contract, bundle)) == {("pass", "drawn")}
+
+
+def test_scored_rules_count_without_the_hidden_columns(con):
+    first = flux("first", derive="n", expr="mood", when="loan_id = 10")
+    second = flux("second", derive="n", expr="0")
+    assert derive_rows(con, "loan", second, earlier=[first]) == ([1, 2, 3], [2])

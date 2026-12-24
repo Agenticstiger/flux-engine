@@ -11,6 +11,7 @@ where a rule reads one row at a time, the same rows.
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Dict, List, Set
 
 import pytest
@@ -22,7 +23,7 @@ from flux_engine.concordance.integrity import (
     link_integrity_columns,
     unique_key,
 )
-from flux_engine.concordance.rule_shares import RuleSource, rule_shares, stored_rows
+from flux_engine.concordance.rule_shares import RuleSource, rule_shares, score_rules, stored_rows
 from flux_engine.generator.rules import model_from_contract
 from flux_engine.seam.keys import compile_keys
 
@@ -32,6 +33,7 @@ from .second_count import (
     declared,
     dependency_rows,
     derive_rows,
+    not_scored,
     relationship_checks,
     worlds,
 )
@@ -45,9 +47,9 @@ SEEDS = range(4)
 BREAKS = (0, 1, 3, 12)
 
 
-def _load(tables: Dict[str, List[List[Any]]]) -> Any:
+def _load(tables: Dict[str, List[List[Any]]], types: Any = worlds.TYPES) -> Any:
     con = duckdb.connect()
-    for name, columns in worlds.TYPES.items():
+    for name, columns in types.items():
         named = ", ".join(f'"{column}" {kind}' for column, kind in columns.items())
         con.execute(f'CREATE TABLE "{name}" (_row INTEGER, {named})')
         marks = ", ".join("?" * (len(columns) + 1))
@@ -84,11 +86,13 @@ def _verify_lines(
     return {share.rule_id: share for share in found}
 
 
-def _second(con: Any, expose: str) -> Dict[str, Any]:
+def _second(con: Any, expose: str, only: Any = None) -> Dict[str, Any]:
     """The same lines, counted in DuckDB: the rows each covers and the rows that violate it."""
     out = {}
     rules = _declared_rules(expose)
     for place, rule in enumerate(rules):
+        if only is not None and rule["id"] not in only:
+            continue
         if "dependency" in rule:
             out[rule["id"]] = dependency_rows(con, expose, rule, worlds.CONTRACT)
         elif "derive" in rule:
@@ -96,7 +100,7 @@ def _second(con: Any, expose: str) -> Dict[str, Any]:
             out[rule["id"]] = derive_rows(con, expose, rule, worlds.CONTRACT, earlier=earlier)
         else:
             out[rule["id"]] = check_rows(con, expose, rule, worlds.CONTRACT)
-    if expose == "loan":
+    if expose == "loan" and (only is None or "member.joined" in only):
         out["member.joined"] = copy_rows(con, expose, "joined", ["member"], worlds.CONTRACT)
     return out
 
@@ -222,3 +226,70 @@ def test_a_key_is_unique_in_both_counts_or_in_neither(name: str, key: Any) -> No
         holds = unique_key(DecodedRows(columns, tables[name]), list(key), worlds.spelled(name))
         second = second_unique_key(_load(tables), name, key)
         assert (holds.satisfied == holds.total) == (second == (1, 1)) == (not repeated)
+
+
+#: Rules that read ``wear``, a column the contract does not declare and the bundle hides.
+_HIDDEN_RULES = [
+    {"id": "worn_within_days", "check": "days <= wear"},
+    {"id": "worn_term", "derive": "term", "expr": "'worn'", "when": "wear > 3"},
+    {"id": "term_after_worn", "derive": "term", "expr": "'short'"},
+    {"id": "city_of_wear", "dependency": {"from": ["wear"], "to": ["city"]}},
+]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_the_rules_beside_a_hidden_column_are_counted_alike(seed: int) -> None:
+    """``verify`` leaves out the rules that read a hidden column and scores the others."""
+    tables = worlds.broken(seed, worlds.right_rows(seed), 12)
+    contract = copy.deepcopy(worlds.CONTRACT)
+    (loan,) = [item for item in contract["exposes"] if item["exposeId"] == "loan"]
+    loan["contract"]["invariants"] = [*_HIDDEN_RULES, *worlds.RULES]
+    bundle = copy.deepcopy(worlds.BUNDLE)
+    bundle["extensions"]["com.agentics.flux/1"]["emits"]["loan"]["hiddenColumns"] = [
+        {"name": "wear", "type": "INT"}
+    ]
+    # ``verify`` reads the rules against the contract the plan read them against, which holds
+    # the hidden column; the run's rows do not.
+    planned = copy.deepcopy(contract)
+    (held,) = [item for item in planned["exposes"] if item["exposeId"] == "loan"]
+    held["contract"]["schema"].append({"name": "wear", "type": "INT"})
+    model = model_from_contract(planned)
+    stored = {
+        name: stored_rows(model, name, list(worlds.TYPES[name]), rows)
+        for name, rows in tables.items()
+    }
+    source = RuleSource(
+        counted=worlds.COUNTED, copies=worlds.COPIES, hidden=frozenset({("loan", "wear")})
+    )
+    found = score_rules(planned, "loan", stored, source)
+    shares = {share.rule_id: share.holds for share in found.shares}
+    lines = declared(contract, bundle)
+    assert {rule for expose, rule in lines if expose == "loan"} == set(shares)
+
+    con = _load(tables)
+    rules = loan["contract"]["invariants"]
+    counted = {}
+    for place, rule in enumerate(rules):
+        if rule["id"] not in shares:
+            continue
+        if "dependency" in rule:
+            counted[rule["id"]] = dependency_rows(con, "loan", rule, contract)
+        elif "derive" in rule:
+            earlier = [item for item in rules[:place] if item.get("derive") == rule["derive"]]
+            counted[rule["id"]] = derive_rows(con, "loan", rule, contract, earlier=earlier)
+        else:
+            counted[rule["id"]] = check_rows(con, "loan", rule, contract)
+    counted["member.joined"] = copy_rows(con, "loan", "joined", ["member"], contract)
+    assert set(counted) == set(shares)
+    for name, (covered, violating) in counted.items():
+        expected = (len(covered) - len(violating), len(covered))
+        assert (shares[name].satisfied, shares[name].total) == expected, name
+
+    left = {rule: [column for _, column in columns] for rule, columns in found.left_out}
+    assert set(left) == {rule["id"] for rule in _HIDDEN_RULES} | {
+        "term_in_the_north",
+        "term_of_loan",
+    }
+    listed = {rule: list(columns) for (_, rule), columns in not_scored(contract, bundle).items()}
+    assert listed
+    assert listed == {rule: left[rule] for rule in listed}
