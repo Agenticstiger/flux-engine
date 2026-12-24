@@ -97,6 +97,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field, replace
+from itertools import takewhile
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -3582,10 +3583,10 @@ def _check_scorecard_out(target: Path, state_dir: Path, bundle_directory: Path) 
 
     A directory that is a link is ``FLX-2118``, and a name that is a directory, that cannot be
     written, or that lies inside the state directory (which holds only what the engine writes), is
-    ``FLX-2125``, as is a name inside the bundle directory, which holds only the Simulation's own
-    files. A link at the name is refused when it leads to the state or the bundle directory
-    itself, which puts the name inside it; a link to anything else is not refused, since the
-    write replaces it and never follows it (:func:`write_bytes_atomic`). Run before the legs
+    ``FLX-2125``, as is a name directly in the bundle directory or in a folder of it that is not the
+    user's own (:func:`_check_place_in_bundle`). A link at the name is refused when it leads to the state or the
+    bundle directory itself, which puts the name inside it; a link to anything else is not refused,
+    since the write replaces it and never follows it (:func:`write_bytes_atomic`). Run before the legs
     and again just before the write, so a path changed while the legs ran is refused too. The
     window that remains is the one between this check and the write: the directory is checked
     by name and the file written by name, so a directory swapped for a link in between is
@@ -3622,13 +3623,63 @@ def _check_scorecard_out_place(target: Path, state_dir: Path, bundle_directory: 
             "what the engine writes; name a place outside it, or leave --scorecard-out out "
             "to write the scorecard beside the run",
         )
-    if is_inside(target.parent.resolve() / target.name, bundle_directory.resolve()):
+    _check_place_in_bundle(target, bundle_directory)
+
+
+def _check_place_in_bundle(target: Path, bundle_directory: Path) -> None:
+    """Refuse a name directly in the bundle directory, or in a folder of it the engine reads or fills.
+
+    The bundle's reader takes every file directly in the directory, and the stored tables of its
+    ``store`` folder (:func:`flux_engine.seam.resolve.load_bundle`). The evidence pack puts the run in
+    ``run``, and a folder laid out as a state directory holds the records of earlier runs. A file in
+    any other folder changes no bundle.
+    """
+    from flux_engine.evidence.pack import laid_out_as_state
+    from flux_engine.seam.stored_tables import STORE_DIRECTORY
+
+    named, root = target.parent.resolve() / target.name, bundle_directory.resolve()
+    if not is_inside(named, root):
+        return
+    if laid_out_as_state(root):
+        raise FluxError(
+            FLX_2125,
+            f"{target} is inside the bundle directory {bundle_directory}, which holds the records of "
+            "earlier runs itself; name a place outside it",
+        )
+    # The folders between the bundle directory and the name, the nearest to the name first.
+    folders = (
+        []
+        if _is_directory(named, root)
+        else list(takewhile(lambda path: not _is_directory(path, root), named.parents))
+    )
+    better = bundle_directory / "out" / target.name
+    if not folders:
         raise FluxError(
             FLX_2125,
             f"{target}, or the directory it links to, is inside the bundle directory "
-            f"{bundle_directory}, which holds only the Simulation's own files; name a place "
-            "outside it",
+            f"{bundle_directory}, whose every file is read as part of the bundle; name a file in a "
+            f"folder of it, such as {better}, or a place outside it",
         )
+    held = {
+        "run": "where the evidence pack puts the run's own files",
+        STORE_DIRECTORY: "which holds the bundle's stored tables",
+    }.get(folders[-1].name.casefold())
+    if held is None and any(laid_out_as_state(folder) for folder in folders):
+        held = "which holds the records of earlier runs"
+    if held is not None:
+        raise FluxError(
+            FLX_2125,
+            f"{target} is in the bundle's folder {folders[-1].name}, {held}; name a file in "
+            f"another folder, such as {better}",
+        )
+
+
+def _is_directory(path: Path, directory: Path) -> bool:
+    """Whether *path* is *directory*, by the file system's own identity; a name that is not there is not."""
+    try:
+        return path.samefile(directory)
+    except OSError:
+        return False
 
 
 def _write_scorecard(

@@ -4,8 +4,9 @@
 
 """``verify`` reports the confidentiality block of the profile it scores against (PROFILE-SPEC 5c).
 
-The report names the classification, the tier, the transforms (table, column, kind, family) and the
-JSON pointers of the perturbed statistics, beside the grade. It holds no factor, offset, permutation
+The report names the classification, the tier, the transforms (table, column, kind, family, and the
+widest distortion band of a scaled column) and the JSON pointers of the perturbed statistics, beside
+the grade. It holds no factor, offset, permutation
 or value, and a verify of a profile without the block prints and emits what it did before.
 """
 
@@ -13,13 +14,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 import pytest
 
+from flux_engine.stages._confidentiality import verify_report
 from flux_engine.stages.run import run
 from flux_engine.stages.verify import verify
-from tests.sinks._confidential import PROFILE, written
+from flux_stats.profile import parse_profile
+from tests.sinks._confidential import PROFILE, profile_document, written
 
 pytestmark = pytest.mark.integration
 
@@ -48,7 +51,13 @@ def test_the_json_report_names_the_block(with_block: Any) -> None:
         "classification": "confidential",
         "tier": ["coarse", "distorted"],
         "transforms": [
-            {"table": "dues", "column": "amount", "kind": "scale", "family": "dues-amounts"},
+            {
+                "table": "dues",
+                "column": "amount",
+                "kind": "scale",
+                "family": "dues-amounts",
+                "distortion": "5andOver",
+            },
             {"table": "dues", "column": "club", "kind": "permute", "family": "clubs"},
             {"table": "dues", "column": "paid_on", "kind": "shift", "family": "dues-dates"},
         ],
@@ -59,9 +68,10 @@ def test_the_json_report_names_the_block(with_block: Any) -> None:
 def test_the_text_names_the_block_beside_the_scorecard(with_block: Any) -> None:
     text = with_block.stdout
     assert "confidentiality: confidential, tier coarse,distorted" in text
-    assert "transform dues.amount: scale, family dues-amounts" in text
-    assert "transform dues.club: permute, family clubs" in text
-    assert "transform dues.paid_on: shift, family dues-dates" in text
+    lines = [line.strip() for line in text.splitlines()]
+    assert "transform dues.amount: scale, family dues-amounts, distortion 5andOver" in lines
+    assert "transform dues.club: permute, family clubs" in lines
+    assert "transform dues.paid_on: shift, family dues-dates" in lines
     assert f"perturbed statistic {PERTURBED}" in text
     assert text.index("confidentiality:") < text.index("scorecard")
 
@@ -92,3 +102,39 @@ def test_a_name_with_a_line_break_forges_no_line_of_the_report() -> None:
     )
     assert all("\n" not in line for line in lines)
     assert not [line for line in lines if line.startswith("  threshold overall")]
+
+
+def _bands(bands: List[Optional[str]]) -> Dict[str, Any]:
+    """The transform entry of ``dues.amount`` when its statistics carry *bands*, ``None`` for a perturbed one."""
+    document = profile_document(block=True)
+    own = [
+        entry
+        for entry in document["confidentiality"]["sensitiveStatistics"]
+        if entry["at"].startswith("/tables/dues/columns/amount/")
+    ]
+    for entry, band in zip(own, bands * len(own), strict=False):
+        entry.pop("distortion")
+        entry.update({"perturbed": True} if band is None else {"distortion": band})
+    report = verify_report(parse_profile(document))
+    assert report is not None
+    found: Dict[str, Any] = next(e for e in report["transforms"] if e["column"] == "amount")
+    return found
+
+
+@pytest.mark.parametrize(
+    ("bands", "widest"),
+    [
+        (["under2"], "under2"),
+        (["under2", "2to5"], "2to5"),
+        (["5andOver", "2to5", "under2"], "5andOver"),
+        ([None, "under2"], "under2"),
+    ],
+)
+def test_the_band_is_the_widest_of_the_columns_own_statistics(
+    bands: List[Optional[str]], widest: str
+) -> None:
+    assert _bands(bands)["distortion"] == widest
+
+
+def test_a_scaled_column_whose_every_statistic_is_perturbed_has_no_band() -> None:
+    assert "distortion" not in _bands([None])

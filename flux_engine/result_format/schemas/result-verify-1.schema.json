@@ -171,7 +171,7 @@
         },
         "confidentiality": {
           "type": "object",
-          "description": "The confidentiality block of the profile the run is scored against: its classification, tier, transforms (table, column, kind, family) and the pointers of its perturbed statistics. Present only when the profile holds the block."
+          "description": "The confidentiality block of the profile the run is scored against: its classification, tier, transforms (table, column, kind, family, and distortion, the widest band of a scaled column's statistics) and the pointers of its perturbed statistics. Present only when the profile holds the block."
         },
         "parameterRegister": {
           "type": "object",

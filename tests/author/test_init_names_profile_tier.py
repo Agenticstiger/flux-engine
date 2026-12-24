@@ -15,6 +15,7 @@ Pinned here, through ``run_init`` and the command line:
   line, ahead of the ledger's ``profile:`` line, that names the tier and what the release did;
 * a profile of the ``full`` tier, and one with no block, gets no such line and no key under
   ``--json``, so the output of every such run is what it was;
+* ``plan`` and ``run`` print the line ``init`` printed, once, and say nothing where ``init`` does;
 * the line quotes names and numbers the profile reader has checked, never a column or a pointer.
 """
 
@@ -28,6 +29,8 @@ import pytest
 
 from flux_engine.cli import main
 from flux_engine.cli._init import run_init
+from flux_engine.stages.plan import plan
+from flux_engine.stages.run import run
 
 pytestmark = pytest.mark.integration
 
@@ -165,6 +168,23 @@ def test_init_says_nothing_of_the_tier_when_it_is_full_or_there_is_none(
     assert "confidentiality" not in result.artifacts
 
 
+@pytest.mark.parametrize(
+    "shape",
+    [_coarse, _distorted, _both, _only_perturbed, _full, _none],
+    ids=["coarse", "distorted", "coarse-and-distorted", "only-perturbed", "full", "none"],
+)
+def test_plan_and_run_print_the_line_init_printed(
+    tmp_path: Path, shape: Callable[[Dict[str, Any]], None]
+) -> None:
+    said = _tier_lines(_written(tmp_path, shape).stdout)
+    bundle, profile = tmp_path / "bundle", tmp_path / "plans.profile.json"
+    for name, stage in (("plan", plan), ("run", run)):
+        done = stage(bundle, state_dir=tmp_path / name, profile=profile)
+        assert done.success, done.stderr
+        assert _tier_lines(done.stdout) == said, name
+        assert said or "profile tier" not in done.stdout
+
+
 def test_the_line_and_the_key_name_no_column_and_no_pointer(tmp_path: Path) -> None:
     result = _written(tmp_path, _both)
     (line,) = _tier_lines(result.stdout)
@@ -174,6 +194,7 @@ def test_the_line_and_the_key_name_no_column_and_no_pointer(tmp_path: Path) -> N
     assert report["coarsening"] == {"maxBins": 4, "maxLevels": 3, "shareStep": "0.05"}
     assert report["perturbed"] == ["/tables/dues/columns/club/statistics/0"]
     assert [item["kind"] for item in report["transforms"]] == ["scale", "permute", "shift"]
+    assert [item.get("distortion") for item in report["transforms"]] == ["5andOver", None, None]
 
 
 def test_the_json_output_holds_the_report_of_a_tiered_profile_only(
