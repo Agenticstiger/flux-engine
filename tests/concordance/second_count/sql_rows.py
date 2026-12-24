@@ -8,7 +8,9 @@ Numbers are exact: each one is a struct of an integer numerator and a positive d
 A construct that is not translated raises NotImplementedError with its name.
 """
 
+import functools
 import re
+from contextvars import ContextVar
 
 import duckdb
 
@@ -45,6 +47,40 @@ _TOKEN = re.compile(
 
 def _no(what):
     raise NotImplementedError(what)
+
+
+class _Reading:
+    """One of the two readings of NOT IN and NOT BETWEEN over NULL."""
+
+    def __init__(self, unknown_is_false):
+        self.unknown_is_false, self.used = unknown_is_false, False
+
+
+_READING = ContextVar("reading", default=None)
+
+
+def _under_both_readings(count):
+    """Count with each reading and refuse only when the two disagree."""
+
+    @functools.wraps(count)
+    def wrapper(*args, **kwargs):
+        if _READING.get() is not None:
+            return count(*args, **kwargs)
+        results = []
+        for unknown_is_false in (False, True):
+            reading = _Reading(unknown_is_false)
+            token = _READING.set(reading)
+            try:
+                results.append(count(*args, **kwargs))
+            finally:
+                _READING.reset(token)
+            if not reading.used:
+                break
+        if results[0] != results[-1]:
+            _no("NOT IN or NOT BETWEEN over NULL decides the count")
+        return results[0]
+
+    return wrapper
 
 
 def quote(name):
@@ -138,7 +174,7 @@ def kind_of(duck_type):
     _no(f"column type {duck_type} (no FLUID SQL/1 type)")
 
 
-def check_link_strings(con, child, rel):
+def check_link_strings(con, child, rel, child_rows=None, parent_rows=None):
     """Stored text is matched; refuse data on which NFC would match differently."""
     child_types = columns(con, child)
     pairs = list(zip(rel["fromColumns"], rel["toColumns"], strict=True))
@@ -155,9 +191,9 @@ def check_link_strings(con, child, rel):
             for f, t in pairs
         )
 
-    parent = quote(rel["to"])
+    parent = quote(parent_rows or rel["to"])
     sql = (
-        f"SELECT count(*) FROM {quote(child)} c WHERE "
+        f"SELECT count(*) FROM {quote(child_rows or child)} c WHERE "
         f"(SELECT count(*) FROM {parent} p WHERE {on('')}) <> "
         f"(SELECT count(*) FROM {parent} p WHERE {on('nfc_normalize')})"
     )
@@ -464,6 +500,8 @@ def same(left, right):
 
 
 def _compare(op, left, right):
+    if "null" in (left.kind, right.kind):
+        _no("the NULL literal as an operand of a comparison (EXPR-SPEC-2 section 4, FLX-6104)")
     kind = _unify([left, right])
     if kind == "bool" and op not in ("=", "<>"):
         _no("ordering of booleans")
@@ -488,9 +526,10 @@ def _arithmetic(op, left, right):
         if op == "*":
             return _num(f"{an} * {bn}", f"{ad} * {bd}")
         sign = f"(CASE WHEN {bn} < 0 THEN -1 ELSE 1 END)"
+        undefined = f"{bn} IS NULL OR {bn} = 0"
         return _num(
-            f"CASE WHEN {bn} = 0 THEN NULL ELSE {an} * {bd} * {sign} END",
-            f"CASE WHEN {bn} = 0 THEN 1 ELSE coalesce({ad} * {bn} * {sign}, 1) END",
+            f"CASE WHEN {undefined} THEN NULL ELSE {an} * {bd} * {sign} END",
+            f"CASE WHEN {undefined} THEN 1 ELSE coalesce({ad} * {bn} * {sign}, 1) END",
         )
 
     scale = None
@@ -535,6 +574,12 @@ class Compiler:
         self.con, self.contract, self.flux = con, contract, flux
         self.aliases = 0
         self.windows = []
+        self.links = []
+        # How many of the links and windows above decide which rows are covered.
+        self.covering = (0, 0)
+
+    def mark_coverage(self):
+        self.covering = (len(self.links), len(self.windows))
 
     def alias(self):
         self.aliases += 1
@@ -558,7 +603,7 @@ class Compiler:
         rel = relationship(self.contract, expose_id, names[0])
         if versioned(self.contract, rel["to"]):
             _no("a path into a table with a validity window (FLX-6106, as-of links)")
-        check_link_strings(self.con, expose_id, rel)
+        self.links.append((expose_id, rel, alias == "e", False))
         target = self.alias()
         inner_scope = (rel["to"], target)
         if len(names) == 1:
@@ -576,7 +621,7 @@ class Compiler:
         rel = relationship(self.contract, expose_id, names[0])
         if versioned(self.contract, rel["to"]):
             _no("a path into a table with a validity window (FLX-6106, as-of links)")
-        check_link_strings(self.con, expose_id, rel)
+        self.links.append((expose_id, rel, alias == "e", False))
         target = self.alias()
         rest = ""
         if len(names) > 1:
@@ -660,16 +705,14 @@ class Compiler:
         return Value("bool", equal if node[1] else f"(NOT {equal})")
 
     def _negated(self, result, operands):
+        reading = _READING.get()
+        reading.used = True
+        if not reading.unknown_is_false:
+            return Value("bool", f"(NOT {result})")
         missing = " OR ".join(
             f"{_n(v.sql) if v.kind == 'num' else v.sql} IS NULL" for v in operands
         )
-        return Value(
-            "bool",
-            (
-                f"CASE WHEN {missing} THEN CAST(error('NOT IN or NOT BETWEEN over NULL') "
-                f"AS BOOLEAN) ELSE NOT ({result}) END"
-            ),
-        )
+        return Value("bool", f"CASE WHEN {missing} THEN FALSE ELSE NOT ({result}) END")
 
     def c_in(self, node, scope):
         _, negated, left, items = node
@@ -802,7 +845,7 @@ class Compiler:
             links = [r for r in links if r["name"] == node[1][2]]
         if len(links) != 1:
             _no("FLX-6106: no single relationship for a children collection")
-        check_link_strings(self.con, child, links[0])
+        self.links.append((child, links[0], False, scope[1] == "e"))
         alias = self.alias()
         return (child, alias), self.join(links[0], alias, scope[1])
 
@@ -880,23 +923,31 @@ class Compiler:
 
     def check_windows(self, expose_id):
         """Refuse the data on which the documents leave a window's value open."""
-        table = f"{quote(expose_id)} AS e"
-        for function, rel, cols, keys in self.windows:
+        table = "fx_all AS e"
+        for index, (function, rel, cols, keys) in enumerate(self.windows):
+            counted = "TRUE" if index < self.covering[1] else "e.fx_in"
             missing = " + ".join(f"CAST({c} IS NULL AS INTEGER)" for c in cols)
             parent = self.alias()
-            sql = (
-                f"SELECT count(*) FROM {table} WHERE (({missing}) > 0 AND ({missing}) < "
-                f"{len(cols)}) OR (({missing}) = 0 AND NOT EXISTS (SELECT 1 FROM "
-                f"{quote(rel['to'])} AS {parent} WHERE {self.join(rel, 'e', parent)}))"
+            partial = f"({missing}) > 0 AND ({missing}) < {len(cols)}"
+            unmatched = (
+                f"({missing}) = 0 AND NOT EXISTS (SELECT 1 FROM {quote(rel['to'])} AS {parent} "
+                f"WHERE {self.join(rel, 'e', parent)})"
             )
-            if fetch(self.con, sql)[0][0]:
+            sql = (
+                f"SELECT {counted}, ({partial}) OR ({unmatched}), ({missing}) = {len(cols)} "
+                f"FROM {table}"
+            )
+            flags = fetch(self.con, sql)
+            stray = any(odd for _, odd, _ in flags)
+            # An odd row may belong to the partition of the rows without a link.
+            if any(is_counted and (odd or (empty and stray)) for is_counted, odd, empty in flags):
                 _no("a window over half filled or unmatched links")
             if function in _ORDER_BOUND:
                 chosen = ", ".join(f"{expr} AS k{i}" for i, expr in enumerate(cols + keys))
                 names = ", ".join(f"k{i}" for i in range(len(cols + keys)))
                 sql = (
-                    f"SELECT 1 FROM (SELECT {chosen} FROM {table}) "
-                    f"GROUP BY {names} HAVING count(*) > 1"
+                    f"SELECT 1 FROM (SELECT {chosen}, {counted} AS fx_counted FROM {table}) "
+                    f"GROUP BY {names} HAVING count(*) > 1 AND bool_or(fx_counted)"
                 )
                 if fetch(self.con, sql):
                     _no("ties under a window that depends on the order")
@@ -919,16 +970,38 @@ def _split(rows):
 
 
 def _run(compiler, expose_id, covered, holds):
+    con = compiler.con
+    for child, rel, _, _ in compiler.links[: compiler.covering[0]]:
+        check_link_strings(con, child, rel)
+    fetch(
+        con,
+        (
+            f"CREATE OR REPLACE TEMP TABLE fx_all AS "
+            f"SELECT e.*, {covered} AS fx_in FROM {quote(expose_id)} AS e"
+        ),
+    )
+    fetch(con, "CREATE OR REPLACE TEMP VIEW fx_rows AS SELECT * FROM fx_all WHERE fx_in")
+    for child, rel, from_rows, to_rows in compiler.links[compiler.covering[0] :]:
+        check_link_strings(
+            con, child, rel, "fx_rows" if from_rows else None, "fx_rows" if to_rows else None
+        )
     compiler.check_windows(expose_id)
-    sql = f"SELECT e._row, {covered}, {holds} FROM {quote(expose_id)} AS e ORDER BY e._row"
-    return _split(fetch(compiler.con, sql))
+    # A window reads every row of its partition; anything else reads the covered rows only.
+    if compiler.windows:
+        holds, source = f"CASE WHEN e.fx_in THEN {holds} ELSE TRUE END", "fx_all"
+    else:
+        source = "fx_rows"
+    sql = f"SELECT e._row, e.fx_in, {holds} FROM {source} AS e ORDER BY e._row"
+    return _split(fetch(con, sql))
 
 
 def _when(compiler, expose_id, rule):
     if rule.get("when") is None:
         return "TRUE"
     node = parse(rule["when"])
-    return _predicate(compiler.compile(node, (expose_id, "e")))
+    covered = _predicate(compiler.compile(node, (expose_id, "e")))
+    compiler.mark_coverage()
+    return covered
 
 
 def _coverage(compiler, expose_id, rule, earlier, contract):
@@ -939,11 +1012,14 @@ def _coverage(compiler, expose_id, rule, earlier, contract):
         first.aliases = compiler.aliases + 1000
         taken = _when(first, expose_id, other)
         compiler.aliases = first.aliases
+        compiler.links += first.links
         compiler.windows += first.windows
+        compiler.mark_coverage()
         covered = f"({covered} AND NOT {taken})"
     return covered
 
 
+@_under_both_readings
 def check_rows(con, expose_id, rule, contract=None):
     """A row violates when the predicate is not TRUE (EXPR-SPEC-2 section 6)."""
     compiler = _compiler(con, contract, rule)
@@ -952,6 +1028,7 @@ def check_rows(con, expose_id, rule, contract=None):
     return _run(compiler, expose_id, covered, holds)
 
 
+@_under_both_readings
 def derive_rows(con, expose_id, rule, contract=None, earlier=(), sentinels=()):
     """A row violates when the column IS DISTINCT FROM the value.
 
@@ -970,9 +1047,11 @@ def derive_rows(con, expose_id, rule, contract=None, earlier=(), sentinels=()):
         parts = node[1][1:] if compiler.flux and node[1][0] == "link" else node[1]
         if len(parts) > 1 and parts[0] != "row":
             covered = f"({covered} AND {compiler.reaches(scope, parts[:-1])})"
+            compiler.mark_coverage()
     return _run(compiler, expose_id, covered, holds)
 
 
+@_under_both_readings
 def aggregate_rows(con, expose_id, rule, contract, earlier=()):
     """A contract derive with aggregate, read as EXPR-SPEC-2 section 5 reads it."""
     spec = rule["aggregate"]
@@ -1022,6 +1101,7 @@ def aggregate_rows(con, expose_id, rule, contract, earlier=()):
     return _run(compiler, expose_id, covered, same(column, value))
 
 
+@_under_both_readings
 def copy_rows(con, expose_id, column, path, contract, earlier=()):
     """A sharedColumns or sharedAttribute copy (EXPR-SPEC-2 section 9).
 
@@ -1034,6 +1114,7 @@ def copy_rows(con, expose_id, column, path, contract, earlier=()):
     scope = (expose_id, "e")
     if path:
         covered = compiler.reaches(scope, list(path))
+        compiler.mark_coverage()
         value = compiler.link(scope, list(path), source)
     else:
         covered = "TRUE"
@@ -1042,7 +1123,9 @@ def copy_rows(con, expose_id, column, path, contract, earlier=()):
         first = _compiler(con, contract, other)
         first.aliases = compiler.aliases + 1000
         covered = f"({covered} AND NOT {_when(first, expose_id, other)})"
+        compiler.links += first.links
         compiler.windows += first.windows
+        compiler.mark_coverage()
     return _run(compiler, expose_id, covered, same(compiler.column(scope, target), value))
 
 
@@ -1070,12 +1153,13 @@ def _dependency(con, expose_id, from_columns, to_columns, required):
     present = " AND ".join(f"{quote(c)} IS NOT NULL" for c in required)
     for name in [*from_columns, *to_columns]:
         if types[name] == "DOUBLE":
-            sql = f"SELECT count(*) FROM {table} WHERE NOT isfinite({quote(name)})"
+            sql = f"SELECT count(*) FROM {table} WHERE {present} AND NOT isfinite({quote(name)})"
             if fetch(con, sql)[0][0]:
                 _no("a float that has no decimal value")
     for name in from_columns:
         if types[name].startswith("TIMESTAMP"):
-            sql = f"SELECT count(*) FROM {table} WHERE epoch_us({quote(name)}) % 1000 <> 0"
+            finer = f"epoch_us({quote(name)}) % 1000 <> 0"
+            sql = f"SELECT count(*) FROM {table} WHERE {present} AND {finer}"
             if fetch(con, sql)[0][0]:
                 _no("a key timestamp finer than a millisecond")
     keys = [_key(c, types[c]) for c in from_columns]

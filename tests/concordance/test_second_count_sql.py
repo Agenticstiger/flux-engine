@@ -343,7 +343,11 @@ def test_declared_lines():
                     {"id": "height", "check": "height > 0"},
                     {"id": "by_kind", "dependency": {"from": ["kind"], "to": ["family"]}},
                     {"id": "two", "dependency": {"from": ["a"], "to": ["b"], "bothWays": True}},
-                    {"id": "sum", "derive": "n", "aggregate": {"function": "count"}},
+                    {
+                        "id": "sum",
+                        "derive": "n",
+                        "aggregate": {"function": "count", "from": "leaf", "via": "plant"},
+                    },
                 ],
             ),
         ],
@@ -365,7 +369,6 @@ def test_declared_lines():
         ("plant", "first"),
         ("plant", "bed.row"),
         ("plant", "soil"),
-        ("plant", "sum"),
     }
     assert undecided(contract, bundle) == {("plant", "two"): "bothWays"}
     namespace.pop("copies")
@@ -373,7 +376,6 @@ def test_declared_lines():
     assert declared(contract, bundle) == {
         ("plant", "height"),
         ("plant", "by_kind"),
-        ("plant", "sum"),
         ("plant", "first"),
     }
 
@@ -394,3 +396,118 @@ def test_float_dates_and_case(con):
     assert derive_rows(con, "seed", due) == ([0, 1, 2], [])
     wrong = rule(derive="due", expr="CASE WHEN g > 0 THEN sown END")
     assert derive_rows(con, "seed", wrong) == ([0, 1, 2], [0, 1])
+
+
+def test_arithmetic_with_null_on_either_side_is_null(con):
+    decimals = "DECIMAL(6,2)"
+    table(
+        con,
+        "bed",
+        {"a": decimals, "b": decimals},
+        [("1.13", None), (None, "2.00"), ("4.00", "2.00")],
+    )
+    every = [0, 1, 2]
+    for op in "+-*/":
+        assert check_rows(con, "bed", rule(check=f"a {op} b IS NULL")) == (every, [2]), op
+        assert check_rows(con, "bed", rule(check=f"a {op} NULL IS NULL")) == (every, []), op
+        assert check_rows(con, "bed", rule(check=f"NULL {op} a IS NULL")) == (every, []), op
+    assert check_rows(con, "bed", rule(check="a / b > 100")) == (every, every)
+
+
+@pytest.mark.parametrize("negation", ["d NOT IN (1, 2)", "d NOT BETWEEN 1 AND 2"])
+def test_negation_over_null_is_refused_only_where_it_decides(con, negation):
+    table(con, "bed", {"d": "INTEGER"}, [(1,), (3,), (None,)])
+    guarded = rule(check=negation, when="d IS NOT NULL")
+    assert check_rows(con, "bed", guarded) == ([0, 1], [0])
+    either = rule(check=f"d IS NULL OR {negation}")
+    assert check_rows(con, "bed", either) == ([0, 1, 2], [0])
+    narrowed = rule(check="d = 3", when=f"d IS NOT NULL AND {negation}")
+    assert check_rows(con, "bed", narrowed) == ([1], [])
+    for open_rule in (rule(check=negation), rule(check="d = 3", when=negation)):
+        with pytest.raises(NotImplementedError, match="NOT IN or NOT BETWEEN"):
+            check_rows(con, "bed", open_rule)
+
+
+def test_repeated_target_key_matters_only_for_covered_rows(con):
+    con.execute("INSERT INTO member VALUES (2, 2, 'gold', '1.00')")
+    linked = rule(check="member.tier = 'gold'", when="loan_id < 12")
+    assert check_rows(con, "loan", linked, CONTRACT) == ([0, 1], [])
+    with pytest.raises(NotImplementedError, match="repeats"):
+        check_rows(con, "loan", rule(check="member.tier = 'gold'"), CONTRACT)
+
+
+def test_spelling_of_a_link_key_matters_only_for_covered_rows(con):
+    table(con, "bed", {"code": "VARCHAR"}, [("\u00e9",)])
+    table(con, "plant", {"bed": "VARCHAR"}, [("\u00e9",), ("e\u0301",)])
+    contract = {
+        "id": "garden",
+        "exposes": [expose("bed"), expose("plant", rels=[rel("bed", "bed", ["bed"], ["code"])])],
+    }
+    linked = rule(check="bed.code IS NOT NULL", when="bed = '\u00e9'")
+    assert check_rows(con, "plant", linked, contract) == ([0], [])
+    with pytest.raises(NotImplementedError, match="normal form"):
+        check_rows(con, "plant", rule(check="bed.code IS NOT NULL"), contract)
+
+
+def test_window_ties_matter_only_in_partitions_of_covered_rows(con):
+    con.execute("UPDATE loan SET tier = 'x' WHERE _row < 2")
+    text = {
+        "language": "flux-expr/2",
+        "id": "r",
+        "check": "ROW_NUMBER() OVER (PARTITION BY member ORDER BY tier) = 1",
+        "when": "loan_id = 12",
+    }
+    assert check_rows(con, "loan", text, CONTRACT) == ([2], [])
+
+
+def test_dependency_refusals_read_covered_rows_only(con):
+    table(
+        con,
+        "visit",
+        {"at": "TIMESTAMP", "a": "INTEGER", "b": "INTEGER"},
+        [("2024-01-01 00:00:00", 1, 1), ("2024-01-01 00:00:00.000001", None, 2)],
+    )
+    dependency = rule(dependency={"from": ["at", "a"], "to": ["b"]})
+    assert dependency_rows(con, "visit", dependency) == ([0], [])
+
+
+@pytest.mark.parametrize("text", ["a = NULL", "a <> NULL", "NULL < a", "NULL IN (1)"])
+def test_comparison_with_the_null_literal_is_refused(con, text):
+    table(con, "bed", {"a": "INTEGER"}, [(1,)])
+    with pytest.raises(NotImplementedError, match="NULL literal"):
+        check_rows(con, "bed", rule(check=text))
+
+
+def test_versions_repeat_a_one_to_one_key():
+    link = rel("locker", "locker", ["locker_id"], ["id"], cardinality="one_to_one")
+    window = [{"name": "since", "typeParams": {"validityParams": {"isStart": True}}}]
+    contract = {
+        "id": "gym",
+        "exposes": [expose("locker"), expose("holder", rels=[link], dimensions=window)],
+    }
+    assert unique_key_sets(contract) == {("locker", ("id",))}
+
+
+def test_declared_aggregate_needs_the_counted_layout():
+    summary = {"function": "count", "from": "fine", "via": "loan"}
+    contract = {
+        "id": "library.loans",
+        "exposes": [
+            expose("loan", invariants=[{"id": "n", "derive": "n", "aggregate": summary}]),
+            expose("fine", rels=[rel("loan", "loan", ["loan_id"], ["loan_id"])]),
+        ],
+    }
+    namespace = {"emits": {"fine": {"fidelity": {}}}}
+    bundle = {
+        "kind": "Simulation",
+        "extensions": {"com.agentics.flux/1": namespace},
+        "spec": {
+            "emits": [{"productRef": "library.loans", "exposeId": e} for e in ("loan", "fine")]
+        },
+    }
+    for counts in (None, [{"emit": "fine", "relationship": "other"}]):
+        namespace["counts"] = counts
+        assert declared(contract, bundle) == set()
+        assert undecided(contract, bundle) == {}
+    namespace["counts"] = [{"emit": "fine", "relationship": "loan"}]
+    assert declared(contract, bundle) == {("loan", "n")}

@@ -130,7 +130,8 @@ def unique_key_sets(contract):
             expose_of(contract, rel["to"])
             if not versioned(contract, rel["to"]):
                 sets.add((rel["to"], tuple(sorted(rel["toColumns"]))))
-            if rel["cardinality"] == "one_to_one":
+            # Versions of a row repeat its key, so it is not unique over all of them.
+            if rel["cardinality"] == "one_to_one" and not versioned(contract, expose_id):
                 sets.add((expose_id, tuple(sorted(rel["fromColumns"]))))
     return sets
 

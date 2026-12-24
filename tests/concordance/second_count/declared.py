@@ -40,6 +40,20 @@ def _simulation(bundle):
     return found[0]
 
 
+def _counted_layout(namespace, emitted, summary):
+    """Whether the aggregate is generated, and so checked (ADR 0016 sections 5 and 8)."""
+    child, via = summary["from"], summary["via"]
+    settings = (namespace.get("emits") or {}).get(child) or {}
+    return (
+        child in emitted
+        and "fidelity" in settings
+        and any(
+            entry["emit"] == child and entry["relationship"] == via
+            for entry in namespace.get("counts") or []
+        )
+    )
+
+
 def _lines(contract, bundle):
     simulation = _simulation(bundle)
     namespace = (simulation.get("extensions") or {}).get(_NAMESPACE) or {}
@@ -57,6 +71,9 @@ def _lines(contract, bundle):
         rules += (settings.get(expose_id) or {}).get("rules") or []
         for rule in rules:
             line = (expose_id, rule["id"])
+            summary = rule.get("aggregate")
+            if summary and not _counted_layout(namespace, emitted, summary):
+                continue
             if (rule.get("dependency") or {}).get("bothWays"):
                 open_lines[line] = "bothWays"
             else:

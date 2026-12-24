@@ -204,7 +204,8 @@ BUNDLE = {
     "extensions": {
         "com.agentics.flux/1": {
             "copies": True,
-            "emits": {"member": {"rules": BUNDLE_RULES}},
+            "counts": [{"emit": "loan", "relationship": "member"}],
+            "emits": {"loan": {"fidelity": {}}, "member": {"rules": BUNDLE_RULES}},
         }
     },
 }
