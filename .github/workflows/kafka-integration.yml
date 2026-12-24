@@ -10,7 +10,9 @@ name: Kafka integration
 # network broken through Toxiproxy, TLS with SCRAM), started by
 # tests/sinks/test_kafka_failures.py, and against a broker that wants a token or a
 # client certificate, with a small token issuer, started by
-# tests/sinks/test_kafka_auth_integration.py.
+# tests/sinks/test_kafka_auth_integration.py. And a living clone's Kafka target against
+# a broker of its own, and the broker `clone up --local` starts, in
+# tests/clone/test_kafka_target_live.py and tests/clone/test_local_broker_live.py.
 # Pulling the images and starting the brokers is slow and needs Docker, so
 # the whole of it is off the per-pull-request path, where ci.yml's Kafka smoke
 # job runs a few of these tests. It runs once a day, on demand, and when
@@ -108,3 +110,31 @@ jobs:
       # skipped test or on none run, so that cannot pass.
       - name: The Kafka sink on a three-node cluster that fails (make kafka-failures)
         run: make kafka-failures
+
+  kafka-clones:
+    name: Kafka for clones
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: flux-engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
+          cache-dependency-path: |
+            flux-engine/pyproject.toml
+            flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
+
+      - name: Install flux_engine and flux-stats (dev and kafka extras)
+        run: bash scripts/ci_install.sh project --extra dev --extra kafka
+
+      # The suite skips itself when Docker is missing; the target fails on a
+      # skipped test or on none run, so that cannot pass.
+      - name: A clone's Kafka target and its local broker (make kafka-clones)
+        run: make kafka-clones
