@@ -136,6 +136,8 @@ The headline has two halves joined by a bar: `reproducible: ... | validity: ...`
 
 `reproducible` answers "does this run's digest match the baseline we recorded?" It is `reproducible`, `not reproducible` or `not checked`, and it compares digests: nothing is run again. (`fluxsim replay` is the check that runs the plan again.) `validity` answers "does the simulation resemble the world?" Nothing in this release measures a predicted outcome against the world, so it always says `not asserted`. A fidelity check compares the rows' statistics with a slice you supply, which supports a statistical relation and nothing wider, so the headline stays `not asserted` either way.
 
+When a rule reads a hidden column, which no run writes, a third part says how many rules were not scored, and a line below names each one with its reason.
+
 They are never combined because they are different claims. A run can repeat exactly and still describe nothing real. Folding them into one word would let the first stand in for the second.
 
 ## Why ship checks again and may withhold

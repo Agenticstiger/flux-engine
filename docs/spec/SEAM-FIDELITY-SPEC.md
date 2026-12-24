@@ -157,8 +157,9 @@ declare, of a FLUID logical type written as the contract writes one. A hidden co
 after the contract's columns and in the order listed: it has statistics in the emit's `fidelity` block, a rule may set
 it, a path may read it, and a lifetime may name it. It is drawn on the generator's cell path with its own name (§1), a
 path no existing column draws on, because a hidden name that is a contract column's is refused (`FLX-3105`). It is never
-written: it is in no stream, no header, no `outputDigest` and no sink. Kernel 0.2.0 only, and kernel 0.1.0 refuses the
-key (`FLX-3105`, naming the kernel).
+written: it is in no stream, no header, no `outputDigest` and no sink. So `fluxsim verify` and `fluxsim ship` cannot
+score a rule that reads one: they leave out that rule, name it with the column, and score the others (EXPR-SPEC-2.md
+section 9). Kernel 0.2.0 only, and kernel 0.1.0 refuses the key (`FLX-3105`, naming the kernel).
 
 **A hidden table.** An emit's `hidden: true` makes the emit a hidden table. It is planned and generated as any emit, its
 rows are what a path through it reads, and it is never written: it has no stream, no file and no `outputDigest`, and its

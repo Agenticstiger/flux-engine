@@ -509,7 +509,7 @@ $ python -c "import glob, json; g = json.load(open(glob.glob('hidden.state/runs/
 
 The plan lists `trial_ends` apart from the written columns, and the rows hold only the five of the contract. A hidden column that no rule, link or `within` entry reads is drawn and dropped, so declare one only for a value that a fact needs.
 
-`plan` refuses what it cannot draw, with `FLX-3105`: a `hiddenColumns` that is not a non-empty list of `{name, type}` mappings, an entry with another key, an empty or repeated name, a name that is a contract column's, a type that is not a FLUID logical type, an emit with hidden columns and no `fidelity` block, and the key under kernel 0.1.0. A fact of `verify` that reads a hidden column is listed as not scored, since the run's streams hold none.
+`plan` refuses what it cannot draw, with `FLX-3105`: a `hiddenColumns` that is not a non-empty list of `{name, type}` mappings, an entry with another key, an empty or repeated name, a name that is a contract column's, a type that is not a FLUID logical type, an emit with hidden columns and no `fidelity` block, and the key under kernel 0.1.0. A fact or a rule that reads a hidden column is listed by `verify` as not scored, since the run's streams hold none, and the other rules of the table are scored. The first line then says how many rules were left out, such as `| 2 rules not scored`, so a passing run does not read as a complete one.
 
 ## What is refused
 

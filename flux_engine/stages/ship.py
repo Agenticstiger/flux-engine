@@ -1086,6 +1086,8 @@ class _ScoredRun:
     #: The facts over dates the run's streams cannot score, each ``(name, reason)``: they read a
     #: hidden column or a hidden table (ADR 0024 section 8). Listed, never counted as passing.
     not_scored: Tuple[Tuple[str, str], ...] = ()
+    #: The rules that read a hidden column, each ``(name, reason)``: printed beside the scorecard.
+    left_out: Tuple[Tuple[str, str], ...] = ()
 
 
 _HISTOGRAM_KINDS = ("marginalHistogram", "levelHistogram")
@@ -1226,6 +1228,7 @@ def _scored_run(
         earlier_records=earlier,
         evaluations=evaluations,
         not_scored=module.not_scored if module is not None else (),
+        left_out=module.left_out if module is not None else (),
     )
 
 
@@ -1655,7 +1658,9 @@ def _fidelity_line(
 
 
 def _scorecard_summary_text(
-    scorecard: "Scorecard", not_scored: Sequence[Tuple[str, str]] = ()
+    scorecard: "Scorecard",
+    not_scored: Sequence[Tuple[str, str]] = (),
+    left_out: Sequence[Tuple[str, str]] = (),
 ) -> str:
     """The scorecard's paragraph under ``EVIDENCE.md``'s Fidelity section."""
     from flux_engine.concordance.scorecard import SCORECARD_FILE, display
@@ -1678,6 +1683,7 @@ def _scorecard_summary_text(
                 "credibility as the basis of minCredibility"
             )
     lines.extend(f"- fact `{name}` not scored: {reason}" for name, reason in not_scored)
+    lines.extend(f"- rule `{name}` not scored: {reason}" for name, reason in left_out)
     return "\n".join(lines)
 
 
@@ -2170,7 +2176,11 @@ def _write_evidence_report(
                 documents or {},
             )
             + _signature_text(ephemeral_signing, self_attested, scored)
-            + (_scorecard_summary_text(scored.scorecard, scored.not_scored) if scored else "")
+            + (
+                _scorecard_summary_text(scored.scorecard, scored.not_scored, scored.left_out)
+                if scored
+                else ""
+            )
             + injected
         ),
         coverage=coverage,
@@ -2806,7 +2816,7 @@ def ship(
                 *_document_lines(decisions, documents_checked),
                 # What was left out by design, in the words of `verify`: a check that could have
                 # failed the run and was not made has withheld its table above.
-                *module.note_lines(),
+                *module.left_out_lines(),
                 f"shipped {result.archive}",
             )
             if line
