@@ -155,6 +155,9 @@ These rules shape the assumptions:
 - A history's entity key that is a whole number keeps the bins the profile publishes where the
   bins cut to its mean would hold fewer values than the history has entities. The mean is then
   read and not scored.
+- A histogram of first starts whose outer bin is open, since the profile withholds the earliest or
+  the latest start, is cut at the time window and keeps that bin's count. The days inside the bin
+  are not known, and the entities start evenly over them.
 - A histogram's outer edges are often round numbers beyond the data. Its draw keeps to
   the published `min` and `max`, while the check reads the histogram's own edges.
 - Drawn evenly within its quartile bins, a column would average a value away from the published

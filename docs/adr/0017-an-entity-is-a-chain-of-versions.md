@@ -1404,5 +1404,11 @@ from writing a history, or a part of it. The generator is unchanged.
   Where the cut bins hold fewer values than the entry has entities, and the published ones hold enough, the key takes
   the published ones. Its mean is then read and not scored, since they do not keep it, and the report says so. Where
   neither holds enough, plan's refusal stands. A key whose cut bins hold its entities keeps them, and its bytes.
+- **An open bin of first starts.** A profiler that withholds the earliest start runs the outer bin to the end of its
+  ladder, the first instant of the year 1; for the latest start it is the last of the year 9999. Such an edge says
+  that there is no published end, not that an entity starts there. `init` cuts it at the window, or at `until`, and
+  the bin keeps its count. How the entities spread over the days inside it is not known: they are drawn evenly, and
+  the report says so. Any other edge outside the window, and an open bin that lies outside it, leaves the histogram
+  unused as before, which the report now names too where the entry is left without a `start`.
 - **What moves.** Bundles that plan refused, or that were written without the history, and a new bundle from a
   profile with an open bin of first starts. Every other bundle keeps its bytes, and no recorded plan moves.
