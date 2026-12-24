@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from types import MappingProxyType
 from typing import (
     AbstractSet,
     Any,
@@ -291,6 +292,7 @@ def link_givens(
     *,
     minimum_cell: int,
     histories: AbstractSet[str] = frozenset(),
+    ungiven: Mapping[Tuple[str, str], str] = MappingProxyType({}),
 ) -> None:
     """Draw each column given a column of its linked row, where a grouped-by-link statistic says how.
 
@@ -298,6 +300,7 @@ def link_givens(
     A column that the grouping can be no ``given`` of keeps its draw and the statistic is passed
     over with the reason. *histories* are the tables a history is written for: their natural
     entity is laid out as a key over the entities, which no draw given another column keeps.
+    *ungiven* are the ``(exposeId, column)`` pairs that keep their draw for the reason held there.
     """
     tables = profile.get("tables")
     by_id = {expose.expose_id: expose for expose in exposes if expose.skipped is None}
@@ -334,6 +337,9 @@ def link_givens(
                     tokens = ("tables", expose.expose_id, "columns", name, "statistics", str(index))
                     if name in natural:
                         _passed(plan, tokens, _HISTORY_ENTITY)
+                        continue
+                    if (expose.expose_id, name) in ungiven:
+                        _passed(plan, tokens, ungiven[(expose.expose_id, name)])
                         continue
                     _one(
                         expose,

@@ -312,7 +312,15 @@ or TIMESTAMP column of `emit`. Anything else is `FLX-3403`.
   row finds a version.
 - **Without an entry**, a path into a history's emit may read the entity's carried columns, its key and its
   activation, which are the same on every version. A tracked column, a validity column or a column a rule sets
-  stays `FLX-6106`, and the message names `asOf`.
+  stays `FLX-6106`, and the message names `asOf`, also for a `check` that sets no column: the run draws nothing from
+  it, but `verify` counts it on the written rows and holds the run to its band. So is a `within` entry whose lifetime can differ between the
+  versions of an entity, and a path that goes on through a foreign key of the history that can (a tracked one, or
+  one a `links` condition decides): the run reads the version the key picked, which the written rows do not say, so
+  no reader of them can check it. Accepted without an entry are a lifetime or a key that every version holds, a
+  `derive` over such columns and a `COALESCE(previous.<column>, ...)` on the column itself included, when no other argument reads `previous` and they
+  read such columns or one of them is a column the contract requires, so that the first version's value is kept (a
+  dependency on a derived column only where the contract requires that column, since a NULL there is not covered), a link to a key that no two versions share, and a history of one version for
+  each entity. A recorded plan runs as it was made.
 - **The pick** is unchanged: a child picks a row of the history's emit as any child does, so an entity is picked
   in proportion to its versions, and its foreign key copies the entity's key. Which version a path reads is the
   date's, not the pick's. A `distinct` or `one_to_one` relationship into a history's emit, and a `counts` entry
@@ -501,9 +509,10 @@ every byte. It needs `parent.relationship` and a `lifetimes` entry (ADR 0024 sec
 reaches: its `start` column, and its `end` column when it names one, are the lifetime the history keeps to. Without
 the entry the history is refused at validation with `FLX-3403`, naming `parent.lifetime`; a `parent.lifetime` that is
 not `true` or `false` is refused the same way. When the parent emit declares a history of its own, a lifetime
-column that history does not carry (a validity column, the activation, a tracked or the end column, or one a rule
-sets) can differ between the versions of one parent, so the bound would hold an entity to an arbitrary version: the
-history is refused with `FLX-3403`, naming the emit and the columns. Kernel `0.2.0` only, as every history.
+column that history does not carry (a validity column, the activation, a tracked or the end column, one a rule sets,
+an end that a `duration` draws or a date that a `within` entry sets) can differ between the versions of one parent, so
+the bound would hold an entity to an arbitrary version: the history is refused with `FLX-3403`, naming the emit and
+the columns. A recorded plan runs as it was made. Kernel `0.2.0` only, as every history.
 
 **The lifetime.** For an entity, `P = [ps, pe]` is the lifetime of its parent row, read in the chain's unit as
 ADR 0024 reads a lifetime: a DATE start bounds a TIMESTAMP chain from its midnight, a DATE end up to the last

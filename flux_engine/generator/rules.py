@@ -135,7 +135,7 @@ from flux_engine.expr2.ast import (
     quote_name,
     unparse,
 )
-from flux_engine.expr2.check import PREDICATE, VALUE, Checked, check
+from flux_engine.expr2.check import PREDICATE, VALUE, Checked, Read, check
 from flux_engine.expr2.errors import (
     FLX_6111,
     FLX_6112,
@@ -957,6 +957,26 @@ class RulePlan:
             )
         return frozenset(found)
 
+    def carried_from(self, rule: PlannedRule) -> Optional[FrozenSet[str]]:
+        """The own columns *rule* falls back on, when it is ``COALESCE(previous.<its own column>, ...)``.
+
+        ``None`` for any other text, one that names ``previous`` again included. The columns are those that
+        stand alone as an argument. Every version holds what the first one took, unless that was NULL.
+        """
+        tree = self._checked(rule.text, rule, value=True).parsed.tree
+        if rule.when is not None or not isinstance(tree, Call) or tree.name != "COALESCE":
+            return None
+        first, others = tree.args[0], tree.args[1:]
+        if (
+            not isinstance(first, Path)
+            or (first.root, first.parts) != ("previous", (rule.column,))
+            or any(_names_previous(part) for part in others)
+        ):
+            return None
+        return frozenset(
+            part.name for part in others if isinstance(part, Column) and part.relationship is None
+        )
+
     def link_paths(self) -> FrozenSet[Tuple[Tuple[str, ...], str, str]]:
         """The ``(path, exposeId, column)`` each rule reads through a link, in its text and its condition.
 
@@ -1203,6 +1223,56 @@ class RulePlan:
             for rule in self.rules
             if rule.column is None and rule.form not in (FORM_DERIVE, FORM_DEPENDENCY)
         )
+
+    def other_reads(self) -> Tuple[Tuple[PlannedRule, str, Tuple[str, ...], str], ...]:
+        """What the rules read through a link that :meth:`link_paths` leaves out, in declared order.
+
+        That is what a check that sets no column reads, for which the plan records no path since it
+        draws nothing, and what a window reads on the siblings of a row. Each is the rule, the expose
+        the path starts at, the path and the column: the expose is the emit's own, or the child of a
+        summary.
+        """
+        found: List[Tuple[PlannedRule, str, Tuple[str, ...], str]] = []
+        checks = self.checks()
+        for rule in self.rules:
+            texts: List[Optional[Checked]] = []
+            if rule in checks:
+                texts.extend(self.predicate_of(rule))
+            elif rule.windowed:
+                texts.extend(
+                    self._checked(text, rule, value=True)
+                    for text in _value_texts(rule)
+                    if text is not None
+                )
+            reads = {
+                (*start, read.column)
+                for text in texts
+                if text is not None
+                for read in text.reads
+                if (read.reach != "link" or rule.column is None)
+                and (start := self._from_where(read)) is not None
+            }
+            found.extend((rule, start, path, column) for start, path, column in sorted(reads))
+        return tuple(found)
+
+    def _from_where(self, read: Read) -> Optional[Tuple[str, Tuple[str, ...]]]:
+        """The expose whose row *read* follows a link from, and the path; ``None`` when it follows none.
+
+        In a summary that is a child, or a child's child where one summary is inside another.
+        """
+        here, path = self.expose_id, read.path
+        if read.reach in ("previous", "siblings"):
+            path = path[1:]
+        elif read.reach == "children":
+            exposes = self.model.exposes
+            if path[0] not in exposes:
+                path = path[1:]  # the partition of the window the summary is in
+            while len(path) > 1 and path[0] in exposes:
+                link = exposes[path[0]].links.get(path[1])
+                if link is None or link.target != here:
+                    break
+                here, path = path[0], path[2:]
+        return (here, path) if path else None
 
     def predicate_of(self, rule: PlannedRule) -> Tuple[Checked, Optional[Checked]]:
         """A check's predicate, and the predicate of its ``when``, compiled to evaluate on a row."""
@@ -1875,6 +1945,13 @@ def _reads_previous(*texts: Optional[Checked]) -> bool:
         for checked in texts
         if checked is not None
         for read in checked.reads
+    )
+
+
+def _names_previous(node: Node) -> bool:
+    """Whether *node* holds a path to the entity's previous version."""
+    return (isinstance(node, Path) and node.root == "previous") or any(
+        _names_previous(part) for part in subtrees(node)
     )
 
 

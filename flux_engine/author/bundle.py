@@ -33,12 +33,14 @@ from decimal import ROUND_DOWN, Context, Decimal
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
+from types import MappingProxyType
 from typing import (
     Any,
     Callable,
     Collection,
     Dict,
     FrozenSet,
+    Iterable,
     Iterator,
     List,
     Mapping,
@@ -47,6 +49,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    Union,
 )
 
 import yaml
@@ -3377,6 +3380,7 @@ def _check_histories(
     try:
         _check(files, pinned.document, pinned.profile.references, overlay=overlay)
     except AuthorError as error:
+        _raise_unnamed_versions(error, declared is not None)
         if declared is not None:
             cause = error.__cause__
             code = cause.code.code if isinstance(cause, FluxError) else None
@@ -3391,6 +3395,30 @@ def _check_histories(
                 {emit: projections.carried[emit][0] for emit in projections.emits},
             ) from error
         raise
+
+
+def _raise_unnamed_versions(error: AuthorError, declared: bool) -> None:
+    """Raise what plan refuses because no version is named, when init has an answer to it.
+
+    It leaves out an entry or a draw of its own. A rule is the contract's, which init never leaves
+    out, and no bundle without the history would hold it either: a path crosses no validity window
+    but a history's. So the refusal is final, and says what the contract can name.
+    """
+    from flux_engine.generator.version_reads import UnnamedVersion
+
+    cause = error.__cause__
+    if not isinstance(cause, UnnamedVersion):
+        return
+    if cause.undated:
+        raise _LinkDeclined(dict.fromkeys(cause.undated, _NO_VERSION_DATES_IT)) from error
+    if cause.ungiven:
+        raise _GivenDeclined(dict.fromkeys(cause.ungiven, _NO_VERSION_GIVES_IT)) from error
+    if cause.link is not None and not declared:
+        raise AuthorError(
+            f"{error}. init writes that entry for a many_to_one relationship of a table whose "
+            f"contract names its time column: name a date or timestamp column of {cause.link[0]!r} "
+            "as semantics.defaultAggTimeDimension, or take the rule out of the contract"
+        ) from cause
 
 
 def _date_spans(expose: AuthoredExpose, contract: Mapping[str, Any]) -> Dict[str, DateSpan]:
@@ -4493,6 +4521,42 @@ class _RangesWidened(Exception):
         self.reads: Dict[Tuple[str, str], List[_Note]] = {}
 
 
+#: Why a date is not put within a lifetime, and a column not drawn given another, of a history.
+_NO_VERSION_DATES_IT = (
+    "the parent's lifetime can differ between the versions of one entity, and no asOf entry says "
+    "which version a row reads"
+)
+_NO_VERSION_GIVES_IT = (
+    "the column of the linked row can differ between the versions of one entity, and no draw given "
+    "it says which version a row reads (FLX-3402)"
+)
+#: The codes plan refuses such an entry (``FLX-6106``) and such a draw (``FLX-3402``) with.
+_UNNAMED_VERSION_CODES = ("FLX-6106", "FLX-3402")
+
+
+class _LinkDeclined(Exception):
+    """A child date is not put within a parent's lifetime that differs between the versions of an entity.
+
+    ``reasons`` holds why, per ``(exposeId, relationship, column)`` of the child date. Another
+    relationship may still date the column.
+    """
+
+    def __init__(self, reasons: Mapping[Tuple[str, str, str], str]) -> None:
+        super().__init__("a child date is not within a lifetime that differs between versions")
+        self.reasons = dict(reasons)
+
+
+class _GivenDeclined(Exception):
+    """A column cannot be drawn given a column of its linked row, whose versions differ in it.
+
+    ``reasons`` holds why, per ``(exposeId, column)``, so the bundle is written again without the draw.
+    """
+
+    def __init__(self, reasons: Mapping[Tuple[str, str], str]) -> None:
+        super().__init__("a column is not drawn given a column that differs between versions")
+        self.reasons = dict(reasons)
+
+
 class _WithinDeclined(Exception):
     """A child date's entry cannot be written: no widening makes the plan accept it, or it leaves no property to compare.
 
@@ -4588,6 +4652,10 @@ class _Fallbacks:
     declined: Dict[Tuple[str, str], str]
     undated: Dict[Tuple[str, str], str]
     unrated: Dict[Tuple[str, str], str]
+    #: Why a date is not put within a parent's lifetime, by exposeId, relationship and column.
+    unlinked: Dict[Tuple[str, str, str], str] = field(default_factory=dict)
+    #: Why a column is not drawn given a column of its linked row, by exposeId and column.
+    ungiven: Dict[Tuple[str, str], str] = field(default_factory=dict)
     #: The statistics of the entries that asked for each widened range, by exposeId and column.
     asked_by: Dict[Tuple[str, str], List[_Note]] = field(default_factory=dict)
     #: The (version, period) pairs per entity a plan of the bundle holds, by periodic emit, or
@@ -4639,12 +4707,25 @@ def _author_settled(inputs: AuthorInputs) -> Tuple[AuthoredBundle, _LeftOut]:
     fallbacks = _Fallbacks({}, {}, {}, {})
     last_was_trial = False
     asked: Mapping[Tuple[str, str], Tuple[int, int]] = {}
-    for _ in range(_MOST_WIDENINGS):
+    passes = 0
+    while passes < _MOST_WIDENINGS:
+        passes += 1
         try:
             return _author_counting_pairs(inputs, fallbacks), fallbacks.left_out
         except _WithinDeclined as fewer_dates:
             last_was_trial = True
             _leave_undated(fallbacks, fewer_dates.reasons)
+            fallbacks.pairs.clear()
+        except _LinkDeclined as fewer_links:
+            last_was_trial = True
+            passes = 0  # each such pass leaves one more relationship out, so they end
+            _hold_declined(fallbacks.unlinked, fewer_links)
+            _forget_range(fallbacks, {(emit, column) for emit, _, column in fewer_links.reasons})
+            fallbacks.pairs.clear()
+        except _GivenDeclined as fewer_givens:
+            last_was_trial = True
+            passes = 0
+            _hold_declined(fallbacks.ungiven, fewer_givens)
             fallbacks.pairs.clear()
         except _ExposuresDeclined as fewer:
             last_was_trial = True
@@ -4706,12 +4787,25 @@ def _day_text(milliseconds: int) -> str:
 
 
 def _leave_undated(fallbacks: _Fallbacks, reasons: Mapping[Tuple[str, str], str]) -> None:
-    """Leave each column in *reasons* without its ``within`` date, and drop what was kept for it.
-
-    What was kept is its widened range and the statistics of the entry that asked for that range.
-    """
+    """Leave each column in *reasons* without its ``within`` date, and drop what was kept for it."""
     fallbacks.undated.update(reasons)
-    for key in reasons:
+    _forget_range(fallbacks, reasons)
+
+
+def _hold_declined(held: Dict[Any, str], declined: Union[_LinkDeclined, _GivenDeclined]) -> None:
+    """Hold the reasons of *declined* in *held*, or raise the plan's refusal when each is held already.
+
+    The bundle was then written with what an earlier pass left out, and another pass would write it again.
+    """
+    if declined.reasons.keys() <= held.keys():
+        assert declined.__cause__ is not None, "raised from the refusal it answers"
+        raise declined.__cause__
+    held.update(declined.reasons)
+
+
+def _forget_range(fallbacks: _Fallbacks, dates: Iterable[Tuple[str, str]]) -> None:
+    """Drop the widened range of each of *dates*, and the statistics of the entry that asked for it."""
+    for key in dates:
         fallbacks.widened.pop(key, None)
         fallbacks.asked_by.pop(key, None)
 
@@ -5138,11 +5232,12 @@ def _draw_and_link(
     into_a_history: Optional[Callable[[str, str], Optional[str]]] = None,
     copied: Optional[Mapping[Tuple[str, str], Any]] = None,
     histories: FrozenSet[str] = frozenset(),
+    ungiven: Mapping[Tuple[str, str], str] = MappingProxyType({}),
 ) -> _Spreads:
     """Span the keys of the drawn exposes, lay their relationships out and link their givens.
 
-    *copied* holds the relationships a ``sharedColumns`` copy sets the pick of, and *histories*
-    the tables a history is written for.
+    *copied* holds the relationships a ``sharedColumns`` copy sets the pick of, *histories* the
+    tables a history is written for, and *ungiven* the columns not drawn given a linked row's, with why.
     """
     try:
         _with_edge_rows(reading, keys, drawn)
@@ -5171,6 +5266,7 @@ def _draw_and_link(
                 reading.references,
                 minimum_cell=reading.minimum_cell,
                 histories=histories,
+                ungiven=ungiven,
             )
 
         spread = _spread_relationships(
@@ -5819,7 +5915,7 @@ def _laid_out(
     unwritten: FrozenSet[str] = frozenset()
     passes = 0
     while True:
-        planned = _plan_bundle(inputs, unwritten)
+        planned = _plan_bundle(inputs, unwritten, fallbacks.ungiven)
         passes += 1
         if passes > len(planned.held | unwritten) + 1:
             raise RuntimeError(
@@ -5858,12 +5954,17 @@ def _whole_number_columns(contract: Mapping[str, Any]) -> FrozenSet[Tuple[str, s
     return frozenset(found)
 
 
-def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) -> _Planned:
+def _plan_bundle(
+    inputs: AuthorInputs,
+    unwritten: FrozenSet[str] = frozenset(),
+    ungiven: Mapping[Tuple[str, str], str] = MappingProxyType({}),
+) -> _Planned:
     """Read the contract and the profile of *inputs*, plan each expose and draw what links them.
 
     No counts entry lays out a relationship into a table with a history, so those relationships are
     held back, except those into the tables of *unwritten*, for which no history is written: they
-    are counted as they would be without one.
+    are counted as they would be without one. A column of *ungiven* is not drawn given a column of
+    its linked row, for the reason held there.
     """
     contract_path = Path(inputs.contract_path)
     contract, contract_bytes = _read_contract(contract_path)
@@ -5891,6 +5992,7 @@ def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) 
         lambda emit, name: _into_a_history(keys, held, emit, name),
         picked,
         held,
+        ungiven,
     )
     _copied_keys(drawn, picked, keys)
     authored = _authored_exposes(contract_path, reading, exposes, drawn)
@@ -6322,6 +6424,7 @@ def _dated_columns(
                 **_copied_exposures(_copied_picks(planned.contract)),
             },
             declined_within=fallbacks.undated,
+            declined_links=fallbacks.unlinked,
             declined_rates=fallbacks.unrated,
             given_lifetimes=given,
             given_by=declared_history.name if declared_history is not None else "",
@@ -8192,6 +8295,7 @@ def _check(
     would show, an integer beyond what a row carries, the column rules keep
     out of the bundle (:mod:`flux_engine.author.columns`).
     """
+    from flux_engine.generator.version_reads import UnnamedVersion
     from flux_engine.runtime import resolve_cast
     from flux_engine.seam.parameters import check_profile_citations
     from flux_engine.seam.resolve import load_bundle, resolve_all_emits, strict_coverage_declared
@@ -8206,12 +8310,17 @@ def _check(
         directory = Path(scratch)
         write_scratch_files(directory, files)
         result = _validated(directory)
+        refused: Optional[AuthorError] = None
         if result.exit_code != 0:
             problems = result.artifacts.get("problems") or [result.stderr]
-            raise AuthorError(
+            refused = AuthorError(
                 "the bundle written from these inputs does not validate: "
                 + "; ".join(str(problem) for problem in problems)
             )
+            if result.error_code not in _UNNAMED_VERSION_CODES:
+                raise refused
+            # A path into a history that names no version: the plans below raise the refusal itself,
+            # which names the entries and draws init can leave out (:func:`_raise_unnamed_versions`).
         try:
             loaded = load_bundle(directory)
             for simulation_id in loaded.simulation_ids():
@@ -8244,11 +8353,15 @@ def _check(
                 if register is not None:
                     check_profile_citations(register, profile, where=simulation_id, overlay=overlay)
         except FluxError as error:
+            if refused is not None and not isinstance(error, UnnamedVersion):
+                raise refused from error
             raise AuthorError(
                 f"the bundle written from these inputs would be refused by `fluxsim run`: {error}"
             ) from error
         except (ArithmeticError, ValueError) as error:
             raise AuthorError(_beyond_note(error)) from error
+        if refused is not None:
+            raise refused
 
 
 def _generator_version(emits: Sequence[Any], counted: FrozenSet[Tuple[str, str]]) -> str:
@@ -8406,7 +8519,9 @@ def _relate(planned: Sequence[Tuple[Any, Any]]) -> None:
     """
     from flux_engine.generator.history import HistoryBinding
     from flux_engine.generator.relations import relate_plans
+    from flux_engine.stages.pipeline import asof_links_of
 
+    asof_links = asof_links_of([resolved for resolved, _ in planned])
     contracts: Dict[str, Tuple[Mapping[str, Any], Dict[str, Any]]] = {}
     counts: Dict[str, Dict[str, Dict[str, Any]]] = {}
     histories: Dict[str, Dict[str, Any]] = {}
@@ -8447,4 +8562,5 @@ def _relate(planned: Sequence[Tuple[Any, Any]]) -> None:
                 document,
                 None,
                 histories.get(path),
+                asof_links=asof_links,
             )

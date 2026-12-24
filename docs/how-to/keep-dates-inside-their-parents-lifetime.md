@@ -518,6 +518,7 @@ The plan lists `trial_ends` apart from the written columns, and the rows hold on
 - `FLX-3105`: a `lifetimes`, `within` or `rates` key, or an `exposure`, under kernel 0.1.0 or on a run without `spec.timeBounds`, a `rates` entry on a column that no fact sets, an `hourOfWeek` on a date column, or an `exposure` on a chain of relationships.
 - `FLX-6204`: an enforced entry that the declared ranges can leave without a day, or two entries on one chain, one of whose targets can make the other unmeetable.
 - `FLX-6203`: a `lifetimes` or `within` entry on a column that a history sets, which would be a second source for one value.
+- `FLX-6106`: an entry over a link into a table with a history whose lifetime can differ between the versions of one entity, with no `asOf` entry for the link. [Give an entity a history](./give-an-entity-a-history.md) shows the entry.
 - `FLX-6208`: a dwell family whose `given` column is the end or depends on it.
 
 [ADR 0024](../adr/0024-dates-follow-their-parent-rows-lifetime.md) and [ADR 0025](../adr/0025-dates-follow-seasonal-rates-dwell-times-and-exposure.md) give the rules each draw follows, and the dates paragraphs of the [seam and fidelity spec](../spec/SEAM-FIDELITY-SPEC.md) give the keys.

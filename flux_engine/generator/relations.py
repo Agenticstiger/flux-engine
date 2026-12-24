@@ -86,6 +86,7 @@ from types import MappingProxyType
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     FrozenSet,
     Iterable,
@@ -3067,6 +3068,7 @@ def relate_plans(
     contract: Optional[Mapping[str, Any]] = None,
     namespace: Optional[Mapping[str, Any]] = None,
     histories: Optional[Mapping[str, HistoryBinding]] = None,
+    asof_links: Optional[Collection[Tuple[str, str]]] = frozenset(),
 ) -> Dict[str, "_rows.GeneratorPlan"]:
     """The plans of one contract's generator-driven exposes, with their relations.
 
@@ -3115,6 +3117,11 @@ def relate_plans(
 
     An ``associations`` entry of *namespace* pairs both relationships of its emit on the counted
     layout (ADR 0039, :func:`_paired_shapes` says what it refuses).
+
+    *asof_links* is the ``(exposeId, relationship)`` of each ``asOf`` entry, for the refusal of a
+    path that does not say which version of a history it reads
+    (:func:`~flux_engine.generator.version_reads.refuse_unnamed_versions`). ``None`` is a recorded
+    plan, which runs as it was made.
     """
     declared = _declared_relationships(keys)
     bridges = bridges or {}
@@ -3153,6 +3160,12 @@ def relate_plans(
     related = _with_drivers(plans, _Resolver(shapes))
     _check_asof_reads(related, keys)
     linked = _link_givens(related, keys)
+    if histories and asof_links is not None:
+        from flux_engine.generator.version_reads import (
+            refuse_unnamed_versions,
+        )  # it reads this module
+
+        refuse_unnamed_versions(linked, keys, asof_links)
     _check_foreign_rules(linked, keys)
     return _attach_sums(_attach_reads(linked, keys))
 
@@ -3367,6 +3380,28 @@ def readable_without_asof(plan: "_rows.GeneratorPlan", keys: ContractKeys) -> Fr
     if entry.end is not None and entry.end.column is not None:
         held.discard(entry.end.column)
     return frozenset(held)
+
+
+def names_one_version(
+    link: Relationship, target: "_rows.GeneratorPlan", keys: ContractKeys
+) -> bool:
+    """Whether *link* reaches the history's emit *target* by a key that one version alone holds.
+
+    That is a column laid out as a key over the version rows, such as the primary key, or the natural
+    entity with the validity start. The layout decides, and not what the contract calls ``unique``: the
+    entity's key, a carried foreign key and a validity column repeat from version to version all the same.
+    """
+    drivers = {} if target.relations is None else dict(target.relations.drivers)
+    reached = set(link.to_columns)
+    if any(isinstance(drivers.get(name), (KeyGrid, *_TEXT_KEYS)) for name in reached):
+        return True
+    starts = {
+        name
+        for name, driver in drivers.items()
+        if isinstance(driver, ChainColumn) and driver.role == "start"
+    }
+    natural = {e.column for e in keys.expose(link.target).entities if e.kind == "natural"}
+    return bool(natural and starts) and natural | starts <= reached
 
 
 def _hop_source(expose_id: str, path: Sequence[str], keys: ContractKeys) -> str:

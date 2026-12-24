@@ -82,7 +82,9 @@ the parent's final value (ADR 0022 section 3), under the weight tables SEAM-FIDE
 defines (`levelWeightsGiven`, `binWeightsGiven`). The relationship must reach a row on every row (no
 `nullFraction`, no condition), and the parent column must be a categorical drawn from its own levels with
 no `nullFraction`, or a column of a reference expose, whose levels are its distinct values. A parent column
-that a rule sets is refused (`FLX-3402`). The cell is drawn on its own path at the index it always takes,
+that a rule sets is refused (`FLX-3402`), and so is a column of a history that can differ between the versions of
+one entity: the draw reads the version the key picked, whatever an `asOf` entry says, and the written rows do not
+say which one that was. The cell is drawn on its own path at the index it always takes,
 so no seed-tree path is added.
 
 ### 4. Parents picked by a weight column

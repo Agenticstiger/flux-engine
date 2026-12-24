@@ -107,3 +107,13 @@ def test_a_bundle_without_such_a_relationship_is_what_init_wrote_before(tmp_path
     assert ASOF_KEY not in _namespace(tmp_path)
     text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
     assert "asOf" not in text and yaml.safe_load(text)
+
+
+def test_the_entry_dates_a_check_of_the_contract_over_the_link(tmp_path: Path) -> None:
+    """Without the entry the plan refuses such a check, and ``init`` with it."""
+    contract = yaml.safe_load(contract_with_invoice())
+    (invoice,) = [expose for expose in contract["exposes"] if expose["exposeId"] == "invoice"]
+    invoice["contract"]["invariants"] = [{"id": "stated", "check": "plan.tier <> 'none'"}]
+    written(tmp_path, profile_with_invoice(), yaml.safe_dump(contract, sort_keys=False))
+    assert _namespace(tmp_path)[ASOF_KEY] == [ENTRY]
+    assert "history" in _namespace(tmp_path)

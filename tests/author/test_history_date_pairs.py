@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 import yaml
 
+from flux_engine.author import bundle as author
 from flux_engine.cli._init import run_init
 from flux_engine.core.kernels import KERNEL_V2
 from flux_engine.stages.plan import plan
@@ -473,6 +474,140 @@ def test_a_relationship_date_pair_on_dates_the_history_leaves_alone_is_still_a_w
         ("tier_version", "member", "renewed_on")
     ]
     assert _reasons(tmp_path, "/relationships/0/dates/0") == []
+    _planned(tmp_path)
+
+
+#: The passes after which a test takes ``init`` to be going round for ever.
+MOST_PASSES = 20
+
+
+def count_passes(monkeypatch: pytest.MonkeyPatch) -> List[None]:
+    """One entry for each time ``init`` writes the bundle afresh; more than :data:`MOST_PASSES` fail the test."""
+    once, passes = author._author_counting_pairs, []  # type: ignore[var-annotated]
+
+    def counted(*args: Any) -> Any:
+        passes.append(None)
+        if len(passes) > MOST_PASSES:
+            pytest.fail("init writes the same bundle again and again")
+        return once(*args)
+
+    monkeypatch.setattr(author, "_author_counting_pairs", counted)
+    return passes
+
+
+#: ``LINKED`` with each visit naming the pass, which has several versions, and no one version of it.
+BY_PASS = LINKED.replace(
+    "version_id, type: INT, required: true }\n        - { name: visited_on",
+    "pass_id, type: INT, required: true }\n        - { name: visited_on",
+).replace(
+    "fromColumns: [version_id]\n          toColumns: [version_id]",
+    "fromColumns: [pass_id]\n          toColumns: [pass_id]",
+)
+
+
+def _by_pass(*pairs: Dict[str, Any]) -> Dict[str, Any]:
+    """The profile of ``BY_PASS``: a visit follows the day its pass was enrolled, and the versions have *pairs*."""
+    link = _link_pair("enrolled_on", "visited_on", AFTER)
+    found = _linked_profile(("visit", "tier_version", "pass_id", link))
+    visit = found["tables"]["visit"]["columns"]
+    visit["pass_id"] = visit.pop("version_id")
+    if pairs:
+        found["tables"]["tier_version"]["datePairs"] = list(pairs)
+    return found
+
+
+def test_a_visit_is_not_dated_by_a_lifetime_that_differs_between_the_versions(
+    tmp_path: Path,
+) -> None:
+    """The pair of the two dates makes the renewal a duration, drawn for each version by itself."""
+    result = _init(tmp_path, _by_pass(_pair("enrolled_on", "renewed_on", HOLDS)), BY_PASS)
+    assert result.exit_code == 0, result.stderr
+    block = _block(tmp_path)
+    assert [entry["emit"] for entry in block["history"]] == ["tier_version"]
+    assert [entry["end"] for entry in block["lifetimes"]] == ["renewed_on"]
+    assert "within" not in block and "asOf" not in block
+    reasons = _reasons(tmp_path, "/relationships/0/dates/0")
+    assert reasons and all("no asOf entry says which version" in reason for reason in reasons)
+    _planned(tmp_path)
+
+
+def test_a_date_written_after_it_was_left_out_ends_in_the_plans_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the leaving-out switched off, the second refusal is the first one again, and ``init`` stops there.
+
+    The range of the date is widened before each of the two, which takes a pass of its own.
+    """
+    declare = author.declare_dates
+
+    def written_all_the_same(*args: Any, **options: Any) -> Any:
+        return declare(*args, **{**options, "declined_links": None})
+
+    monkeypatch.setattr(author, "declare_dates", written_all_the_same)
+    passes = count_passes(monkeypatch)
+    result = _init(tmp_path, _by_pass(_pair("enrolled_on", "renewed_on", HOLDS)), BY_PASS)
+    assert result.exit_code == 1 and len(passes) == 4
+    assert "FLX-6106" in result.stderr and "'visited_on' follows tier" in result.stderr
+    assert not (tmp_path / "bundle").exists()
+
+
+def test_a_check_of_a_version_with_no_time_column_ends_in_what_the_contract_can_name(
+    tmp_path: Path,
+) -> None:
+    """``init`` leaves no rule of the contract out, and a bundle without the history would not hold it."""
+    contract = yaml.safe_load(BY_PASS)
+    (visit,) = [expose for expose in contract["exposes"] if expose["exposeId"] == "visit"]
+    visit["contract"]["invariants"] = [{"id": "stated", "check": "tier.tier <> 'none'"}]
+    result = _init(tmp_path, _by_pass(), yaml.safe_dump(contract, sort_keys=False))
+    assert result.exit_code == 1
+    assert "FLX-6106" in result.stderr and "rule 'stated' of 'visit'" in result.stderr
+    assert "asOf for visit.tier" in result.stderr
+    assert "column of 'visit' as semantics.defaultAggTimeDimension" in result.stderr
+    assert not (tmp_path / "bundle").exists()
+
+
+def test_a_visit_not_dated_by_its_pass_is_dated_by_its_member(tmp_path: Path) -> None:
+    """Both pairs date the visit. The pass is left out, and the member, who has no versions, is not."""
+    link = (
+        "        - name: member\n"
+        "          to: gym_member\n"
+        "          fromColumns: [member_id]\n"
+        "          toColumns: [member_id]\n"
+        "          cardinality: many_to_one\n"
+    )
+    contract = (
+        BY_PASS.replace(
+            "        - { name: visited_on,",
+            "        - { name: member_id, type: INT, required: true }\n        - { name: visited_on,",
+        )
+        + link
+    )
+    profile = _by_pass(_pair("enrolled_on", "renewed_on", HOLDS))
+    columns = profile["tables"]["visit"]["columns"]
+    columns["member_id"] = {"domain": "number", "metrics": _metrics("1", "1000", 3000)}
+    joined = _link_pair("joined_on", "visited_on", AFTER)
+    (member,) = _linked_profile(("visit", "gym_member", "member_id", joined))["relationships"]
+    profile["relationships"].append(member)
+    result = _init(tmp_path, profile, contract)
+    assert result.exit_code == 0, result.stderr
+    block = _block(tmp_path)
+    assert [entry["emit"] for entry in block["history"]] == ["tier_version"]
+    assert [(entry["relationship"], entry["date"]) for entry in block["within"]] == [
+        ("member", "visited_on")
+    ]
+    assert _reasons(tmp_path, "/relationships/0/dates/0")
+    assert not _reasons(tmp_path, "/relationships/1/dates/0")
+    _planned(tmp_path)
+
+
+def test_a_visit_is_dated_by_a_start_that_every_version_holds(tmp_path: Path) -> None:
+    result = _init(tmp_path, _by_pass(), BY_PASS)
+    assert result.exit_code == 0, result.stderr
+    block = _block(tmp_path)
+    assert [entry["emit"] for entry in block["history"]] == ["tier_version"]
+    assert [(entry["relationship"], entry["date"]) for entry in block["within"]] == [
+        ("tier", "visited_on")
+    ]
     _planned(tmp_path)
 
 

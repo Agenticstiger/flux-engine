@@ -574,12 +574,14 @@ class _Declarer:
         window_start: Optional[int] = None,
         declined_exposures: Optional[Mapping[Tuple[str, str], str]] = None,
         declined_within: Optional[Mapping[Tuple[str, str], str]] = None,
+        declined_links: Optional[Mapping[Tuple[str, str, str], str]] = None,
         declined_rates: Optional[Mapping[Tuple[str, str], str]] = None,
     ) -> None:
         self.profile = profile
         self.declined_rates = declined_rates or {}
         self.declined_exposures = declined_exposures or {}
         self.declined_within = declined_within or {}
+        self.declined_links = declined_links or {}
         self.exposes = exposes
         self.keys = keys
         self.window_end = window_end
@@ -2078,6 +2080,8 @@ class _Declarer:
             return None
         child_life = self.lifetimes.get(child_table)
         reason = self._child_refusal(child_table, pair.second, child_life)
+        if reason is None:
+            reason = self.declined_links.get((child_table, relationship.name, pair.second))
         if reason is not None:
             self.reject(pair, reason)
             return None
@@ -2360,6 +2364,7 @@ def declare_dates(
     window_start: Optional[int] = None,
     declined_exposures: Optional[Mapping[Tuple[str, str], str]] = None,
     declined_within: Optional[Mapping[Tuple[str, str], str]] = None,
+    declined_links: Optional[Mapping[Tuple[str, str, str], str]] = None,
     declined_rates: Optional[Mapping[Tuple[str, str], str]] = None,
     given_lifetimes: Sequence[Mapping[str, Any]] = (),
     given_by: str = "",
@@ -2372,7 +2377,8 @@ def declare_dates(
     write is left to the ledger's reason for the table. An exposure of *declined_exposures* (per
     ``(emit, relationship)``, with its reason) is not declared and is listed as unused with that
     reason. A date of *declined_within* (per ``(emit, column)``, with its reason) is not dated by a
-    ``within`` entry, and the pairs that would date it are listed as unused with that reason. A
+    ``within`` entry, and the pairs that would date it are listed as unused with that reason. One of
+    *declined_links* (per ``(emit, relationship, column)``) is not dated over that relationship. A
     column of *declined_rates* (per ``(emit, column)``, with its reason) has no ``rates`` entry, and
     each calendar histogram the profile publishes for it is listed as unused with that reason, so
     its calendar line is printed and does not gate. A ``rates`` entry counts the levels the
@@ -2391,6 +2397,7 @@ def declare_dates(
         window_start=window_start,
         declined_exposures=declined_exposures,
         declined_within=declined_within,
+        declined_links=declined_links,
         declined_rates=declined_rates,
     )
     if given_lifetimes:

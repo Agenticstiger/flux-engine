@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Tuple
 
 from flux_engine.generator.history import HistoryBinding
 from flux_engine.generator.relations import relate_plans, related_columns
@@ -30,11 +30,13 @@ def plans_of(
     counter_based: bool = True,
     counts: Optional[Mapping[str, Mapping[str, CountsEntry]]] = None,
     rules_for: Optional[Callable[[str], Mapping[str, Any]]] = None,
+    asof_links: Optional[Collection[Tuple[str, str]]] = frozenset(),
 ) -> Dict[str, GeneratorPlan]:
     """The related plans of ``document``'s exposes; ``declared`` has each one's columns and rows.
 
     ``emit`` is the versioned expose: its ``sub_id`` is a related column too. ``rules_for`` names
-    the arguments of one expose's ``plan_rules`` beyond the usual ones.
+    the arguments of one expose's ``plan_rules`` beyond the usual ones,
+    and ``asof_links`` is :func:`relate_plans`' own.
     """
     keys = compile_keys(document)
     assert keys is not None
@@ -74,7 +76,9 @@ def plans_of(
             ),
             generator_version=GENERATOR_VERSION_2,
         )
-    return relate_plans(plans, keys, None, None, counts, document, None, dict(bindings))
+    return relate_plans(
+        plans, keys, None, None, counts, document, None, dict(bindings), asof_links=asof_links
+    )
 
 
 def by_entity(data: List[Dict[str, Any]]) -> Dict[Any, List[Dict[str, Any]]]:

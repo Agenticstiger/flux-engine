@@ -817,21 +817,21 @@ requires one, as it does of every column (`FLX-3402`).
   rule id (`<relationship>.<column>` for `sharedColumns`, the attribute for `sharedAttribute`). It covers the rows whose
   link, or whole path, reaches a row, so a row with no link, which holds NULL or its sentinel, is not the copy's to
   decide, and a covered row holds when the column `IS NOT DISTINCT FROM` the source. Where the path crosses a link with
-  an `asOf` entry (ADR 0017 section 8), the copy covers the rows that reach no version too, unless a sentinel does, and
-  they hold when the column is NULL. A copy the run made is enforced: one violating row fails the run. A copy the run
-  did not make is reported with `enforced: false` and fails nothing: a member that is a key or a foreign key, and a
-  `sharedColumns` entry through a relationship of the expose to itself. A Simulation that does not declare `copies:
-  true` has no copy line at all, scored or reported, under either kernel. What the run made is read from its recorded
-  plan, not from the bundle. When the run does not emit the parent expose, `verify` names the copy in its notes as one
-  that cannot be checked and fails nothing.
+  an `asOf` entry (ADR 0017 section 8), the copy also covers the rows that reach none, for a NULL key as for a date with
+  no version, unless a sentinel does, and they hold when the column is NULL. A copy the run made is enforced: one
+  violating row fails the run. A copy the run did not make is reported with `enforced: false` and fails nothing: a
+  member that is a key or a foreign key, and a `sharedColumns` entry through a relationship of the expose to itself. A
+  Simulation that does not declare `copies: true` has no copy line at all, scored or reported, under either kernel. What
+  the run made is read from its recorded plan, not from the bundle. When the run does not emit the parent expose,
+  `verify` names the copy in its notes as one that cannot be checked and fails nothing.
 - `fluxsim verify` reports each conditional link and each sentinel as a line of the `rules` of its emit as well, of
-  form `check` and origin `bundle`. A conditional link is `link:<relationship>`: it covers the rows whose link reaches a
-  row, and a covered row holds when the link's condition is TRUE on it. A sentinel is
-  `sentinel:<relationship>.<column>`: it covers the rows whose path reaches no row and that no earlier `derive` of the
-  column covers, and a covered row holds when the column is the sentinel. Both are enforced when the run generated them,
-  so one violating row fails the run. A copy a sentinel covers is scored on the rows whose path reaches a row. That is a
-  copy of the expose, or a `derive` with no `when` whose whole text is the path; any other `derive` that reads the link
-  is scored on every row it covers.
+  form `check` and origin `bundle`. A conditional link is `link:<relationship>`: it covers the rows whose key names a
+  row of the target, whether or not a version of it is valid on the date of an `asOf` entry, and a covered row holds
+  when the link's condition is TRUE on it. A sentinel is `sentinel:<relationship>.<column>`: it covers the rows whose
+  path reaches no row and that no earlier `derive` of the column covers, and a covered row holds when the column is the
+  sentinel. Both are enforced when the run generated them, so one violating row fails the run. A copy a sentinel covers
+  is scored on the rows whose path reaches a row. That is a copy of the expose, or a `derive` with no `when` whose whole
+  text is the path; any other `derive` that reads the link is scored on every row it covers.
 - A bridge is the line `bridge:<a>,<b>`, of form `check` and origin `bundle`: it covers every row, and a row holds
   when its pair of parent keys, the `fromColumns` of `a` then of `b`, occurs once among the emit's rows. It is enforced
   when the run generated it.
