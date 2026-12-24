@@ -29,6 +29,7 @@ The rules run from the most the profile says to the least. Each row is one rule,
 | an `enum(...)` type | `support: declared`, with `maxCardinality` its number of levels | contract |
 | a key, in its `semantics` | no key of its own: the engine reads keys from the contract | no number |
 | a `derive` in the contract's `invariants`, with no `when` | no draw, and a `range` from the rule's exact bounds over the columns it reads (or its published histogram's edges when they hold them), with its published statistics scored through the rule | contract, or profile for the edges |
+| such a `derive` whose `percent` band lets some rows violate it, over a number whose bounds `init` cannot work out (a copy of a parent's column), a text with no listed levels or a `BOOL` | the column's own bins or levels, which only the rows that violate the rule are drawn from; no range and no property. A text or `enum` with listed levels keeps its `support` for them, and a date is drawn over the run's window | profile, or assumption |
 | a `range` rule in the contract's `validationRules` (`between A and B`, or `>=`, `>`, `<=`, `<`) | the bound on the bins, levels and tails of a drawn number column; a column with nothing published draws evenly over it | contract |
 | a `dependency` in the contract | the column keeps its draw and gets no `mean` property, since the run draws it once per value of the columns it follows | contract |
 | nothing, or a withheld value | an assumption, stated with its reason | assumption |

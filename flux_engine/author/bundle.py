@@ -97,6 +97,7 @@ from flux_engine.author.columns import (
     MOST_PLACES,
     ColumnContext,
     ColumnPlan,
+    NothingToViolateWith,
     PerEntity,
     PropertyPlan,
     UnspellableOneValue,
@@ -146,6 +147,7 @@ from flux_engine.author.derived import (
     contract_derives,
     contract_guarded,
     contract_pick_copies,
+    contract_violated,
     numeric,
 )
 from flux_engine.author.derived_dates import (
@@ -331,6 +333,10 @@ class AuthoredExpose:
     kinds: Dict[str, LogicalKind] = field(default_factory=dict)
     #: The columns a contract ``derive`` sets: column -> (invariant index, expr text).
     derives: Dict[str, Tuple[int, str]] = field(default_factory=dict)
+    #: The columns of ``derives`` whose rule has a band a run meets with some violating rows.
+    violated: Set[str] = field(default_factory=set)
+    #: Why no bundle can hold the expose: each such column with nothing its violating rows could be drawn from.
+    undrawn: List[str] = field(default_factory=list)
     #: The columns a ``sharedColumns`` or ``sharedAttribute`` copies (kernel 0.2.0): column ->
     #: (the declaration's place in the contract, what the bundle says of it, its reason).
     copies: Dict[str, Tuple[Tuple[str, ...], str, str]] = field(default_factory=dict)
@@ -887,6 +893,7 @@ def _settle_expose(
         for name, rule in contract_derives(expose).items()
         if any(plan.name == name for plan in authored.columns)
     }
+    authored.violated = contract_violated(expose)
     authored.copies = {
         name: copied
         for name, copied in copies.items()
@@ -1032,7 +1039,12 @@ def _determine(authored: AuthoredExpose) -> None:
     for name in sorted(determined):
         index = derives[name][0]
         tokens = ("exposes", str(expose_index), "contract", "invariants", str(index), "expr")
-        determine_column(contexts[name], plans[name], tokens, found.get(name))
+        violated = name in authored.violated
+        try:
+            determine_column(contexts[name], plans[name], tokens, found.get(name), violated)
+        except NothingToViolateWith as error:
+            authored.undrawn.append(f"{printable(authored.expose_id)}: {error}")
+            determine_column(contexts[name], plans[name], tokens, found.get(name))
     for name in sorted(authored.copies):
         _, how, reason = authored.copies[name]
         copy_column(contexts[name], plans[name], how=how, reason=reason)
@@ -5447,6 +5459,9 @@ def _authored_exposes(
             except (ArithmeticError, ValueError) as error:
                 expose.skipped = _beyond_note(error)
     authored = [expose for expose in exposes if expose.skipped is None]
+    undrawn = [why for expose in authored for why in expose.undrawn]
+    if undrawn:  # known only now: a table left out for another reason needs no draw
+        raise AuthorError("; ".join(undrawn))
     if not authored:
         reasons = "; ".join(
             f"{printable(expose.expose_id)}: {expose.skipped}" for expose in exposes

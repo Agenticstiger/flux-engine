@@ -367,3 +367,18 @@ that decided something were not listed as read.
   property stays, so the histogram is read for the property. The declared bytes do not change.
 
 The unused list and the ledger's states change; no declared value does.
+
+## Amendment of 2026-12-23: a rule's column keeps its draw for the rows that violate the rule
+
+Section 6 takes the draw off a column that a contract `derive` sets, since the rule gives every row its value. A rule whose
+`percent` band lets some rows violate it does not: a run meets the band at a target inside it, and draws the violating
+rows from the column's own declared statistics (EXPR-SPEC-2 section 7). A range from the rule's exact bounds is such a
+statistic, and so is a `support` that lists the column's levels, which section 6 leaves declared; a date with nothing declared is
+drawn over the run's window. A number whose bounds `init` cannot work out, such as a copy of a parent's column, a text with
+no listed levels and a `BOOL` were left nothing, and the engine refused the bundle (`FLX-6205`).
+
+Such a column now keeps its own bins or levels, published or assumed as for any other column, and the summary of `init` says
+that they are for the violating rows alone. It declares no range and no property, because the other rows take the rule's values, which
+the column's own statistics do not bound. A column with neither bins nor levels, such as an identifier, ends `init`, where its
+table is written, with a message that names the column and what the profile lacks: a target lies strictly inside the band, so a run cannot be told to
+violate the rule on no row.
