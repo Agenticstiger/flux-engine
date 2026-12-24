@@ -3386,6 +3386,13 @@ _DETERMINED_PAST_RANGE = (
     "A rule of the contract sets the column, and the values it gives can pass the range the "
     "contract declares for the column: the rule's values are not clipped to it."
 )
+#: What a rule's column keeps of its own draw for the rows that violate the rule.
+_VIOLATION_KEYS = ("bins", "binWeights", "levels")
+_DETERMINED_VIOLATED = (
+    "A rule of the contract sets the column, and its band lets some rows violate it. Those rows take "
+    "a value of the column's own draw, which is kept for them alone; the others take the rule's, so "
+    "no range or property holds the column."
+)
 _DETERMINED_UNBOUNDED = (
     "A rule of the contract sets the column, so it is not drawn, and its range cannot be "
     "bounded from the rule: no property reads it."
@@ -3417,11 +3424,34 @@ def _window_noise_reads(ctx: ColumnContext, plan: ColumnPlan) -> List[Tuple[Tupl
     return [(tokens, "its noise sets the one bin the column is drawn over the run's window")]
 
 
+class NothingToViolateWith(ValueError):
+    """A rule's column has no draw for the rows its band lets violate the rule."""
+
+
+def _violation_draw(plan: ColumnPlan) -> Dict[str, Any]:
+    """The bins or levels *plan* keeps for the rows that violate the rule that sets the column.
+
+    Empty when the column lists its levels in a ``support``, which stays declared under a rule and which
+    the engine draws from. :class:`NothingToViolateWith` when it has none of the three.
+    """
+    if "support" in plan.declaration:
+        return {}
+    kept = {key: plan.declaration[key] for key in _VIOLATION_KEYS if key in plan.declaration}
+    if not kept:
+        raise NothingToViolateWith(
+            f"a rule of the contract sets column {printable(plan.name)} and its band lets some rows "
+            "violate it, but the profile publishes no histogram and no levels those rows could be "
+            "drawn from. Publish one of them, or let no row violate the rule"
+        )
+    return kept
+
+
 def determine_column(
     ctx: ColumnContext,
     plan: ColumnPlan,
     rule_tokens: Tuple[str, ...],
     interval: Optional[Tuple[Fraction, Fraction]],
+    violated: bool = False,
 ) -> None:
     """Make *plan* the column a contract rule at *rule_tokens* sets (ADR 0014 section 6).
 
@@ -3430,18 +3460,38 @@ def determine_column(
     values always lie in: the edges of its published histogram when they hold
     the bounds, else the bounds moved out to the column's grid. Its own
     statistics then become properties, so ``verify`` checks them through the rule.
+
+    A run draws the rows that violate the rule from what the column declares (EXPR-SPEC-2 section 7).
+    So with *violated*, a rule whose band asks for such rows, a column left with nothing to draw from
+    keeps its own bins or levels (:func:`_violation_draw`).
     """
     kind = ctx.column.logical_type.kind
+    bounded = interval is not None and kind in (LogicalKind.INT, LogicalKind.DECIMAL)
+    # A date with nothing declared is drawn over the run's window, so it keeps nothing.
+    drawn = violated and not bounded and kind not in (LogicalKind.DATE, LogicalKind.TIMESTAMP)
+    kept = _violation_draw(plan) if drawn else {}
     for key in _DRAW_KEYS:
         plan.declaration.pop(key, None)
-    plan.labels = [label for label in plan.labels if label.tokens[:1] in (("maxCardinality",),)]
+    plan.declaration.update(kept)
+    named = {"maxCardinality", *kept}
+    plan.labels = [label for label in plan.labels if label.tokens and label.tokens[0] in named]
     plan.properties = []
-    plan.reads, plan.passed = _window_noise_reads(ctx, plan), []
-    plan.assumptions, plan.choices, plan.weight_notes = [], [], []
-    plan.placeholder = plan.key_span = plan.key_checked = plan.key_mean = False
+    if not kept:
+        plan.reads, plan.passed = _window_noise_reads(ctx, plan), []
+        plan.assumptions, plan.choices, plan.weight_notes = [], [], []
+        plan.placeholder = False
+    plan.key_span = plan.key_checked = plan.key_mean = False
     plan.key_notes = []
     plan.published_range = plan.time_span = None
     plan.fixed = "set by a rule of the contract"
+    if kept:
+        # A table with no other property takes a mean one from a column with bins (:func:`assumed_check`):
+        # these bins are the violating rows' alone, so the published mean is nothing to hold the column to.
+        plan.mean_published = False
+        plan.how = f"set by a rule of the contract; the rows that violate it: {plan.how}"
+        plan.assumptions.append(_DETERMINED_VIOLATED)
+        plan.choices.append(_DETERMINED_VIOLATED)
+        return
     plan.how = "set by a rule of the contract, not drawn"
     if ctx.column.required and _published(ctx.entry, "count") == ctx.rows:
         _read(ctx, plan, "count", "checked: a required column holds a value per row")

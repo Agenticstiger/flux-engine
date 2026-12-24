@@ -29,6 +29,7 @@ The rules run from the most the profile says to the least. Each row is one rule,
 | an `enum(...)` type | `support: declared`, with `maxCardinality` its number of levels | contract |
 | a key, in its `semantics` | no key of its own: the engine reads keys from the contract | no number |
 | a `derive` in the contract's `invariants`, with no `when` | no draw, and a `range` from the rule's exact bounds over the columns it reads (or its published histogram's edges when they hold them), with its published statistics scored through the rule | contract, or profile for the edges |
+| such a `derive` whose `percent` band lets some rows violate it, over a number whose bounds `init` cannot work out (a copy of a parent's column), a text with no listed levels or a `BOOL` | the column's own bins or levels, which only the rows that violate the rule are drawn from; no range and no property. A text or `enum` with listed levels keeps its `support` for them, and a date is drawn over the run's window | profile, or assumption |
 | a `range` rule in the contract's `validationRules` (`between A and B`, or `>=`, `>`, `<=`, `<`) | the bound on the bins, levels and tails of a drawn number column; a column with nothing published draws evenly over it | contract |
 | a `dependency` in the contract | the column keeps its draw and gets no `mean` property, since the run draws it once per value of the columns it follows | contract |
 | nothing, or a withheld value | an assumption, stated with its reason | assumption |
@@ -121,6 +122,12 @@ These rules shape the assumptions:
   ([what to do then](../how-to/score-a-run-against-a-profile.md#a-histogram-over-joined-rows-is-outside)). A committed slice cannot
   answer a block that declares `relationships` (`FLX-5039`): to check such a bundle against a slice, take the entry out first, with the lines of the
   `parameters` register that point into it, and lower the position in the lines that point into a later entry.
+- A joined-row histogram draws a column only where the engine can draw it there. When the plan refuses the bundle and
+  accepts it without such draws, `init` brings them back in the profile's order and keeps each one the plan accepts. The
+  others are listed as unused with the plan's reason, and the column keeps its own draw. This comes before a projection, a history or a
+  date within its parent's lifetime is left out, and before a `--history` file or a `--window` is refused.
+  For a history of more than 2,000 entities and tables of more than 1,000,000 rows together, `init` cannot check a draw on a table of
+  periods, events or snapshots in every case: run `fluxsim plan` on the bundle.
 - A table whose profile publishes `kendallTau/1` gets one `fidelity.copula`. The same holds for `spearmanRho/1` when no Kendall value is published for
   any pair. The copula covers the number and timestamp columns that `init` draws from bins and
   weights, with no `given` and no `allocation`. It leaves out any column that a clique, rule, key, relationship, history or date

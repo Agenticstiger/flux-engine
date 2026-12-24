@@ -67,6 +67,7 @@ __all__ = [
     "contract_aggregates",
     "contract_derives",
     "contract_guarded",
+    "contract_violated",
     "numeric",
 ]
 
@@ -99,6 +100,26 @@ def contract_derives(expose: Mapping[str, Any]) -> Dict[str, Tuple[int, str]]:
         if isinstance(column, str) and isinstance(text, str):
             derives.setdefault(column, (index, text))
     return derives
+
+
+def contract_violated(expose: Mapping[str, Any]) -> Set[str]:
+    """The columns of :func:`contract_derives` whose rule a run violates on some rows.
+
+    A ``percent`` band of positive width is met at a target strictly inside it (EXPR-SPEC-2
+    section 7), so a run holds violating rows whatever the target. A band that does not read is the
+    plan's to refuse.
+    """
+    from flux_engine.generator.rules import Band
+
+    found: Set[str] = set()
+    for column, (index, _) in contract_derives(expose).items():
+        try:
+            band = Band.read(expose["contract"]["invariants"][index], "invariant")
+        except ValueError:
+            continue
+        if band is not None and band.needs_a_target():
+            found.add(column)
+    return found
 
 
 def _derived_columns(
