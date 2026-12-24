@@ -351,8 +351,9 @@ extensions:
 **A statistic across two tables.** A profile of format 1-8-0 can also publish statistics over the
 *joined rows* of a relationship, the child rows that find their parent row: how many of them hold a
 contract rule, and a histogram of a child column less, or over, a parent column. `fluid profile` does not
-write them yet; a profiler built on `flux-stats` can. Declare the ones to check in the child's `fidelity`
-block, each with a tolerance:
+write them yet; a profiler built on `flux-stats` can. `fluxsim init` declares the ones it writes a rule's
+settings from, and prints each one it leaves out with the reason ([a histogram can fail](#a-histogram-over-joined-rows-is-outside)). Declare any other to check in the child's
+`fidelity` block, each with a tolerance:
 
 ```yaml
           relationships:
@@ -456,6 +457,26 @@ more: fluxsim explain FLX-3110  ...
 
 Either the profile changed after it was pinned, or it is another profile. Pin the new
 digest only once you know the change is meant.
+
+### A histogram over joined rows is outside
+
+```text
+property relationship:plot:expression:0 (relationship plot, difference of weight_kg and yield_kg): outside the declared margin
+```
+
+The run's differences, or ratios, are spread otherwise than the profile's. The rule draws them from the profile's
+histogram, one draw for every parent alike, and three kinds of rows do not come out as published. Where the parent's value
+leaves no room, the draw is cut to the rule's bounds. A row that violates the rule takes a value of the column's own
+statistics, and so does a row that the rule's `when` leaves out. So the line fails when the difference is commonly a large
+share of the parent's value, such as a refund against its order, or when many of the counted rows violate the rule or are not
+covered by it, and more often on a large table, where `sampling` widens the tolerance less.
+
+- **If the difference does not matter to your use,** raise the statistic's `max` under the child's
+  `fidelity.relationships`; at `"1"` no run is outside. Then run again: `verify` refuses a run made before the edit
+  (`FLX-2101`).
+- **If it does, state the relation itself.** Where the contract knows it, replace the rule's bounds with a `derive` from the
+  parent's column, and write the bundle again with `fluxsim init`. The `derive` has to take the place of the `check`: a column has one rule that
+  sets it (`FLX-6203`).
 
 ### A number too long to read
 

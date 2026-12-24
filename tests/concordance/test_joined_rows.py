@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Mapping
 import pytest
 
 from flux_engine.concordance.decoded import DecodedRows
-from flux_engine.concordance.joined import JoinedCount, coverage_notes
+from flux_engine.concordance.joined import JoinedCount, coverage_notes, refused_before_a_run
 from flux_engine.concordance.verifier import (
     CENSORED,
     OUTSIDE,
@@ -635,6 +635,23 @@ def test_a_tolerance_the_grid_rounds_to_zero_is_refused(tables: Any) -> None:
     profile = garden.profile(garden.oracle(*tables), len(visits))
     held = garden.compiled(garden.declared("0.00001"))
     assert _refusal(_evaluate(held, profile, visits, plots), RULE).code == "FLX-5002"
+
+
+def test_what_no_run_can_answer_is_refused_before_one(tables: Any) -> None:
+    """The refusals the contract, the block and the profile decide are the ones a run meets."""
+    visits, _ = tables
+    profile = parse_profile(garden.profile(garden.oracle(*tables), len(visits)))
+    document = garden.contract()
+    assert refused_before_a_run(document, garden.compiled().block, profile) == {}
+    relationships = garden.declared()
+    relationships[0]["rules"].append({"rule": "paid_by_kind", "tolerance": garden.tolerance()})
+    dependency = refused_before_a_run(document, garden.compiled(relationships).block, profile)
+    assert {name: entry.code for name, entry in dependency.items()} == {
+        "relationship:plot:rule:paid_by_kind": "FLX-5030"
+    }
+    narrow = garden.compiled(garden.declared("0.00001")).block
+    found = refused_before_a_run(document, narrow, profile)
+    assert len(found) == 6 and {entry.code for entry in found.values()} == {"FLX-5002"}
 
 
 def _notes(held: Any, profile: Dict[str, Any], visits: Any, plots: Any) -> Any:

@@ -69,6 +69,15 @@ versions under it, a rule that gives no single row a verdict, a table or column 
 *Alternative:* count what `verify` already reports as a rule's share. *Why not:* that share covers the rows that join no
 parent, which the profile's table leaves out. SEAM-FIDELITY-SPEC section 2 says what is compared and what is refused.
 
+**Amended 2026-12-23:** `fluxsim init` declares each joined-row statistic it writes a rule's `target` or draw from in
+the child's `fidelity.relationships`, so `verify` compares the run with the numbers it was drawn from. It leaves out,
+and names with the reason, only a statistic `verify` would refuse whatever the run holds. A run draws an expression
+once for every parent alike, cuts it to the rule's bounds, and gives a row that violates the rule, or that
+its `when` leaves out, a value of the column's own statistics, so its histogram can be outside, and `init` says so. *Alternative:* leave out a histogram that a run is expected to miss. *Why not:* the published tables
+do not say how the expression and the parent depend on each other, so such a guess keeps checks that fail and drops
+checks that pass. *Alternative:* declare every joined-row statistic the profile publishes. *Why not:* a run was never
+drawn to match one that shaped nothing.
+
 **Built:** step 1 (reference dimensions) and step 2 (one-way dependencies); step 3's rules over a relationship, with its bounds forms and shares below 100 %, on kernel 0.2.0; and its statistics side, in profile format `1-8-0`, with the check before the tables leave, and the fidelity check on them; and a rule that determines a one-column foreign key, as a copy of a foreign key to the same keys or as a bounds form over an ordered key with no gaps (EXPR-SPEC-2 section 6). **Not built:** a noisy form of the joined-row tables; any other rule that determines a foreign key, and any rule that determines a key, which stay `FLX-6210` ([ADR 0022](./0022-rows-read-their-linked-rows.md) says which copies generate); a dependency with `bothWays` or with a lower bound above zero; and step 3 on kernel 0.1.0, which keeps `FLX-6210`.
 
 ## Context

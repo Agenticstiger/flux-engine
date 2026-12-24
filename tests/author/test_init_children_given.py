@@ -28,7 +28,7 @@ import yaml
 from flux_engine.cli._init import run_init
 from flux_engine.stages.apply import apply
 from flux_engine.stages.verify import verify
-from flux_stats.profile import SCHEMA_URL_1_4_0
+from flux_stats.profile import SCHEMA_URL_1_4_0, SCHEMA_URL_1_8_0
 
 pytestmark = pytest.mark.integration
 
@@ -500,3 +500,96 @@ def test_a_noisy_grouping_by_a_link_is_read_as_its_point_estimate(tmp_path: Path
     assert weights["tools"] > weights["paint"] > weights["lighting"]
     found = _ledger(result, "l_size/statistics/1")
     assert found["state"] == "used" and found["noise"]["variance"] == "0.25"
+
+
+# ---------------------------------------------------------------------------
+# A column the children are given, and a joined-row histogram that would draw it
+# ---------------------------------------------------------------------------
+
+
+def _with_a_region(document: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """Each customer's size is bounded by its region's cap, and the profile publishes the difference."""
+    contract = yaml.safe_load(CONTRACT)
+    region = {
+        "exposeId": "region",
+        "kind": "table",
+        "binding": {
+            "platform": "local",
+            "format": "parquet",
+            "location": {"path": "./out/region.parquet"},
+        },
+        "contract": {
+            "schema": [
+                {"name": "region_id", "type": "INT", "required": True},
+                {"name": "cap", "type": "INT", "required": True},
+            ]
+        },
+        "semantics": {"entities": [{"name": "region", "type": "primary", "expr": "region_id"}]},
+    }
+    (customer,) = [each for each in contract["exposes"] if each["exposeId"] == "customer"]
+    customer["contract"]["schema"].append({"name": "region_id", "type": "INT", "required": True})
+    customer["contract"]["invariants"] = [
+        {
+            "id": "size_within_cap",
+            "check": "size >= 0 AND size <= region.cap",
+            "mustBeLessOrEqualTo": 0,
+            "unit": "percent",
+        }
+    ]
+    link = {"to": "region", "fromColumns": ["region_id"], "toColumns": ["region_id"]}
+    customer["semantics"]["relationships"] = [
+        {"name": "region", **link, "cardinality": "many_to_one", "joinType": "inner"}
+    ]
+    contract["exposes"].insert(0, region)
+    found = copy.deepcopy(document)
+    found["_schemaURL"], found["withoutNoise"] = SCHEMA_URL_1_8_0, ["joinedRows"]
+    found["tables"]["region"] = {
+        "rowCount": 100,
+        "columns": {
+            "region_id": {"domain": "number"},
+            "cap": {
+                "domain": "number",
+                "metrics": {
+                    "count": _metric("count/1", 100),
+                    "min": _metric("min/1", "4000"),
+                    "max": _metric("max/1", "5000"),
+                },
+            },
+        },
+    }
+    found["tables"]["customer"]["columns"]["region_id"] = {"domain": "number"}
+    difference = {"difference": {"column": "size", "parent": "cap"}}
+    histogram = _histogram(["-6000", "-3000", "0"], [2000, 2000])
+    found["relationships"].append(
+        {
+            "parent": {"table": "region", "columns": ["region_id"]},
+            "child": {"table": "customer", "columns": ["region_id"]},
+            "name": "region",
+            "statistics": [],
+            "expressions": [{"expression": difference, "statistics": [histogram]}],
+        }
+    )
+    return str(yaml.safe_dump(contract, sort_keys=False)), found
+
+
+@pytest.mark.parametrize("given", [True, False], ids=["given-the-size", "given-nothing"])
+def test_a_column_the_children_are_given_keeps_its_own_draw(tmp_path: Path, given: bool) -> None:
+    """The layout reads the parent's size as it is drawn, so no rule may draw it from a linked row."""
+    published = [_ungrouped(), _by_size()] if given else [_ungrouped()]
+    contract, profile = _with_a_region(_profile(published))
+    result = _init(tmp_path, profile, contract)
+    assert result.exit_code == 0, result.stderr
+    assert _entry(tmp_path).get("given") == ("size" if given else None)
+    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    customer = yaml.safe_load(text)["extensions"][NAMESPACE]["emits"]["customer"]
+    state = _ledger(result, "expressions/0/statistics/0")
+    if not given:
+        assert customer["invariants"]["size_within_cap"]["generates"] == "size"
+        assert state["state"] == "used"
+        return
+    assert "invariants" not in customer and "relationships" not in customer["fidelity"]
+    assert state["state"] == "unused"
+    assert "is what the number of 'orders' rows of each row is drawn given" in state["note"]
+    profile_path = tmp_path / "shop.profile.json"
+    applied = apply(tmp_path / "bundle", state_dir=tmp_path / "state", profile=profile_path)
+    assert applied.success, applied.stderr

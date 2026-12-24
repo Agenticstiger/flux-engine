@@ -22,7 +22,9 @@ from typing import Any, Dict, List, Mapping, Optional
 import pytest
 import yaml
 
-from flux_engine.author.relationship_settings import plan_relationship_settings
+from flux_engine.author.bundle import AuthoredExpose, _tied_columns
+from flux_engine.author.columns import ColumnPlan
+from flux_engine.author.relationship_settings import Tie, plan_relationship_settings
 from flux_engine.cli._init import run_init
 from flux_engine.seam.keys import compile_keys
 from flux_stats.errors import FluxError
@@ -361,6 +363,140 @@ def test_a_profile_without_the_choice_is_refused_by_the_reader() -> None:
     with pytest.raises(FluxError) as caught:
         parse_profile(_profile(SHARE, WEIGHTS, chosen=False))
     assert caught.value.code.code == "FLX-5036"
+
+
+@pytest.mark.parametrize(
+    ("other", "said"),
+    [
+        ("grade", "column 'weight_kg' is drawn given 'grade'"),
+        ("zone", "column 'weight_kg' is what column 'zone' is drawn given"),
+    ],
+)
+def test_a_column_tied_to_another_by_given_keeps_that_tie_and_takes_no_draw(
+    tmp_path: Path, other: str, said: str
+) -> None:
+    """A rule draws no such column, so init leaves the joined-row histogram and says why."""
+    contract = _contract(WITHIN_YIELD).replace(
+        "        - { name: weight_kg, type: INT, required: true }\n",
+        "        - { name: weight_kg, type: INT, required: true }\n"
+        f"        - {{ name: {other}, type: STRING, required: true }}\n",
+    )
+    profile = _profile(None, WEIGHTS)
+    columns = profile["tables"]["harvest"]["columns"]
+    columns["weight_kg"] = {
+        "domain": "category",
+        "statistics": [_levels(["100", "200"], {"": [600, 600]})],
+    }
+    columns[other] = {
+        "domain": "category",
+        "statistics": [
+            _levels(["a", "b"], {"": [600, 600]}),
+            _levels(["a", "b"], {"100": [400, 200], "200": [200, 400]}, groupBy="weight_kg"),
+        ],
+    }
+    _initialised(tmp_path, contract, profile)
+    declared = _block(tmp_path)["emits"]["harvest"]["fidelity"]["columns"]
+    assert "given" in declared["weight_kg"] or "given" in declared[other]
+    assert _settings(tmp_path) == {}
+    assert said in _unused(tmp_path)["/relationships/0/expressions/0/statistics/0"]
+
+
+def test_what_a_given_ties_and_how() -> None:
+    def column(name: str, given: Any = None) -> ColumnPlan:
+        return ColumnPlan(name, {} if given is None else {"given": given})
+
+    columns = [column("a"), column("b", "a"), column("c", ["a", "d"]), column("d")]
+    columns += [column("e", "plot.kind"), column("f"), column("g", "plot.kind"), column("h", "g")]
+    exposes = [
+        AuthoredExpose("plot", columns=[column("kind"), column("plot_id")]),
+        AuthoredExpose("harvest", columns=columns),
+    ]
+    held = {
+        "a": Tie("is what column 'b' is drawn given", False),
+        "b": Tie("is drawn given 'a'", False),
+        "c": Tie("is drawn given 'a'", False),
+        "d": Tie("is what column 'c' is drawn given", False),
+        "e": Tie("is drawn given 'plot.kind'", True),
+        # Drawn given a linked row and read by another column: the tie of its own table holds.
+        "g": Tie("is what column 'h' is drawn given", False),
+        "h": Tie("is drawn given 'g'", False),
+    }
+    read = {"kind": Tie("is what column 'e' of 'harvest' is drawn given", False)}
+    keys = compile_keys(yaml.safe_load(_contract(WITHIN_YIELD)))
+    assert _tied_columns(exposes, keys) == {"plot": read, "harvest": held}
+    counts = [{"emit": "harvest", "relationship": "plot", "given": "plot_id"}]
+    counted = Tie("is what the number of 'harvest' rows of each row is drawn given", False)
+    assert _tied_columns(exposes, keys, counts) == {
+        "plot": {**read, "plot_id": counted},
+        "harvest": held,
+    }
+    assert (
+        _tied_columns(exposes, keys, [{"emit": "harvest", "relationship": "plot"}])["plot"] == read
+    )
+    # The order of the columns and of the exposes changes no tie, only the column a reason names.
+    turned = [AuthoredExpose(each.expose_id, columns=each.columns[::-1]) for each in exposes[::-1]]
+    kinds = {
+        expose_id: {name: tie.linked for name, tie in ties.items()}
+        for expose_id, ties in _tied_columns(turned, keys).items()
+    }
+    assert kinds == {"plot": {"kind": False}, "harvest": {k: t.linked for k, t in held.items()}}
+
+
+def test_a_column_of_the_tables_copula_stays_in_it_and_takes_no_draw(tmp_path: Path) -> None:
+    contract = _contract(WITHIN_YIELD).replace(
+        "        - { name: weight_kg, type: INT, required: true }\n",
+        "        - { name: weight_kg, type: INT, required: true }\n"
+        "        - { name: sugar, type: INT, required: true }\n",
+    )
+    profile = _profile(None, WEIGHTS)
+    harvest = profile["tables"]["harvest"]
+    harvest["rowCount"] = 200_000
+    for name in ("weight_kg", "sugar"):
+        bins = ["0", "125", "250", "375", "515"]
+        statistic = _statistic([50_000] * 4, False, False, bins=bins)
+        harvest["columns"][name] = {"domain": "number", "statistics": [statistic]}
+    group = {"group": "", "k": 200_000, "status": "F", "S": "5000000000"}
+    tau = {
+        "definition": "kendallTau/1",
+        "sampleSize": SAMPLE,
+        "disclosure": "acro-default",
+        "groups": [group],
+    }
+    harvest["columnPairs"] = [{"columns": ["weight_kg", "sugar"], "statistics": [tau]}]
+    _initialised(tmp_path, contract, profile)
+    fidelity = _block(tmp_path)["emits"]["harvest"]["fidelity"]
+    assert "copula" in fidelity and "relationships" not in fidelity
+    assert _settings(tmp_path) == {}
+    reason = _unused(tmp_path)["/relationships/0/expressions/0/statistics/0"]
+    assert "drawn with others by the table's copula" in reason
+
+
+@pytest.mark.parametrize("band", [0, 10])
+def test_a_column_given_a_linked_one_is_drawn_by_a_rule_without_violations(band: int) -> None:
+    """The engine draws it under the rule, and has no draw for the rows that would violate it."""
+    contract = yaml.safe_load(
+        _contract(WITHIN_YIELD.replace("mustBeLessOrEqualTo: 10", f"mustBeLessOrEqualTo: {band}"))
+    )
+    plan = plan_relationship_settings(
+        contract,
+        _profile(None, WEIGHTS),
+        compile_keys(contract),
+        frozenset({"plot", "harvest"}),
+        tied={"harvest": {"weight_kg": Tie("is drawn given 'plot.kind'", True)}},
+    )
+    assert ("harvest" in plan.settings) == (band == 0)
+    reasons = [reason for _, reason in plan.unused]
+    assert reasons == [] if band == 0 else "whose band allows violations" in reasons[0]
+
+
+def _levels(levels: List[str], groups: Mapping[str, List[int]], **extra: Any) -> Dict[str, Any]:
+    held = _statistic([1], True, False, **extra)
+    held["levels"] = levels
+    held["groups"] = [
+        {"group": group, "status": "F", "k": sum(counts), "levelCounts": counts}
+        for group, counts in groups.items()
+    ]
+    return held
 
 
 # -- the planner -----------------------------------------------------------------------------

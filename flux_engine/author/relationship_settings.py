@@ -33,7 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from flux_engine.author.derived import _invariants
 from flux_engine.author.derived_dates import _schema_entry
@@ -46,7 +46,12 @@ from flux_engine.generator.rules import Band, _bounds_leaves
 from flux_engine.seam.keys import ContractKeys, Relationship
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM
 
-__all__ = ["RelationshipSettings", "plan_relationship_settings"]
+__all__ = [
+    "RelationshipSettings",
+    "RuleSetting",
+    "Tie",
+    "plan_relationship_settings",
+]
 
 #: The name a document gives the choice to release joined-row statistics without noise.
 JOINED_ROWS = "joinedRows"
@@ -59,11 +64,20 @@ _PERCENT_PLACES = Decimal("0.0001")
 _Note = Tuple[Tuple[str, ...], str]
 
 #: A setting of a rule of an emit: the emit's expose id, the rule's id and the setting's key.
-_Setting = Tuple[str, str, str]
+RuleSetting = Tuple[str, str, str]
 
 #: A number a setting wrote: its position below the namespace, and the profile pointer and note
 #: of the statistic it was read from.
 _Number = Tuple[Tuple[str, ...], Tuple[str, ...], str]
+
+
+class Tie(NamedTuple):
+    """How a ``given`` or a copula ties a column to another one."""
+
+    #: In words, after the column's name.
+    how: str
+    #: Whether the other one is a column of a linked row, which leaves a rule without violations its draw.
+    linked: bool
 
 
 @dataclass
@@ -78,14 +92,14 @@ class RelationshipSettings:
     unused: List[_Note] = field(default_factory=list)
 
     #: The statistic each setting was read from, by the emit's expose id, the rule's id and the key.
-    origins: Dict[_Setting, Tuple[Tuple[str, ...], str]] = field(default_factory=dict)
+    origins: Dict[RuleSetting, Tuple[Tuple[str, ...], str]] = field(default_factory=dict)
 
-    def merge_into(self, emits: Mapping[str, Any]) -> Set[_Setting]:
+    def merge_into(self, emits: Mapping[str, Any]) -> Set[RuleSetting]:
         """Write the settings under each emit's ``invariants``, never replacing one already there.
 
         Returns the settings it wrote: one the emit already held is kept, and is not among them.
         """
-        wrote: Set[_Setting] = set()
+        wrote: Set[RuleSetting] = set()
         for expose_id, rules in self.settings.items():
             emit = emits.get(expose_id)
             if not isinstance(emit, dict):
@@ -99,7 +113,15 @@ class RelationshipSettings:
                         wrote.add((expose_id, rule, key))
         return wrote
 
-    def written_numbers(self, wrote: Set[_Setting]) -> List[_Number]:
+    def generated(self, expose_id: str, wrote: Set[RuleSetting]) -> Set[str]:
+        """The columns of *expose_id* that a setting in *wrote* has a rule draw."""
+        return {
+            str(self.settings[expose][rule]["generates"])
+            for expose, rule, key in wrote
+            if expose == expose_id and key == "generates"
+        }
+
+    def written_numbers(self, wrote: Set[RuleSetting]) -> List[_Number]:
         """What each number of the settings in *wrote* rests on, for the parameter register.
 
         Each is the number's position below the emit's namespace (``emits``, the expose id,
@@ -142,12 +164,14 @@ def plan_relationship_settings(
     written: FrozenSet[str],
     held: Optional[Mapping[str, Any]] = None,
     laid_out: Optional[Mapping[str, Mapping[str, str]]] = None,
+    tied: Optional[Mapping[str, Mapping[str, Tie]]] = None,
 ) -> RelationshipSettings:
     """The settings the joined-row statistics of *profile* give the rules of *contract*.
 
     *written* are the exposes the bundle writes a generator emit for, and *held* the ``invariants``
     blocks the bundle already has, by expose id: a setting there is kept. *laid_out* is the columns
-    each written history sets, by expose id, with the role of each: no rule may generate one. Nothing is
+    each written history sets, by expose id, with the role of each: no rule may generate one. *tied* is the
+    columns of each expose that a ``given`` or a copula ties to another one, with how. Nothing is
     planned unless the document names ``joinedRows`` in ``withoutNoise``.
     """
     plan = RelationshipSettings()
@@ -179,6 +203,7 @@ def plan_relationship_settings(
             claimed,
             exposes.get(parent) or {},
             (laid_out or {}).get(str(child), {}),
+            (tied or {}).get(str(child), {}),
         )
         # Expressions first: a check generates only once a setting names its column, and a
         # target is for a rule that generates.
@@ -209,6 +234,8 @@ class _Context:
     parent: Mapping[str, Any] = field(default_factory=dict)
     #: The columns the child's written history sets, each with its role there.
     laid_out: Mapping[str, str] = field(default_factory=dict)
+    #: The columns a ``given`` or a copula ties to another one, each with how.
+    tied: Mapping[str, Tie] = field(default_factory=dict)
 
     def holds(self, rule: str, key: str) -> bool:
         block = self.held.get(self.expose_id)
@@ -338,6 +365,8 @@ def _rule_target(
         )
     if context.holds(rule, "target"):
         return "the bundle already holds a target for this rule, and it is kept"
+    if (context.expose_id, rule, "target") in context.plan.origins:
+        return "another statistic already sets the target of this rule"
     share = (Decimal(counts[0]) * 100 / Decimal(sum(counts))).quantize(
         _PERCENT_PLACES, rounding=ROUND_HALF_EVEN
     )
@@ -351,6 +380,14 @@ def _rule_target(
     context.plan._put(context.expose_id, rule, (tokens, note), target=_plain(share))
     context.plan.used.append((tokens, note))
     return None
+
+
+def _allows_violations(expose: Mapping[str, Any], rule_id: str) -> bool:
+    """Whether a run violates the rule at a target: it has a ``percent`` band of positive width."""
+    try:
+        return _interior(Band.read(_invariant(expose, rule_id) or {}, "invariant")) is not None
+    except ValueError:
+        return False
 
 
 def _interior(band: Optional[Band]) -> Optional[Tuple[Decimal, Decimal]]:
@@ -424,6 +461,14 @@ def _expression_draw(
             f"{column!r} by {relationship}.{parent}, and exactly one is needed"
         )
     rule = rules[0]
+    tie = context.tied.get(column)
+    if tie is not None and not tie.linked:
+        return f"column {column!r} {tie.how}, and a rule draws no such column"
+    if tie is not None and _allows_violations(context.expose, rule):
+        return (
+            f"column {column!r} {tie.how}, and a rule whose band allows violations draws no such "
+            "column"
+        )
     # The draw reads c - p and c / p over two numbers, and DAYS_BETWEEN(p, c) over two dates
     # (EXPR-SPEC-2 section 6); names are written as the core writes them, quoted where needed.
     child_kind = _kind_of(context.expose, column)
