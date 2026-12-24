@@ -32,7 +32,7 @@ describe](../README.md#which-version-these-pages-describe).
 
 ```console
 $ fluxsim --version
-0.20.0
+0.21.0
 ```
 
 ## 2. Create a project

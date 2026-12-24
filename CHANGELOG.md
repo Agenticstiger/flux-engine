@@ -26,6 +26,383 @@ new release's section.
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-24
+
+A minor release. A string column can hold plausible text: the new `text` key of a Simulation gives it a formatter of a
+pinned Faker (the `text` extra), and the same bundle still writes the same bytes at any `--jobs`. A FLUX-side `check`
+can generate the column it names. `fluxsim verify` checks more: that every key the contract keeps unique is unique in
+its table, and the statistics a fidelity block declares over a relationship's joined rows, which `fluxsim init` now
+writes into the block. It exits 1 when it could not make a check of the run, where it said so and exited 0.
+`fluxsim plan` and `fluxsim run` say when the pinned profile was coarsened or distorted, and the scorecard of a run
+from such a profile says it too (format 1-8-0). `fluxsim init` writes a bundle in many cases where it refused its own,
+and writes the history of a table whose entity key is a whole number. Fixed in the generator: a row reads the linked
+row its stored key names, and the version valid on its date, in three cases where it read another one and `verify`
+failed the run. Fixed for living clones: `clone export` writes a clone in which several event streams read one history
+and one of them lags, and gives each version a value of its own for every unique key; an entry that could stop a clone
+at a tick is refused, and a clone that one has stopped can go on. Upgrading: a pipeline that was green can turn red,
+since `fluxsim verify` and `fluxsim ship` now exit 1 for a run whose checks could not all be made and for one that
+repeats a unique key; verify recorded runs again, since one that `verify` of 0.20.0 failed can pass too. A run from a
+coarsened or distorted profile gets a scorecard of format 1-8-0 when it is verified or shipped again. A bundle that
+0.20.0 planned can be refused: a read of a table with a history that does not say which version it means (`FLX-6106`);
+a rule that sets a column a history tracks (`FLX-6210`); a generator plugin on a table whose rows a history makes
+(`FLX-3105`); a history whose key is a foreign key too, a rule that reads on through a projected table, and a
+continued history with a unique key that cannot go on (`FLX-3403`); one `id` for an invariant and a FLUX-side rule of
+a table that a run counts (`FLX-6201`). Each message says what to change. A new plan can give other rows than 0.20.0
+where a row read the wrong linked row, and `fluxsim init` can write another bundle from the same contract and profile.
+Make a clone's export again, into a new folder, when its history has a second unique key; plan a bundle again whose
+binding location carries a percent-encoded credential, to take it out of the dataset names in its lineage events and
+in `column-provenance.json`; `--trust-owner-key` refuses a key that identifies no owner (`FLX-5046`); a sink or clone
+option given twice is a usage error. The model-assisted mode is still in no release: no command reaches it, and
+`fidelity: agentic` is refused. Recorded plans replay to the digests they recorded.
+
+### Added
+
+- A string column can hold plausible text from a pinned Faker. List the column under the new `text`
+  key of a Simulation, with one of 25 formatters (`name`, `street_address`, `sentence` and others)
+  and an exact share for each locale. Each value depends on its row alone, so any `--jobs` or
+  `--shard` writes the same bytes, on every Python version. A history repeats an entity's text on
+  its versions, and a clone goes on writing it. A bundle without the key keeps every byte. Kernel
+  0.2.0 only (ADR 0030, KERNEL-SPEC-2 section 6.5).
+- The `[text]` extra installs `faker==40.54.0`. A run of a bundle with text cells under another
+  Faker, or under none, is refused with `FLX-3423`.
+- `FLX-3424` refuses a text value that does not fit its column, and names the row.
+- `fluxsim verify` and `fluxsim ship` compare the statistics a fidelity block declares over a relationship (`relationships`,
+  with its `rules` and `expressions`) with the pinned profile's. Each is counted on the run's joined rows, the child rows
+  that find their parent row, and compared as a column's histogram is. Until now every such statistic was recorded as
+  outside, so a block that declared one could never pass. `verify` also notes how many rows a statistic leaves out, and
+  why, beside what the profile counted.
+- A statistic over a relationship that has no one answer is refused, which fails the check: the parent repeats a key or
+  keeps versions under it, the rule is a dependency or a summary over child rows, or the run did not write a table or a
+  column it reads.
+- `export_outcomes` and `import_outcomes` in the unpublished `flux-engine-agentic` distribution move
+  the recorded outcomes of a model-assisted clone to another machine in a folder, where the clone is
+  replayed to the same head with no model and no network. An import needs the head from the caller,
+  refuses an outcome or an entry that is not the one the leaves bind, naming its tick, and
+  is for a replay only. The result says what the folder holds that may be private.
+  `docs/spec/OUTCOMES-FOLDER-SPEC.md` has the format and what an import cannot prove.
+- `FLX-4124` (a folder of a clone's outcomes cannot be written, or does not hold what it says).
+- A FLUX-side `check` in a Simulation generates a column: `generates` names it, as a FLUX setting does for a contract's
+  check, with `target` and `distribution` beside it. A date can be drawn between two dates several links away
+  (`account.customer.since`), and a number up to `EXTRACT(DAY FROM ...)`, which a contract cannot write. It was refused
+  with `FLX-6210`. A bounds form, and any form that reads a link, needs kernel 0.2.0.
+- `fluxsim plan` and `fluxsim run` name the tier of the pinned profile in one line when it is not `full`, in the words
+  `fluxsim init` uses: `profile tier: distorted (3 columns transformed by scale, shift, permute)`. Until now only
+  `init` and `verify` said that a profile had been coarsened or distorted before its release.
+- `fluxsim verify` says how far the published figures of a scaled column lie from the measured ones, as the profile
+  states it: the widest band of the column's statistics (`under2`, `2to5` or `5andOver`), on the column's `transform`
+  line and as `distortion` in `--json`. `fluxsim init --json` holds it too. Plans, digests, rows, scores and scorecards
+  do not change.
+- The scorecard of a run that pins a coarse or distorted profile says so: format `1-8-0` adds the `confidentiality`
+  member, with the profile's tier and, for each scaled column, the widest distortion band the profile states for it
+  (`under2`, `2to5` or `5andOver`). `fluxsim ship` packs the scorecard, so whoever is given the evidence pack can read
+  how far the figures behind the run were moved. The scores do not change.
+  **Upgrading:** the bytes of `scorecard.json` change only for a coarse or distorted run that is verified or shipped
+  again. Every other scorecard keeps its format number and its bytes.
+
+### Changed
+
+- Runs that passed `fluxsim verify` with 0.20.0 or earlier and fail now, with exit 1 and a line that names the table and
+  the columns:
+  - an export of a clone whose history gained versions, when it repeats a key. One made by 0.19.0 or earlier repeats the
+    surrogate key, and one made by 0.20.0 or earlier repeats any other `primary` or `unique` key of the history, since
+    `fluxsim clone export` copied it from the version before: make the export again.
+  - any other run whose contract declares FLUID 0.7.7 and a `primary` or `unique` entity, and whose rows repeat that key
+    in a table generated from statistics or by a plugin, or in a reference expose. Generation lays such a key out so
+    that none repeats, and one form is known where it did not: a table with a `history` whose key is a foreign key too,
+    which `fluxsim plan` refuses now.
+- `verify` says how many rows repeat a key that nothing holds, with `not enforced`, and such a run passes as before.
+  Those are the keys of a table with no `fidelity` block, whose rows are the run's moments, and a key with a column that
+  a history or a projection of one sets: a version's dates, the natural key every version of an entity shares, and
+  the values an event or a period copies. A snapshot has one row for each entity, so it is held to
+  the keys that include the entity or a key its history holds, and to no other.
+- `fluxsim verify` prints how many of the keys are unique (`integrity keys: 6 of 6 unique`), and its JSON result lists
+  them under `integrity.keys`.
+- `fluxsim init` declares the statistics over a relationship's joined rows that it writes a rule's `target` or draw from
+  (profile format `1-8-0`) in the child's `fidelity.relationships`, each with the default tolerance, so `fluxsim verify`
+  compares the run with them. A run of a bundle written from such a profile can therefore fail `verify` where it passed
+  before: a run draws one difference or ratio for every parent alike, cuts it to the rule's bounds, and draws a row that
+  violates the rule or is not covered by it from the column's own statistics. So its histogram is outside where the difference is
+  commonly a large share of the parent's value, or where many rows are of the last two kinds. `init` says so, and the how-to on
+  scoring a run says what to do. A statistic that `verify` would refuse whatever the run holds is left out, and `init` prints it with
+  the reason. A committed slice cannot answer such a block (`FLX-5039`); the reference page on `init` says how to take the
+  entry out. A profile without these statistics gives the same bundle as before.
+- `fluxsim plan`, `fluxsim clone start` and every command that plans a bundle (`run`, `apply` without `--run-id`,
+  `clone try`, `clone up`) refuse (`FLX-3403`) a continued history with a unique key that cannot go on past its recorded
+  rows, and an events emit that reads another unique key of its history. A key can go on when it is a STRING or UUID
+  identifier, or an INT with no declared range or bins. The message names the column. Declare the key so, or take the
+  `unique` entity off it. A clone that was started before still resumes and verifies, and `fluxsim clone export` refuses
+  it with the same message. A short STRING key has room for a limited number of rows, and an export whose versions run
+  past it is refused, as it is for the surrogate key.
+- An invariant and a FLUX-side rule of one table may no longer share an `id` where a run counts the rows of both by it
+  (`FLX-6201`): a bounds form that generates its column, or a rule generated at a target share of violating rows. The
+  receipt and the evidence gave one count for the two. Change one of the two ids; the FLUX-side one moves no contract
+  digest. A recorded plan that holds such a pair still replays.
+- `--sink-opt` of `fluxsim run` and `fluxsim apply`, and `--to-opt` of `fluxsim clone up` and `fluxsim clone resume`,
+  take each key once. A key given twice is a usage error (exit status 2) that says which two options repeat it. It names
+  the key when it is shaped like an option's, and never prints a value. The last value used to win without a word.
+  **Upgrading:** a command line that gives one key twice stops now. Keep the value you mean.
+- Importing `flux_engine.engine` no longer imports `verify` and `ship`; their first call does. The import takes about a
+  tenth of a second less.
+- `fluxsim verify` exits 1 when it cannot read what the run's own bundle declares, with the code of the refusal, as
+  `fluxsim ship` does. This happens when the bundle is the one the run was made from and holds an entry this version of
+  the engine refuses. `verify` used to exit 0 with the line `checks: not run`, although it had checked none of the
+  rules, relationships and ranges, and `--update-golden` recorded a baseline. The other legs still run and are reported;
+  a bundle that declares `consumers` is refused before them, as it was.
+  **Upgrading:** a pipeline that verifies runs an earlier version recorded can turn red. Verify such a run with the
+  version that recorded it, which the message names, or correct the bundle and plan again.
+- `fluxsim verify` exits 1 when the checks of one table could not be made: a rule this version of the engine refuses,
+  rows it cannot read, or a table the Simulation emits and the run lacks. When nothing else fails, the code is the
+  refusal's own, or `FLX-8001` for rows. Every other table is still checked and reported. `verify` used to exit 0 with the line
+  `checks: not run`, and `--update-golden` recorded a baseline. `fluxsim ship`, which packed such a run without saying
+  so, now packs nothing, exits 1 and names the table as withheld. A check left out by design, such as one that reads a
+  hidden table or a hidden column, still fails nothing, and for a run it packs `ship` now prints its `checks: not run`
+  line as `verify` does.
+  The date facts of a table whose rules read a hidden column are now scored; they were left out with the rules.
+  **Upgrading:** a pipeline that verifies or ships runs an earlier version recorded can turn red. Verify such a run with
+  the version that recorded it, or correct the bundle and plan again.
+
+### Fixed
+
+- `fluxsim verify` counts each row of a column with several `derive` rules and a link's sentinel in one line only: that of the
+  first rule that covers it, or the sentinel's when that rule is the copy and the link reaches no row. It counted a row an
+  earlier rule sets under the sentinel as well, so a right run failed. An earlier rule that reads the link without being a
+  plain copy, such as `COALESCE(account.score, 0)`, was taken for the copy: its rows without a link were in no line of its own,
+  and one that held the sentinel instead of its value passed. No plan, row or digest changes, and a column with one
+  `derive` rule that is a plain copy, or that reads no link, reads as before.
+- When the plan refuses one of the histories `init` writes, `init` leaves out that history
+  alone, says why in its report and checks the bundle again. It wrote the bundle without any
+  history, and without any projection, whichever one was refused. A history that is refused loses
+  its projections first, and a projection that is refused goes alone. A refusal that names neither
+  a history nor a projection still leaves out all of them.
+- With `--window`, `init` exited 1 when the plan refused one history or projection. It now leaves
+  it out when the plan refuses the same one by name without the window. A refusal that only the
+  window causes is still reported, and nothing is written.
+- `flux_engine.clone.start_clone` checks that its `agentic` argument has the methods of a driver before it reads the run or
+  makes the clone directory, and raises `TypeError` naming the ones it lacks. A value with none of them, such as a text,
+  raised `AttributeError` and left a clone directory with no tick behind.
+- A rule that sets a tracked column of a history is refused by `validate` and `plan`
+  (`FLX-6210`), as ADR 0017 and the how-to on histories already said. A `dependency` or a
+  `derive` onto such a column wrote over the drawn changes with no message, so a change between
+  two versions could change nothing. Stop tracking the column, or let the rule read it and set
+  another. A recorded plan that holds such a rule still replays.
+- `init` no longer tracks a column that a `derive` with a `when` or an `aggregate` sets: it
+  carries the column, and its report says so.
+- `init` no longer writes `generates` onto a column that a history of the bundle tracks or ends on.
+  A statistic over joined rows could ask for it, and the rule wrote over the drawn changes. The
+  statistic is now unused, with the reason.
+- `fluxsim verify` and `fluxsim ship` check that every key the contract keeps unique is unique in its table. They
+  checked only the key another table points to, so a repeated primary key passed in a table nothing points to and in a
+  table with versions.
+- Reading a running clone's `live.json` or `control.json` while it is being replaced no longer refuses it as a file with
+  more than one name. The reader opens the file again and checks it from the start, five times at most, and then refuses
+  it as replaced. A paused clone could be reported as running when its `live.json` was refused this way, and a clone
+  started with `detach=True` could show no `live.json` just after it started. A file with a second name (a hard link) is
+  still refused at once.
+- `fluxsim plan` and `fluxsim validate` refuse a generator plugin on a table that declares a `history` (`FLX-3105`, naming the
+  columns). The plugin's values replaced the validity dates, so versions could overlap, and the columns a history keeps the
+  same on every version of an entity. `fluxsim verify` could pass such a run: it compares the dates only for a table with a
+  `fidelity` block, and it does not compare the columns kept the same. Leave the plugin off a table that has a history. A
+  plan recorded earlier still applies and replays as it was made; `fluxsim run` plans the bundle again and is refused. This
+  closes the known issue of 0.20.0.
+- `fluxsim plan` and `fluxsim validate` refuse a generator plugin on a table made from a history by a `snapshots`, `events` or
+  `periods` entry (`FLX-3105`, naming the history and the columns). The rows of such a table follow from the history. On a
+  snapshot the plugin's values were never used, while the plan recorded the plugin for the table; an `events` or `periods`
+  table with any row passed `validate` and stopped `plan` with `FLX-3402`. Leave the plugin off such a table. A plan recorded
+  earlier still applies and replays as it was made.
+- `fluxsim init` no longer refuses its own bundle (`FLX-6210`) for a small table when a profile publishes both a column's
+  histogram and the joined-row histogram a rule draws that column from. The column's rows are then not allocated exactly.
+- `fluxsim init` takes a rule's `target` from the first relationship whose joined rows publish its share. When two
+  relationships published one, the last silently replaced the first.
+- `fluxsim init` no longer refuses its own bundle (`FLX-6210`, `FLX-3402`, `FLX-3403`) when a joined-row histogram would have a
+  rule draw a column that another statistic ties: a grouped statistic, to another column of its table, to a column of a linked
+  table, or to a linked row while the rule's band allows violations; the number of a row's children, which is drawn given the
+  column; or the table's copula. The column keeps that tie, and the ledger names the histogram as unused with the reason.
+- `fluxsim clone export` writes a clone in which several events emits read one history and one of them has a `lag`. It
+  refused almost every such clone, saying that the streams do not agree on the versions of the history. The export now
+  holds the changes that every one of these streams has recorded. An event about a later change is left out of its
+  table, and the report counts such events for each stream and names the stream that is behind: a line
+  `events left out of ...` in the text, `eventsLeftOut` in the JSON document. The clone keeps them, and an export of a
+  later tick has them. The export of a clone with one events emit for each history is as before.
+- `fluxsim clone export` gives each version the clone added its own value of every key its contract keeps unique. It did
+  so for the surrogate key only, so a history with a `unique` entity beside its primary one repeated that key from the
+  version before. The value goes on from the column's layout, as the surrogate key does. Make an existing export of such
+  a clone again, into a new folder.
+- `fluxsim clone gc` no longer keeps an expired fork as `running: a writer holds its lock` when a status check, such as the
+  one the terminal view makes every second, looks at the fork at that instant. It waits such a check out, for up to a second. A
+  clone that does run is still kept, and told at once, so a sweep over many running clones takes no longer.
+- Two more entries are refused when they could take an entity of a clone past 4,096 steps in one tick: a row of `transitions`,
+  which can send an entity to a short dwell more often, and a value below 1000 on `end.hazardPerYear`, under which an entity goes
+  on that would have ended. Such an entry was accepted, and the clone could then stop with `FLX-3406` at a tick no
+  `fluxsim clone resume` got past. Both are refused only where an entity that stayed in the shortest dwell would be expected to take more than
+  3,615 steps in what one tick can read, the longest lag among it: with a daily tick and lags of up to 7 days that is a dwell
+  under 3.2 minutes. A rate that an earlier version took and this one refuses counts as such a dwell. The bundle's own row, and a value of 1000 or more, are always taken, and so is a row of a column that
+  no dwell, no hazard and no other open parameter reads.
+- A clone that such an entry has already stopped can go on, and the message of that `FLX-3406` says how: give each group the
+  bundle's own row, or 1000, with `fluxsim clone entry add`, or fork the clone at the tick before the entry's.
+- An entry on a clone's `dwell.rate` is refused when it could take an entity past 4,096 steps in one tick. Such an entry was
+  accepted when it was inside `times`, and the clone then stopped with `FLX-3406` at a tick no `fluxsim clone resume` got past.
+  The refusal names the largest multiplier the group can take, and it holds for a person's entry and for a model's. It
+  counts the whole days a tick reads when records are dates, the longest lag of the events, every step before the first
+  record, and the steps an entity can take in other levels. No group can be sped up where
+  the shortest dwell of any level alone gives more than 3,615 expected steps over the tick and the longest lag: with a daily
+  tick and lags of up to 7 days that is a dwell under 3.2 minutes.
+- A clone that is already stopped this way can go on, and the message of that `FLX-3406` says how. Give each group the entry
+  sped up a lower multiplier with `fluxsim clone entry add` (1000 is the bundle's own rate): it takes effect from the tick
+  that was refused. If a lag held back steps drawn before that tick and it is still refused, fork the clone at the tick before
+  the fast entry's with `fluxsim clone fork --at` and go on from the fork, or start the clone again when that entry is of tick 1.
+- `fluxsim verify` counts, under the line `link:<relationship>` of a `links` condition, every row whose key names a row
+  of the target. Where the link has an `asOf` entry too, it left out a row whose key it holds and for whose date no
+  version is valid, so a run that had left such a key on a row the condition excludes could pass. Every run `fluxsim`
+  is known to write clears the key by the condition alone, so its result does not change; only the count can grow. No
+  plan, row or digest changes.
+- `fluxsim plan` refuses (`FLX-6106`) a path into a table with a `history` that does not say which version it reads: a
+  `within` date over such a link, and a rule or a `within` date that goes on through it to a further table, when the
+  versions of one entity can differ in what is read there (the lifetime's start or end, or the key of the further
+  link). The message names the link and the `asOf` entry to declare. The run read the version the row's key picked and
+  `fluxsim verify` the first one, so `verify` could pass a run that broke the date and fail one that was right. This
+  closes the known issue of 0.20.0 about a `within` date without an `asOf` entry, and the one about a rule that reads
+  a further table through a history whose link a `links` condition decides per version. No entry is needed where the
+  declarations show that every version holds the same, or where the link names a version by its own key. **A bundle
+  that 0.20.0 planned can be refused now.** A recorded plan runs and replays as before; do not trust a `verify` of
+  such a run.
+- `fluxsim plan` refuses (`FLX-6106`) a `check` that sets no column when it reads a column that the versions of one
+  entity can differ in, with no `asOf` entry for the link. It was accepted, while a rule that sets a column from the
+  same path was refused. `fluxsim verify` counted such a check on the first version of each entity, and a contract's
+  `check` with a band passed or failed on that count. **A bundle that 0.20.0 planned can be refused now**; declare the
+  `asOf` entry, and the check is counted on the version valid on the row's date. A recorded plan runs and replays.
+- `fluxsim plan` refuses (`FLX-6106`) the same read inside a window over siblings, such as
+  `FIRST_VALUE(subscription.plan) OVER (PARTITION BY customer ORDER BY id)`. A FLUX-side `derive` with one
+  set its column from the versions the keys picked.
+- `fluxsim plan` refuses (`FLX-3403`) a history with `parent.lifetime: true` whose parent is a history too, when the
+  versions of the parent can differ in the lifetime because a `duration` draws its end or a `within` entry sets a date
+  of it. `fluxsim verify` could fail a right run there, on the line `history:within_parent`. This closes that known
+  issue of 0.20.0. Leave the `duration` out: the end is then drawn once for an entity.
+- `fluxsim plan` refuses (`FLX-3402`) a column drawn `given` a column of a linked table with a `history`, when the
+  versions of one entity can differ in it: a dependency sets it from a column the history tracks, or it is the
+  history's end column. The draw read the version the key picked, with an `asOf` entry on the link as without one.
+- `fluxsim init` writes neither such a `within` date nor such a `given`, keeps the history, and lists the statistic
+  under `unused` with the reason. It wrote both before.
+- `fluxsim init` exits 1 for a contract with such a `check`, where the table that holds the link names no
+  `defaultAggTimeDimension`: it has no date for the `asOf` entry. The message names the rule and the link, and says to
+  name a date or timestamp column of the table there, or to take the rule out of the contract.
+- A run follows the `asOf` entry of a table that has no rule of its own. Where another table read through that link, such
+  as a payment that reads `invoice.subscription`, the run read the version the row's key picked, not the one valid on
+  the date, and `fluxsim verify` failed it. `fluxsim plan` also refused such a read of a tracked column (`FLX-6106`) and
+  asked for the entry the bundle had. This closes the known issue of 0.20.0, and the `check` it advised is no longer
+  needed. A required column that such a read sets is refused at `plan` where a date finds no version (`FLX-3202`). A new
+  plan with such a read can give other rows than 0.20.0 and says `linkedRows: "named"`; a recorded
+  plan without the key replays the rows it was made with (ADR 0017).
+- A rule, a copy, a `within` date or a column drawn `given` a linked row's column reads the row the stored key names, where
+  the link leaves a table with a history through a foreign key that is not its `parent`. Every version of an entity
+  stores the key its first version picked, but a later version read the row of another pick, and `fluxsim verify` failed
+  the run. 0.20.0 and earlier do this. Clones, snapshots and change events that take the value from a version follow. A
+  new plan with such a read can give other rows than 0.20.0 and says `linkedRows: "named"` too; a recorded plan without the
+  key, and a clone of its run, keep their rows (ADR 0017).
+- A rule, a copy or a `within` date reads the row the stored key names, where a contract `dependency` sets the foreign key.
+  The dependency gives every row of a value the same key, but the link read the row another pick named: over a branch
+  that a genre decides, `derive: branch_code, expr: branch.code` was right on one row in five, and `fluxsim verify`
+  failed the run. 0.20.0 and earlier do this. A new plan with such a read can give other rows than 0.20.0 and says
+  `linkedRows: "named"`. A recorded plan without the key, and a clone of its run, keep their rows (ADR 0022).
+- `fluxsim plan` refuses a rule of another table that reads on through a snapshot or a table of change events, over a link
+  whose key the projection sets (`FLX-3403`). An audit that read `change.subscription.status` got the value of another
+  subscription than the event names, on nearly every row, and `fluxsim verify` failed the run. The refusal names the rule,
+  the path and the key, and says what to read instead: the projected table holds its version's values under the
+  history's own names. A column of the projected table drawn `given` a column over such a link, or a foreign key it
+  copies through one, is refused too. The first followed another row's level, and `verify` did not see it. A bundle that declares such a link and reads nothing through it plans as before, and a
+  recorded plan replays as it was made (ADR 0027).
+- `fluxsim init` writes a bundle for a contract `derive` whose `percent` band lets some rows violate it when it cannot work out
+  the rule's bounds, as for a number that copies a parent's column or a text the profile says nothing of. It refused its own
+  bundle (`FLX-6205`), because it left the column nothing to draw those rows from. The column now keeps its own bins or
+  levels for the rows that violate the rule, and the summary says so. Where a column of a table it writes has none, `init` names
+  it and what the profile lacks. A kept draw also counts as a declared column, so a table `init` left out for declaring none is now
+  written, or named in that message.
+- `fluxsim init` no longer refuses its own bundle when a joined-row histogram (profile format `1-8-0`) would have a rule draw a
+  column the engine cannot draw there: one with NULLs under a rule that allows no violation, one that a date statistic, a
+  dependency, a `derive` or a copy already sets, a key, a column in a circle of rules, and a date read over an `asOf` link among others. When the plan
+  refuses a bundle and accepts it without such draws, `init` leaves out those it refuses and keeps the rest. The ledger lists
+  each histogram left out as unused, with the plan's reason. This comes before a projection, a history or a date
+  within its parent's lifetime is left out, and works with `--history` and `--window` too.
+- `fluxsim init` no longer writes a bundle that the plan it makes of it refuses because of a table of periods, events or snapshots.
+  It made that plan to count the rows of a periodic table, was refused, and wrote the bundle all the same. That plan still
+  stops at a row budget of its own (2,000,000 counted rows), and a bundle it refuses at a smaller scale is planned at its full size only when the
+  bundle's tables hold at most 1,000,000 rows together. Beyond either, run `fluxsim plan` as before.
+- When `fluxsim init` cannot write a bundle in any way, it reports the refusal of the bundle the profile asks for, without the draws
+  above. It reported the last refusal, which could be about what was missing after it had left out the history.
+- `fluxsim verify` holds a FLUX-side rule that generates to its band. It read none, so a `derive` generated at a share
+  of violating rows failed `verify` on the rows the run had made on purpose. A `derive` whose band asks for violating
+  rows that the run did not make passed, and now fails.
+- `fluxsim plan` refuses (`FLX-3403`) a table with a `history` whose primary or `unique` column is the foreign key of
+  a relationship too, when an entity can have more than one version. A history copies a foreign key on every version
+  of an entity, so the versions shared the key: 200 versions of 60 entities held 60 keys. The message names the column
+  and the relationship. Declare the key on a column of the version's own. **A bundle that 0.20.0 planned can be
+  refused now**; a recorded plan runs and replays as before, and **`fluxsim verify` fails a run that wrote such a
+  table**. That of 0.20.0 passed it, unless the relationship was `one_to_one` or another table pointed to the key.
+- `fluxsim plan` accepts a rule that reads a tracked column, a validity column or a column a rule sets of a table with
+  a `history` through a relationship that names one version: by the version's own primary key, or by the entity's key
+  and the validity start together. `plan` refused the rule (`FLX-6106`) with the advice to declare an `asOf` entry,
+  and refused that entry too (`FLX-3403`), since an `asOf` link is by the entity's key alone.
+- `fluxsim verify --scorecard-out` takes a file in a folder of the bundle, such as `out/scorecard.json` in a project
+  `fluxsim init` wrote. It used to refuse every place inside the bundle directory (`FLX-2125`). A file directly beside
+  the bundle's documents is still refused, and so is one in a folder the engine reads or fills: `run/`, where the
+  evidence pack puts the run, `store/`, which holds stored tables, and the records of earlier runs. `fluxsim ship` packs what lies in the bundle's folders, except the folder it writes to and state directories.
+  A name typed inside the bundle directory that a link further up leads out of it is refused (`FLX-2118`): name a file in
+  a folder of the bundle that is no link, or a place outside it.
+- `fluxsim init --history` no longer refuses its own bundle (`FLX-3403`) when the profile counts a
+  column the file tracks by another column of the table, or another column by it, or when the column
+  the file ends its entities on would be drawn given another. Such a pair is left out, and the
+  ledger lists the statistic as unused, with that reason.
+- `fluxsim init` reads the first starts of a history whose earliest or latest start the profile
+  withholds. The profile's outer bin then runs to the year 1, or to the year 9999, and `init`
+  dropped the whole histogram, so the entities started evenly over the window. The bin is now cut at
+  the window and keeps its count, and the report says that the days inside it are not known. A
+  histogram of first starts that still leaves the history without a `start` is named in the report,
+  with the reason; only `--json` said so before. A new bundle from such a profile differs from the
+  one written before.
+- `fluxsim init` writes the history of a table whose entity key is a whole number and whose profile
+  publishes the key's mean beside its histogram, as a default exact profile does. It cut the key's
+  bins to the mean, was left with fewer values than the history has entities and wrote no history.
+  Where the cut bins hold too few values, the key now keeps the bins the profile publishes, its
+  mean is read and not scored, and the report says so. This holds for `--history` too.
+- The refusals `FLX-2118` and `FLX-8003` quote a directory whose name is not plain text, such as one with a line break,
+  so the message stays on one line.
+- `fluxsim boundary commit` keeps nothing in its state directory when it refuses records whose
+  document no reader would take: a level or a name longer than 65,536 characters, or with more than
+  30 combining marks in a row. `fluxsim explain FLX-5044` names both limits.
+- Text is put in Unicode normal form C by one function, in time that grows with its length. The
+  result is the same text, so no digest moves and nothing more is refused.
+- `fluxsim verify`, `fluxsim ship` and `fluxsim run` refuse a `--trust-owner-key` of small order
+  (`FLX-5046`): such a key identifies no owner.
+- A dataset name in the lineage events and in `column-provenance.json` leaves out a credential that its binding location
+  carries percent-encoded, as it leaves out one that is written plainly. The location is read decoded as well, and the
+  expose is then named by its id. The rules are those for plain text, so an encoded `@` in the path counts, and so does a
+  pair whose name ends in `key`; a text encoded more than four times over counts too. A plan whose names change by this
+  says `lineageNames: "withoutEncodedCredentials"`, and its `planDigest` moves. Every other plan keeps its bytes, and a
+  recorded plan replays as it was made.
+  **Upgrading:** plan such a bundle again to drop the credential from these names.
+
+### Known issues
+
+- In a row of more than about 2,000 states, most of them with a share under one millionth, the bundle's own row may be impossible to
+  give in whole millionths, so `fluxsim clone entry add` refuses every row there. A row that does pass can still stop the clone.
+- A bundle whose own dwell is short can still stop a clone at a tick with `FLX-3406`. The check at the start of a clone compares
+  the expected number of steps in one tick with the cap. It leaves no room for chance, and it does not count a lag, or the
+  days before the first record when the records are dates and the tick is under a day.
+- `fluxsim verify` does not hold a FLUX-side `check` that generates no column to its band: it prints the share of rows that hold,
+  and a run outside the band passes. A `check` of the contract with the same band fails the run, so state such a limit there.
+- A history whose `parent` is a history too can give records to a parent that its `parentWhen` leaves out by the parent's latest
+  version: one version that meets the condition is enough. `fluxsim verify` prints no line for the `parentWhen` or the
+  `minChildren` of a history. Name a column in the condition that is the same on every version of the parent.
+- `fluxsim verify` can fail a right run in three cases: a copy with `sentinels` whose rule allows violating rows; such a copy on a
+  column with a `nullFraction`; and a `derive` from the row itself, followed by one over a link that allows violating rows, on a
+  column with a `nullFraction`. Leave out the band or the `nullFraction`.
+- `fluxsim init` exits 1 with `FLX-6208` when a profile dates a column through a link into a table with a history and the contract
+  names the same column as the table's `defaultAggTimeDimension`. Take that date pair out of the profile request.
+- The privacy section of the evidence report says that the engine read no data for a run that pins no profile, also when
+  `--committed-slice` gave `run`, `verify` or `ship` a file of records to check against.
+- `fluxsim verify` can fail a right run when the column that holds the end date of a history's parent is hidden: the line
+  `history:within_parent` then counts versions as outside their parent's lifetime. With a hidden start date the line covers no row
+  and reads as met. 0.20.0 does the same. A failure of this line alone says nothing about such a run.
+
 ## 0.20.0 - 2026-12-23
 
 A minor release. A living clone's population can grow: a history's `continuation` entry takes `arrivals`, a rate of
