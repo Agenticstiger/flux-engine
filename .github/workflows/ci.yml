@@ -1257,6 +1257,60 @@ jobs:
     with:
       newest: ${{ inputs.newest || false }}
 
+  # flux-spec as a user gets it. The other cells that read the FLUX examples install
+  # flux_spec from FLUX main; this one keeps the PyPI release and reads the examples at
+  # the tag of the floor in pyproject.toml, so a release of the engine is tested against
+  # the specification it says it needs.
+  published-spec:
+    name: Published flux_spec (the FLUX tag pyproject.toml requires)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: flux-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: flux-engine
+          persist-credentials: false
+
+      - name: The FLUX tag of the flux-spec floor
+        id: pin
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          import tomllib
+
+          with open("pyproject.toml", "rb") as handle:
+              needs = tomllib.load(handle)["project"]["dependencies"]
+          (floor,) = [m[1] for r in needs if (m := re.match(r"flux-spec>=([0-9.]+),", r))]
+          print(f"tag=v{floor}")
+          PY
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Agenticstiger/FLUX
+          ref: ${{ steps.pin.outputs.tag }}
+          path: FLUX
+          token: ${{ secrets.FLUX_SPEC_REPO_TOKEN || github.token }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
+          cache-dependency-path: |
+            flux-engine/pyproject.toml
+            flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
+
+      - name: Install flux_engine and flux-stats (dev extras)
+        run: bash scripts/ci_install.sh project --extra dev
+
+      - name: Run the seam, evidence and shipped-bundle suites
+        run: make test-published-spec
+
   # ------------------------------------------------------------- ci-gate
   # The one required status check on main.
   #
@@ -1287,6 +1341,7 @@ jobs:
       - kafka-extra
       - kafka-smoke
       - offline-journey
+      - published-spec
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

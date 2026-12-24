@@ -986,6 +986,17 @@ def test_a_base_tree_member_that_is_not_a_file_or_folder_inside_it_is_refused(
     assert {p.relative_to(dest).as_posix() for p in dest.rglob("*")} <= {"pkg", "pkg/ok.py"}
 
 
+def test_the_refusal_of_a_link_says_why_and_what_to_do(tmp_path: Path) -> None:
+    link = _member("pkg/link", tarfile.SYMTYPE, "ok.py")
+    archive = _tar(tmp_path, _member("pkg", b"5"), link)
+    dest = tmp_path / "tree"
+    dest.mkdir()
+    with archive.open("rb") as stream, pytest.raises(SystemExit) as refused:
+        bench.unpack_tree(stream, dest)
+    assert "'pkg/link', a symbolic link." in str(refused.value)
+    assert "pass --tree" in str(refused.value)
+
+
 def test_a_base_tree_of_files_and_folders_unpacks(tmp_path: Path) -> None:
     archive = _tar(
         tmp_path,

@@ -281,7 +281,16 @@ def unpack_tree(stream: IO[bytes], dest: Path) -> None:
             target = (root / member.name).resolve()
             inside = target == root or target.is_relative_to(root)
             if not (member.isreg() or member.isdir()) or os.path.isabs(member.name) or not inside:
-                sys.exit(f"--base-rev: refused archive member {member.name!r}")
+                why = (
+                    "a symbolic link"
+                    if member.issym()
+                    else "a hard link" if member.islnk() else "not a file or folder of the tree"
+                )
+                sys.exit(
+                    f"--base-rev: refused archive member {member.name!r}, {why}. Only regular "
+                    "files and folders inside the tree are unpacked: to measure this revision, "
+                    "check it out yourself and pass --tree."
+                )
             yield member
 
     with tarfile.open(fileobj=stream, mode="r|") as tar:
