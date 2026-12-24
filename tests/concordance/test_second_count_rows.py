@@ -15,13 +15,20 @@ from typing import Any, Dict, List, Set
 
 import pytest
 
-from flux_engine.concordance.integrity import link_integrity, unique_key
+from flux_engine.concordance.decoded import DecodedRows
+from flux_engine.concordance.integrity import (
+    key_columns,
+    link_integrity,
+    link_integrity_columns,
+    unique_key,
+)
 from flux_engine.concordance.rule_shares import RuleSource, rule_shares, stored_rows
 from flux_engine.generator.rules import model_from_contract
 from flux_engine.seam.keys import compile_keys
 
 from .second_count import (
     check_rows,
+    copy_rows,
     declared,
     dependency_rows,
     derive_rows,
@@ -34,7 +41,7 @@ duckdb = pytest.importorskip("duckdb")
 
 pytestmark = pytest.mark.unit
 
-SEEDS = range(6)
+SEEDS = range(4)
 BREAKS = (0, 1, 3, 12)
 
 
@@ -68,7 +75,11 @@ def _verify_lines(
         for name, held in {**tables, expose: rows}.items()
     }
     extension = worlds.BUNDLE["extensions"]["com.agentics.flux/1"]["emits"].get(expose)
-    source = RuleSource(extension=extension, counted=worlds.COUNTED)
+    source = RuleSource(
+        extension=extension,
+        counted=worlds.COUNTED,
+        copies=worlds.COPIES if expose == "loan" else (),
+    )
     found = rule_shares(worlds.CONTRACT, expose, stored, source)
     return {share.rule_id: share for share in found}
 
@@ -76,13 +87,17 @@ def _verify_lines(
 def _second(con: Any, expose: str) -> Dict[str, Any]:
     """The same lines, counted in DuckDB: the rows each covers and the rows that violate it."""
     out = {}
-    for rule in _declared_rules(expose):
-        count = (
-            dependency_rows
-            if "dependency" in rule
-            else derive_rows if "derive" in rule else check_rows
-        )
-        out[rule["id"]] = count(con, expose, rule, worlds.CONTRACT)
+    rules = _declared_rules(expose)
+    for place, rule in enumerate(rules):
+        if "dependency" in rule:
+            out[rule["id"]] = dependency_rows(con, expose, rule, worlds.CONTRACT)
+        elif "derive" in rule:
+            earlier = [item for item in rules[:place] if item.get("derive") == rule["derive"]]
+            out[rule["id"]] = derive_rows(con, expose, rule, worlds.CONTRACT, earlier=earlier)
+        else:
+            out[rule["id"]] = check_rows(con, expose, rule, worlds.CONTRACT)
+    if expose == "loan":
+        out["member.joined"] = copy_rows(con, expose, "joined", ["member"], worlds.CONTRACT)
     return out
 
 
@@ -95,6 +110,7 @@ def _compare(tables: Dict[str, List[List[Any]]]) -> Set[str]:
         counted, lines = _second(con, expose), _verify_lines(tables, expose, rows)
         named |= {(expose, name) for name in lines}
         assert set(counted) == set(lines), expose
+        dependencies = {rule["id"] for rule in _declared_rules(expose) if "dependency" in rule}
         for name, (covered, violating) in counted.items():
             holds = lines[name].holds
             assert (holds.satisfied, holds.total) == (
@@ -103,7 +119,7 @@ def _compare(tables: Dict[str, List[List[Any]]]) -> Set[str]:
             ), name
             if violating:
                 violated.add(name)
-            if name not in worlds.ROW_RULES:
+            if name in dependencies:
                 continue
             bad = [rows[number] for number in violating]
             good = [row for number, row in enumerate(rows) if number not in violating]
@@ -131,28 +147,44 @@ def test_broken_rows_are_counted_alike(seed: int, breaks: int) -> None:
 def test_every_rule_is_broken_somewhere() -> None:
     """Without this, a rule no break reaches would pass the comparison over right rows alone."""
     violated: Set[str] = set()
-    for seed in range(20):
-        violated |= _compare(worlds.broken(seed, worlds.right_rows(seed), 12))
+    for seed in range(16):
+        violated |= _compare(worlds.broken(seed, worlds.right_rows(seed), 40))
     every = {rule["id"] for expose in worlds.TYPES for rule in _declared_rules(expose)}
+    every.add("member.joined")
     assert violated == every
 
 
 def _relationship(tables: Dict[str, List[List[Any]]], child: str) -> Set[str]:
-    """Compare one relationship's checks over *tables*, and give the checks that do not hold."""
-    (link,) = compile_keys(worlds.CONTRACT).expose(child).relationships
-    lines = dict(
-        link_integrity(
+    """Compare *child*'s relationships over *tables*, and give the checks that do not hold.
+
+    ``verify`` counts over decoded columns and falls back to the rows; both are held to DuckDB.
+    """
+    con = _load(tables)
+    failed: Set[str] = set()
+    for link in compile_keys(worlds.CONTRACT).expose(child).relationships:
+        sides = [(child, link.from_columns), (link.target, link.to_columns)]
+        columns = [
+            key_columns(
+                DecodedRows(list(worlds.TYPES[name]), tables[name]), keys, worlds.spelled(name)
+            )
+            for name, keys in sides
+        ]
+        decoded = link_integrity_columns(link, *columns)
+        assert decoded is not None, link.name
+        by_rows = link_integrity(
             link,
             list(worlds.TYPES[child]),
             tables[child],
-            list(worlds.TYPES["member"]),
-            tables["member"],
-        ).checks
-    )
-    counted, undecided = relationship_checks(_load(tables), worlds.CONTRACT, child, "member")
-    assert not undecided
-    assert {name: (holds.satisfied, holds.total) for name, holds in lines.items()} == counted
-    return {name for name, (held, total) in counted.items() if held < total}
+            list(worlds.TYPES[link.target]),
+            tables[link.target],
+        )
+        counted, undecided = relationship_checks(con, worlds.CONTRACT, child, link.name)
+        assert not undecided, link.name
+        for found in (decoded, by_rows):
+            shares = {name: (held.satisfied, held.total) for name, held in found.checks}
+            assert shares == counted, link.name
+        failed |= {name for name, (held, total) in counted.items() if held < total}
+    return failed
 
 
 @pytest.mark.parametrize("child", ["card", "loan"])
@@ -165,21 +197,28 @@ def test_relationships_are_counted_alike(seed: int, breaks: int, child: str) -> 
 def test_every_relationship_check_is_broken_somewhere() -> None:
     """A repeated parent key is left out: the specification does not say what it counts."""
     failed: Set[str] = set()
-    for seed in range(20):
+    for seed in range(16):
         tables = worlds.broken(seed, worlds.right_rows(seed), 12)
         failed |= _relationship(tables, "card") | _relationship(tables, "loan")
     assert failed == {"found", "nulls", "oneToOne"}
 
 
-@pytest.mark.parametrize("name", ["member", "card", "loan"])
-def test_a_key_is_unique_in_both_counts_or_in_neither(name: str) -> None:
-    types = {column: kind for column, kind in worlds.TYPES[name].items()}
-    key = next(iter(types))
+@pytest.mark.parametrize(
+    "name, key",
+    [
+        ("member", ("id",)),
+        ("card", ("card_id",)),
+        ("loan", ("loan_id",)),
+        ("shelf", ("number", "room")),
+    ],
+)
+def test_a_key_is_unique_in_both_counts_or_in_neither(name: str, key: Any) -> None:
+    columns = list(worlds.TYPES[name])
     tables = worlds.right_rows(0)
     for repeated in (False, True):
         if repeated:
-            tables[name][1][0] = tables[name][0][0]
-        rows = [dict(zip(types, row, strict=True)) for row in tables[name]]
-        holds = unique_key(rows, [key], types)
-        second = second_unique_key(_load(tables), name, (key,))
+            for column in key:
+                tables[name][1][columns.index(column)] = tables[name][0][columns.index(column)]
+        holds = unique_key(DecodedRows(columns, tables[name]), list(key), worlds.spelled(name))
+        second = second_unique_key(_load(tables), name, key)
         assert (holds.satisfied == holds.total) == (second == (1, 1)) == (not repeated)

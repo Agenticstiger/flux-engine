@@ -5,7 +5,8 @@
 """A small library, with random rows: right by construction, then broken one cell at a time.
 
 The cells are written as a run writes them (a date as ``YYYY-MM-DD``, a decimal as text), so
-both counts read the same values.
+both counts read the same values. Members without a loan, loans without a member and loans
+whose two-column shelf key is half filled are all among the right rows.
 """
 
 from __future__ import annotations
@@ -13,13 +14,26 @@ from __future__ import annotations
 import copy
 import random
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 CITY = {"north": "Aarau", "south": "Lugano", "west": "Nyon"}
+BRANCHES = sorted(CITY)
+#: Shelves in each room; a branch keeps its books in the room of its own number.
+SHELVES = 3
+#: No right member has more loans than this.
+MOST_LOANS = 7
 
 TYPES = {
-    "member": {"id": "INTEGER", "joined": "DATE", "loans": "INTEGER", "fees": "DECIMAL(9,2)"},
+    "member": {
+        "id": "INTEGER",
+        "joined": "DATE",
+        "loans": "INTEGER",
+        "fees": "DECIMAL(9,2)",
+        "longest": "INTEGER",
+        "north": "INTEGER",
+    },
     "card": {"card_id": "INTEGER", "member_id": "INTEGER"},
+    "shelf": {"shelf_id": "INTEGER", "room": "INTEGER", "number": "INTEGER", "wing": "VARCHAR"},
     "loan": {
         "loan_id": "INTEGER",
         "member_id": "INTEGER",
@@ -29,14 +43,39 @@ TYPES = {
         "fee": "DECIMAL(7,2)",
         "branch": "VARCHAR",
         "city": "VARCHAR",
+        "room": "INTEGER",
+        "number": "INTEGER",
+        "late_fee": "DECIMAL(7,2)",
+        "term": "VARCHAR",
+        "joined": "DATE",
     },
 }
+_KEYS = {"member": "id", "card": "card_id", "shelf": "shelf_id", "loan": "loan_id"}
 
+#: The contract's rules of ``loan``, several derives of one column among them.
 RULES = [
     {"id": "due_after_taken", "check": "due >= taken"},
     {"id": "north_fee", "check": "fee <= 5.00", "when": "branch = 'north'"},
     {"id": "loan_days", "derive": "days", "expr": "DAYS_BETWEEN(taken, due)"},
+    {"id": "late_fee_of_fee", "derive": "late_fee", "expr": "ROUND(fee * 1.5, 1)"},
+    {"id": "term_in_the_north", "derive": "term", "expr": "'near'", "when": "branch = 'north'"},
+    {
+        "id": "term_of_loan",
+        "derive": "term",
+        "expr": "CASE WHEN days > 14 THEN 'long' ELSE 'short' END",
+    },
+    {"id": "known_branch", "check": "branch IN ('north', 'south', 'west')"},
+    {
+        "id": "within_limits",
+        "check": "NOT (days > 29) AND COALESCE(fee, 0) BETWEEN 0 AND 5.00 OR days < 0 - 100",
+    },
+    {
+        "id": "shelf_of_branch",
+        "check": "shelf.wing = branch",
+        "when": "room IS NOT NULL AND number IS NOT NULL",
+    },
     {"id": "city_of_branch", "dependency": {"from": ["branch"], "to": ["city"]}},
+    {"id": "city_of_shelf", "dependency": {"from": ["room", "number"], "to": ["city"]}},
     {
         "id": "taken_after_joining",
         "check": "taken >= member.joined",
@@ -61,25 +100,31 @@ MEMBER_RULES = [
             "ifNone": 0,
         },
     },
+    {
+        "id": "longest_of_member",
+        "derive": "longest",
+        "aggregate": {"function": "max", "column": "days", "from": "loan", "via": "member"},
+    },
+    {
+        "id": "north_of_member",
+        "derive": "north",
+        "aggregate": {
+            "function": "count",
+            "from": "loan",
+            "via": "member",
+            "filter": "branch = 'north'",
+        },
+    },
 ]
 #: The relationships a run lays out by a count of children, which is when an aggregate is counted.
 COUNTED = frozenset({("loan", "member")})
+#: The copy the shared column of the relationship makes, as a run records it.
+COPIES = (("member.joined", "joined", "member.joined", None),)
 
-#: A sum over a member's loans is more than the contract language writes, so the bundle holds it.
+#: A count of a member's loans inside an expression is more than the contract language writes.
 BUNDLE_RULES = [
-    {"id": "few_loans", "language": "flux-expr/2", "check": "COUNT(CHILDREN.loan) <= 5"}
+    {"id": "few_loans", "language": "flux-expr/2", "check": f"COUNT(CHILDREN.loan) <= {MOST_LOANS}"}
 ]
-
-#: The rules whose lines count each row by itself, so that the rows they name can be handed back.
-ROW_RULES = (
-    "due_after_taken",
-    "north_fee",
-    "loan_days",
-    "taken_after_joining",
-    "few_loans",
-    "loans_of_member",
-    "fees_of_member",
-)
 
 _SPELLED = {
     "INTEGER": "INT",
@@ -90,21 +135,22 @@ _SPELLED = {
 }
 
 
-def _schema(name, required):
-    return [
-        {
-            "name": column,
-            "type": _SPELLED[kind],
-            **({"required": True} if column == required else {}),
-        }
-        for column, kind in TYPES[name].items()
-    ]
+def spelled(name):
+    """The column types of one table as the contract writes them."""
+    return {column: _SPELLED[kind] for column, kind in TYPES[name].items()}
 
 
-def _expose(name, key, relationships=(), invariants=()):
+def _expose(name, relationships=(), invariants=()):
+    key = _KEYS[name]
     return {
         "exposeId": name,
-        "contract": {"schema": _schema(name, key), "invariants": list(invariants)},
+        "contract": {
+            "schema": [
+                {"name": column, "type": kind, **({"required": True} if column == key else {})}
+                for column, kind in spelled(name).items()
+            ],
+            "invariants": list(invariants),
+        },
         "semantics": {
             "entities": [{"name": name, "type": "primary", "expr": key}],
             "relationships": list(relationships),
@@ -112,14 +158,15 @@ def _expose(name, key, relationships=(), invariants=()):
     }
 
 
-def _to_member(cardinality, join):
+def _link(to, cardinality, join, source, target, **extra):
     return {
-        "name": "member",
-        "to": "member",
-        "fromColumns": ["member_id"],
-        "toColumns": ["id"],
+        "name": to,
+        "to": to,
+        "fromColumns": source,
+        "toColumns": target,
         "cardinality": cardinality,
         "joinType": join,
+        **extra,
     }
 
 
@@ -128,9 +175,24 @@ CONTRACT = {
     "kind": "DataProduct",
     "id": "library.loans",
     "exposes": [
-        _expose("member", "id", invariants=MEMBER_RULES),
-        _expose("card", "card_id", [_to_member("one_to_one", "inner")]),
-        _expose("loan", "loan_id", [_to_member("many_to_one", "left")], RULES),
+        _expose("member", invariants=MEMBER_RULES),
+        _expose("card", [_link("member", "one_to_one", "inner", ["member_id"], ["id"])]),
+        _expose("shelf"),
+        _expose(
+            "loan",
+            [
+                _link(
+                    "member",
+                    "many_to_one",
+                    "left",
+                    ["member_id"],
+                    ["id"],
+                    sharedColumns=["joined"],
+                ),
+                _link("shelf", "many_to_one", "left", ["room", "number"], ["room", "number"]),
+            ],
+            RULES,
+        ),
     ],
 }
 
@@ -139,7 +201,12 @@ BUNDLE = {
     "spec": {
         "emits": [{"exposeId": name, "productRef": "library.loans"} for name in TYPES],
     },
-    "extensions": {"com.agentics.flux/1": {"emits": {"member": {"rules": BUNDLE_RULES}}}},
+    "extensions": {
+        "com.agentics.flux/1": {
+            "copies": True,
+            "emits": {"member": {"rules": BUNDLE_RULES}},
+        }
+    },
 }
 
 
@@ -151,18 +218,31 @@ def _maybe(rng, value):
     return None if rng.random() < 0.1 else value
 
 
+def _money(value):
+    return f"{value:.2f}"
+
+
 def right_rows(seed, loans=40, members=8):
     """Rows of each table that hold every rule and every declared key."""
     rng = random.Random(seed)
-    member = [[number, _day(rng).isoformat(), 0, 0] for number in range(members)]
-    card = [[number, number] for number in range(members // 2)]
+    joined = [_day(rng) for _ in range(members)]
+    shelf = [
+        [room * SHELVES + number, room, number, branch]
+        for room, branch in enumerate(BRANCHES)
+        for number in range(SHELVES)
+    ]
     loan = []
     for number in range(loans):
-        borrower = _maybe(rng, number % members)
-        joined = date.fromisoformat(member[borrower or 0][1])
-        taken = joined + timedelta(days=rng.randrange(60))
+        # The last two members never borrow.
+        borrower = _maybe(rng, number % (members - 2))
+        since = joined[borrower or 0]
+        taken = since + timedelta(days=rng.randrange(60))
         days = rng.randrange(30)
-        branch = rng.choice(sorted(CITY))
+        room = rng.randrange(len(BRANCHES))
+        branch = BRANCHES[room]
+        fee = Decimal(rng.randrange(0, 501)) / 100
+        late = (fee * Decimal("1.5")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        term = "near" if branch == "north" else "long" if days > 14 else "short"
         loan.append(
             [
                 number,
@@ -170,15 +250,31 @@ def right_rows(seed, loans=40, members=8):
                 taken.isoformat(),
                 (taken + timedelta(days=days)).isoformat(),
                 days,
-                f"{rng.randrange(0, 501) / 100:.2f}",
+                _money(fee),
                 branch,
                 CITY[branch],
+                _maybe(rng, room),
+                _maybe(rng, rng.randrange(SHELVES)),
+                _money(late),
+                term,
+                None if borrower is None else since.isoformat(),
             ]
         )
-    for row in member:
-        fees = [Decimal(loaned[5]) for loaned in loan if loaned[1] == row[0]]
-        row[2], row[3] = len(fees), f"{sum(fees, Decimal(0)):.2f}"
-    return {"member": member, "card": card, "loan": loan}
+    member = []
+    for number in range(members):
+        held = [row for row in loan if row[1] == number]
+        member.append(
+            [
+                number,
+                joined[number].isoformat(),
+                len(held),
+                _money(sum((Decimal(row[5]) for row in held), Decimal(0))),
+                max((row[4] for row in held), default=None),
+                sum(1 for row in held if row[6] == "north"),
+            ]
+        )
+    card = [[number, number] for number in range(members // 2)]
+    return {"member": member, "card": card, "shelf": shelf, "loan": loan}
 
 
 def _another(rng, table, column):
@@ -186,26 +282,34 @@ def _another(rng, table, column):
     if rng.random() < 0.25:
         return None
     kind = TYPES[table][column]
-    if column in ("member_id", "id"):
+    if column == "member_id":
         return rng.randrange(12)
+    if column in ("room", "number"):
+        return rng.randrange(SHELVES + 1)
     if kind == "INTEGER":
         return rng.randrange(40)
     if kind == "DATE":
         return _day(rng).isoformat()
+    if column == "term":
+        return rng.choice(["near", "long", "short"])
     if kind == "VARCHAR":
-        return rng.choice(sorted(CITY) if column == "branch" else sorted(CITY.values()))
-    return f"{rng.randrange(-200, 900) / 100:.2f}"
+        return rng.choice(BRANCHES if column in ("branch", "wing") else sorted(CITY.values()))
+    return _money(Decimal(rng.randrange(-200, 900)) / 100)
 
 
 def broken(seed, tables, breaks):
-    """*tables* with *breaks* cells changed. The keys of ``loan`` and ``card`` are left alone."""
+    """*tables* with *breaks* cells changed.
+
+    Every table's own key is left alone, and so is the shelves' two-column key: what a repeated
+    parent key counts is not settled.
+    """
     rng = random.Random(seed)
     out = copy.deepcopy(tables)
     cells = [
         (table, column)
         for table, columns in TYPES.items()
         for column in columns
-        if column not in ("loan_id", "card_id", "id")
+        if column != _KEYS[table] and not (table == "shelf" and column in ("room", "number"))
     ]
     for _ in range(breaks):
         table, column = rng.choice(cells)
