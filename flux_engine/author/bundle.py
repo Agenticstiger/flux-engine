@@ -195,6 +195,7 @@ from flux_engine.author.projection import (
     say_per_entity,
     span_primary_key,
 )
+from flux_engine.author.range_held import drop_missed_histograms, hold_given_bins
 from flux_engine.author.ranges import column_range
 from flux_engine.author.relationship_settings import Tie, plan_relationship_settings
 from flux_engine.author.replace import (
@@ -933,6 +934,7 @@ def _settle_expose(
         drawn_by_cliques=set(drawn),
         set_by_history=set_by_history,
     )
+    hold_given_bins(authored.columns, contexts, authored.drawn_by_cliques)
 
 
 #: Why a column a dependency sets is drawn from its statistic per entity.
@@ -5985,6 +5987,9 @@ def _author_bundle(
         [expose for expose in planned.drawn if expose.skipped is None],
         _follows_the_entity(planned.authored, histories),
     )
+    for expose in planned.drawn:
+        if expose.skipped is None:
+            drop_missed_histograms(expose, _withdraw_properties)
     dated = _dated_columns(planned, window, fallbacks, histories, projections, declared)
     if inputs.history is None:
         # A history file's own periods entries are read as written; plan refuses a bad one.

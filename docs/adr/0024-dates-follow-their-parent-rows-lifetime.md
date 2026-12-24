@@ -728,3 +728,20 @@ tables with dates, about two thirds of a worker's time was spent making parent r
 - **Limits.** A child is cut when the run next looks, between emits and when the join of that emit asks, so
   it can wait for the emit the run is on, and a chain is cut level by level. A parent small enough to be made
   whole in the run's own process is not given to the workers: its children's slices make those parent rows.
+
+## Amendment of 2026-12-24: a plan names a derived column its date can take out of its range
+
+`plan` cuts a drawn date to its own contract range and notes a date that something else sets. A number a contract `derive`
+counts from a date, such as the months since a fixed day, declares a range too, and nothing holds it there: the derive
+sets the column on every row, `plan` said nothing, and `verify` counted the rows outside after the run.
+
+- **The note.** For an unconditional contract `derive` that reads one `DATE` column and nothing else, where the date is drawn
+  from its own statistics or the run's window, `plan` evaluates the derive on the days the draw can give, with the evaluator that
+  sets the column. When a day gives a value outside the derived column's range, `plan` and `run` print one note: the
+  column, its range, the date and the derive, the days drawn from and how many of them leave the range.
+- **At most 1,000 days.** A longer draw is looked at on 1,000 days spread evenly over it, both ends included, and
+  the note says how many were looked at. A few days between them can go unnoticed; `verify` still counts every row.
+- **A note, not a refusal.** A run that nobody verifies keeps working, and the days say nothing of how many rows fall on them.
+  A plan's document and digest hold nothing of it.
+- **Not read:** a derive with a `when`, of two columns or through a link, and a date a rule, a key, a history or a projection
+  sets.

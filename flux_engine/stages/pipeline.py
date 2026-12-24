@@ -911,8 +911,20 @@ def _layouts_of(plans: Sequence[GeneratorPlan], root: SeedTreeRoot) -> Dict[str,
     return {expose_id: chain for expose_id, _, chain in _history_chains(plans, root, _noted)}
 
 
+def _derived_range_notes(
+    outcome: Union[EmitOutcome, HiddenOutcome], emits: Sequence[ResolvedEmit]
+) -> Tuple[str, ...]:
+    """The notes of the derived columns a drawn date can take out of their ranges; the reader loads with rules only."""
+    if outcome.plan is None or outcome.plan.rules is None:
+        return ()
+    from flux_engine.stages._derived_ranges import derived_range_notes
+
+    set_elsewhere = _related_of(outcome.resolved) | uncut_columns(outcome.resolved, emits)
+    return derived_range_notes(outcome.resolved, outcome.plan, set_elsewhere)
+
+
 def advice_notes(result: PipelineResult) -> Tuple[str, ...]:
-    """The advice a plan prints, one sentence each: period ends, end shares, parent bounds, version rows, associations and range cuts."""
+    """The advice a plan prints, one sentence each: period ends, end shares, parent bounds, version rows, associations, range cuts and derived ranges."""
     outcomes: List[Union[EmitOutcome, HiddenOutcome]] = [*result.emits, *result.hidden_emits]
     plans = _plans_of(result.emits, result.hidden_emits)
     emits = [outcome.resolved for outcome in outcomes]
@@ -938,6 +950,7 @@ def advice_notes(result: PipelineResult) -> Tuple[str, ...]:
                 SetBy(_related_of(outcome.resolved), result.bounds.ranges),
             )
         )
+        + tuple(note for outcome in outcomes for note in _derived_range_notes(outcome, emits))
         + tuple(
             note
             for outcome in outcomes

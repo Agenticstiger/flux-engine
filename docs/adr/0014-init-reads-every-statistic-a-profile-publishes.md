@@ -382,3 +382,24 @@ that they are for the violating rows alone. It declares no range and no property
 the column's own statistics do not bound. A column with neither bins nor levels, such as an identifier, ends `init`, where its
 table is written, with a message that names the column and what the profile lacks: a target lies strictly inside the band, so a run cannot be told to
 violate the rule on no row.
+
+## Amendment of 2026-12-24: a grouped draw and a histogram property keep to the contract's range
+
+Section 3 clips a number column's own bins to the range its contract declares. Two things came after the clip.
+
+- **Grouped bins.** A column drawn given another takes the bins of the grouped histogram, which replaced the clipped ones,
+  so rows were drawn past the range and `verify` failed the run. Those bins are now cut at the range as the column's own
+  are. Each group keeps its weights inside; a group with no record left there is drawn evenly over what the range leaves.
+  Bins past the range that no group counts a record in stay, since no row was drawn there.
+- **A histogram the cut draw cannot meet.** The check keeps the profile's bins (section 3), so a range that leaves a small
+  part of the published records leaves the run far from the published shares, and `verify` failed it. Where the range
+  takes away records of a published cell, `init` compares what the draw gives each published cell with the published share, as
+  `verify` does. A histogram property past its own tolerance and the widening of its sampling is left out, with the
+  reason among the column's assumptions. The histogram still shapes the draw. One within the margin stays, and so does
+  one of a noisy release, whose margin the noise widens.
+
+Two kinds of bundle are written differently: one whose grouped draw could leave the range, and one whose histogram
+property lay past its margin. With few rows or a bin that barely crosses the range, a run of the first kind could
+verify by chance; its bins are cut all the same. A draw inside the range and a property within its margin keep their
+bytes. A column a noisy clique draws is not touched, and a histogram whose groups do not all publish a size is not judged. No
+recorded plan moves.

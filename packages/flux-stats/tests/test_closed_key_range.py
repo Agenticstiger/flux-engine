@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A key's range is closed: ``min == max`` is one key (SEAM-FIDELITY-SPEC section 1).
+"""A range is closed: ``min == max`` is one value (SEAM-FIDELITY-SPEC section 1).
 
 Pinned here:
 
@@ -10,8 +10,8 @@ Pinned here:
   a primary or unique entity's column, the one column a relationship targets, and the one
   column of a ``one_to_one`` relationship, the last two unless the expose keeps a validity
   window;
-* a key's range of one value parses, and a range of any other column with ``min == max``
-  is still refused, as is an inverted key range.
+* a range of one value parses on a key and on any other column, a DATE in either of its
+  spellings, and an inverted range is refused on both.
 """
 
 from __future__ import annotations
@@ -144,32 +144,44 @@ def test_a_key_range_of_one_value_is_one_key() -> None:
     assert declared.interval.width == 0
 
 
-@pytest.mark.parametrize(
-    ("column", "bounds"),
-    [
-        ("city", {"min": "7", "max": "7"}),  # not a key: a range keeps max above min
-        ("gym_id", {"min": "8", "max": "7"}),  # a key range is closed, never inverted
-    ],
-)
-def test_an_empty_or_inverted_range_is_still_refused(column: str, bounds: Any) -> None:
+@pytest.mark.parametrize("bounds", [{"min": "7", "max": "7"}, {"min": 7, "max": "7.0"}])
+def test_a_range_of_one_value_reads_on_a_column_that_is_no_key(bounds: Any) -> None:
     raw = copy.deepcopy(BLOCK)
-    raw["columns"][column] = {"range": bounds}
+    raw["columns"]["dues"] = {"range": bounds}
+    raw["columns"]["member_id"] = raw["columns"].pop("gym_id")
+    del raw["columns"]["city"]
+    raw["properties"] = []
+    block = parse_fidelity_block(raw, expose=expose_from_contract(CONTRACT, "member"))
+    assert block.columns["dues"].lower == block.columns["dues"].upper == 7
+
+
+@pytest.mark.parametrize("day", ["2026-01-01", "20454", 20454])
+def test_a_date_range_of_one_day_reads_in_each_spelling(day: Any) -> None:
+    raw = copy.deepcopy(BLOCK)
+    raw["columns"] = {"valid_from": {"range": {"min": day, "max": day}}}
+    raw["properties"] = []
+    block = parse_fidelity_block(raw, expose=expose_from_contract(CONTRACT, "hours"))
+    assert block.columns["valid_from"].lower == block.columns["valid_from"].upper == 20454
+
+
+@pytest.mark.parametrize("column", ["city", "gym_id"])
+def test_an_inverted_range_is_still_refused(column: str) -> None:
+    raw = copy.deepcopy(BLOCK)
+    raw["columns"][column] = {"range": {"min": "8", "max": "7"}}
     raw["properties"] = []
     with pytest.raises(FluxError) as caught:
         parse_fidelity_block(raw, expose=expose_from_contract(CONTRACT, "gym"))
     assert caught.value.code.code == "FLX-5030"
-    assert "empty or inverted" in str(caught.value)
+    assert "its max lies below its min" in str(caught.value)
 
 
-def test_an_expose_that_names_no_key_reads_as_before() -> None:
-    """A stand-in expose without ``key_columns`` keeps the old rule for every column."""
+def test_an_expose_that_names_no_key_reads_a_range_of_one_value() -> None:
+    """The rule is the range's own, so a stand-in expose without ``key_columns`` has it too."""
     from flux_stats.fidelity import DeclaredExpose
 
     expose = DeclaredExpose(expose_id="gym", column_names=("gym_id", "code", "city"))
-    raw = copy.deepcopy(BLOCK)
-    with pytest.raises(FluxError) as caught:
-        parse_fidelity_block(raw, expose=expose)
-    assert caught.value.code.code == "FLX-5030"
+    block = parse_fidelity_block(copy.deepcopy(BLOCK), expose=expose)
+    assert block.columns["gym_id"].interval.width == 0
 
 
 def test_a_contract_of_a_fluid_version_that_declares_no_keys_names_none() -> None:
