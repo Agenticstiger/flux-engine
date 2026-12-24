@@ -56,9 +56,9 @@ options:
                         directory or an object store URL) or
                         kafka:HOST:PORT[,HOST:PORT...] (`fluxsim plugins`
                         lists them)
-  --sink-opt KEY=VALUE  a --sink setting, repeatable, for example row-group-
-                        size=100000 or uri=sim.duckdb; never a password: pass
-                        uri-env=VAR instead
+  --sink-opt KEY=VALUE  a --sink setting, repeatable with each key once, for
+                        example row-group-size=100000 or uri=sim.duckdb; never
+                        a password: pass uri-env=VAR instead
   --allow-generator NAME
                         allow the generator plugin of that entry-point name to
                         be imported and run, when apply generates the rows

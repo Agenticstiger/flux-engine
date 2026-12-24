@@ -718,3 +718,26 @@ def test_a_write_with_a_mode_gives_the_file_that_mode_whatever_the_umask(
     assert (tmp_path / "private.json").stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "shared.json").stat().st_mode & 0o777 == 0o644
     assert (tmp_path / "private.json").read_bytes() == b"{}\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"), [("runs", "runs"), ("läufe 2026", "läufe 2026"), ("a\nb", "a\\nb")]
+)
+def test_a_refused_name_is_printed_on_one_line(tmp_path: Path, name: str, shown: str) -> None:
+    target = tmp_path / name
+    target.write_text("x", encoding="utf-8")
+    with pytest.raises(FluxError) as refused:
+        require_real_directory(target)
+    assert "\n" not in str(refused.value) and f"{shown}" in str(refused.value)
+    assert ("'" in str(refused.value)) is (name != shown)
+
+
+@SYMLINKS
+def test_a_link_with_a_line_break_in_its_name_is_printed_on_one_line(tmp_path: Path) -> None:
+    (tmp_path / "a\nb").symlink_to(tmp_path)
+    with pytest.raises(FluxError) as refused:
+        refuse_links_within(tmp_path)
+    assert "\n" not in str(refused.value) and "a\\nb" in str(refused.value)
+    with pytest.raises(FluxError) as refused:
+        require_real_directory(tmp_path / "a\nb")
+    assert "\n" not in str(refused.value) and "a\\nb" in str(refused.value)

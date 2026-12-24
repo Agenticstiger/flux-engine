@@ -74,16 +74,16 @@ options:
                         clone cannot be resumed against it
   --yes                 agree to the commands --local shows, and do not ask
                         (needed where there is no terminal)
-  --to-opt KEY=VALUE    a setting of a Kafka --to target, repeatable, as
-                        --sink-opt of fluxsim run takes them (audience=,
-                        topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=,
-                        retention=, replication-factor=, sasl-username-
-                        env=VAR); commit-every is read and ignored, since a
-                        tick is one transaction; also progress-topic=NAME
-                        (default: one made from the clone's id) and
-                        profile=FILE (the profile an external audience is held
-                        to). Never a password: pass the name of an environment
-                        variable
+  --to-opt KEY=VALUE    a setting of a Kafka --to target, repeatable with each
+                        key once, as --sink-opt of fluxsim run takes them
+                        (audience=, topic-prefix=, key.EXPOSE=,
+                        timestamp.EXPOSE=, retention=, replication-factor=,
+                        sasl-username-env=VAR); commit-every is read and
+                        ignored, since a tick is one transaction; also
+                        progress-topic=NAME (default: one made from the
+                        clone's id) and profile=FILE (the profile an external
+                        audience is held to). Never a password: pass the name
+                        of an environment variable
   --clone-dir CLONE_DIR
                         the new directory the clone lives in (default:
                         clones/<simulation name> in the state directory)

@@ -19,6 +19,7 @@ from flux_engine.cli._args import (
     _add_json_flag,
     _add_state_dir,
     _digest_type,
+    _EachKeyOnceAction,
     _kv_pairs,
     _scale_type,
     _signing_key_type,
@@ -213,7 +214,7 @@ _YES_HELP = (
     "agree to the commands --local shows, and do not ask (needed where there is no terminal)"
 )
 _TO_OPT_HELP = (
-    "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them "
+    "a setting of a Kafka --to target, repeatable with each key once, as --sink-opt of fluxsim run takes them "
     "(audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, "
     "sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; "
     "also progress-topic=NAME (default: one made from the clone's id) "
@@ -412,7 +413,11 @@ def _add_resume_parser(
         ),
     )
     resume_p.add_argument(
-        "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+        "--to-opt",
+        action=_EachKeyOnceAction,
+        type=_to_opt_type,
+        metavar="KEY=VALUE",
+        help=_TO_OPT_HELP,
     )
     _add_wait(resume_p)
     _add_state_dir(resume_p)
@@ -578,7 +583,11 @@ def _add_up_parser(
     up_p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
     up_p.add_argument("--yes", action="store_true", help=_YES_HELP)
     up_p.add_argument(
-        "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+        "--to-opt",
+        action=_EachKeyOnceAction,
+        type=_to_opt_type,
+        metavar="KEY=VALUE",
+        help=_TO_OPT_HELP,
     )
     up_p.add_argument(
         "--clone-dir",

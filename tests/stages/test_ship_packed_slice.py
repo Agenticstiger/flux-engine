@@ -195,3 +195,23 @@ def test_a_state_directory_spelled_with_other_case_is_still_left_out(tmp_path: P
     shipped = _ship(bundle, spelled, tmp_path / "out", outside)
     assert shipped.exit_code == 0, shipped.stderr
     assert not [name for name in _members(tmp_path / "out") if "/.flux" in f"/{name}".lower()]
+
+
+@pytest.mark.parametrize("itself", [True, False], ids=["state-directory", "earlier-run"])
+def test_a_directory_with_a_line_break_in_its_name_is_refused_on_one_line(
+    tmp_path: Path, itself: bool
+) -> None:
+    """The refusal quotes the path, so a name cannot start a line of its own in the output."""
+    from flux_engine.core.errors import FluxError
+    from flux_engine.stages.ship import _refuse_packed_records
+
+    run_id = "0123456789abcdef"
+    bundle = tmp_path / "library\nloans"
+    (bundle / "runs" / run_id).mkdir(parents=True)
+    (bundle / "runs" / run_id / "plan.json").write_text("{}", encoding="utf-8")
+    state = bundle if itself else tmp_path / "state"
+    with pytest.raises(FluxError) as refused:
+        _refuse_packed_records({}, bundle, RunLayout.for_state_dir(state, run_id))
+    assert refused.value.code.code == "FLX-8003"
+    assert "\n" not in str(refused.value) and "library\\nloans" in str(refused.value)
+    assert ("is the bundle directory" in str(refused.value)) is itself
