@@ -1257,16 +1257,6 @@ jobs:
     with:
       newest: ${{ inputs.newest || false }}
 
-  # ------------------------------------------------------------- ci-gate
-  # The one required status check on main.
-  #
-  # A branch-protection context is the job NAME alone, so requiring
-  # "Test (ubuntu-latest, Python 3.12, full)" directly means the day someone
-  # edits the matrix that context stops being produced and main quietly stops
-  # being protected by it. This job's name never changes, and it fails unless
-  # every job above reports success. A skipped or cancelled dependency is a
-  # failure here, not a pass. Every job it needs runs on every event, so
-  # `skipped` never has an innocent explanation.
   # flux-spec as a user gets it. The other cells that read the FLUX examples install
   # flux_spec from FLUX main; this one keeps the PyPI release and reads the examples at
   # the tag of the floor in pyproject.toml, so a release of the engine is tested against
@@ -1318,9 +1308,19 @@ jobs:
       - name: Install flux_engine and flux-stats (dev extras)
         run: bash scripts/ci_install.sh project --extra dev
 
-      - name: Run the suites that read the FLUX examples
+      - name: Run the seam, evidence and shipped-bundle suites
         run: make test-published-spec
 
+  # ------------------------------------------------------------- ci-gate
+  # The one required status check on main.
+  #
+  # A branch-protection context is the job NAME alone, so requiring
+  # "Test (ubuntu-latest, Python 3.12, full)" directly means the day someone
+  # edits the matrix that context stops being produced and main quietly stops
+  # being protected by it. This job's name never changes, and it fails unless
+  # every job above reports success. A skipped or cancelled dependency is a
+  # failure here, not a pass. Every job it needs runs on every event, so
+  # `skipped` never has an innocent explanation.
   ci-gate:
     name: CI gate
     if: always()

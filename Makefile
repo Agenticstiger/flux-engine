@@ -42,13 +42,15 @@
 #                             test-memo-check-shard (MEMO_SHARDS shards);
 #                             test-memo-check is the unsharded form, for a
 #                             local run
+#   Published flux_spec       test-published-spec; not in ci-local, which reads ../FLUX
+#                             as it is and already runs these tests
 #   CI gate                   aggregate only, no target of its own
 
 .PHONY: ci-local lint format-check typecheck imports register-lint guardrail skills-check reuse proof-guard test-sandbox \
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
         fast-durations test-vectors test-digests test-memo-check test-memo-check-shard memo-partition test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
-        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration kafka-failures kafka-smoke \
+        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration kafka-failures kafka-smoke test-published-spec \
         third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench \
         docs-tools docs-prose docs-markdown docs-links docs-links-external citation-check docs-guards docs-lint
 
@@ -404,7 +406,7 @@ test:
 # Mirrors the `Published flux_spec` job, which checks out ../FLUX at the released tag of
 # the flux-spec floor and keeps flux-spec from PyPI.
 test-published-spec:
-	$(BIN)pytest $(OFFLINE) -m "not slow" $(PARALLEL) tests/test_flux_examples_gate.py \
+	$(BIN)pytest $(OFFLINE) $(PARALLEL) tests/test_flux_examples_gate.py \
 		tests/seam tests/evidence tests/stages/test_scenario_emit.py \
 		tests/stages/test_ship_fidelity_bundle.py tests/acceptance/test_public_verify.py
 

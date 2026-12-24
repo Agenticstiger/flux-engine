@@ -358,9 +358,9 @@ three checks: `CI gate`, `Changelog fragment` and `Prose, structure, links and c
 A workflow behind one of them needs a `merge_group` trigger, or the queue waits for a check
 that never reports.
 
-The ruleset `main merge queue` squashes, asks every check of the group to be green, builds
-up to 5 entries at once, merges up to 5 at a time, waits up to 5 minutes for more entries,
-and gives the checks 60 minutes.
+The ruleset `main merge queue` squashes and merges a group only when every entry of it
+passes the required checks. It builds up to 5 entries at once, merges up to 5 at a time,
+needs only one entry to merge, and gives the checks 60 minutes.
 
 `dco.yml` and `first-run.yml` run on pull requests and are not required checks, so they
 have no `merge_group` trigger.
