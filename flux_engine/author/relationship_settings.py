@@ -515,8 +515,9 @@ def _expression_draw(
     context.plan.candidates.append((tokens, column))
     if tokens in context.held_back:
         return (
-            f"{context.held_back[tokens]}. Without this draw nothing makes the rows hold rule {rule!r}, "
-            "so `fluxsim verify` fails a run in which more rows break it than it allows"
+            f"{context.held_back[tokens]}. Unless another statistic draws the column for rule {rule!r}, "
+            "nothing makes the rows hold that rule, and `fluxsim verify` fails a run in which more rows "
+            "break it than it allows"
         )
     if key in context.claimed:
         return f"another statistic already sets the draw of column {column!r}"
