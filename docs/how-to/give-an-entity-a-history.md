@@ -442,11 +442,13 @@ Every refusal comes before a row exists.
   - with `parent.lifetime: true`, a parent whose lifetime leaves room for not even one version of an entity, and a parent emit that declares a history without carrying the lifetime columns;
   - `dayBefore` on TIMESTAMP columns;
   - a primary key other than one column, or the natural entity's columns and the start;
-  - an `activation`, tracked or end column that is a key, a validity column or a column a rule sets, a tracked column that is not categorical, and an `end.value` that appears anywhere but the last version;
+  - an `activation`, tracked or end column that is a key or a validity column, a tracked column that is not categorical, and an `end.value` that appears anywhere but the last version;
   - a DATE or TIMESTAMP column of the emit that declares no range, since it would be drawn inside the window and move with it, and a range or bin outside the window, which is only a warning on another table;
   - an `asOf` entry whose relationship does not point at a history, and a required column that a rule sets through an `asOf` link (above).
 - `FLX-6203`: a `lifetimes` or `within` entry on the start, the end or the activation column, which would be a second source for one value.
 - `FLX-6106`: a path into a history's emit reads a tracked, validity or rule column without an `asOf` entry.
+- `FLX-6203`: a rule on the end column (`end.column`), which would be a second source for it as well.
+- `FLX-6210`: a rule of any form that sets a column the history sets: the natural entity, the start, the end, the `activation` column or a tracked column. Let the rule read the column and set another, or stop tracking it.
 - `FLX-6210`: a rule that reads `previous` with a window over siblings, or `previous` on a versioned emit that has no history.
 
 Every one of them reads declared values and the layout's counts, never a drawn row.

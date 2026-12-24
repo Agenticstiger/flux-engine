@@ -281,7 +281,7 @@ FLX_6210 = register(
     "band with a lower bound above zero, a dependency `to` column that is an identifier, is "
     "drawn given another or declares no draw and is not a foreign key, a rule of any form on a "
     "column the emit's history sets itself (its natural entity, the start or the end of its "
-    "validity window, its activation column: let the entity or the date determine the other "
+    "validity window, its activation column, a tracked column: let the entity or the date determine the other "
     "columns, or leave the column out of the rule), a "
     "month or year difference, a rule that reads another row (previous, children, and any "
     "rule over a relationship, a window, a bounds form or a percent band that needs "
