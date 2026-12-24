@@ -509,7 +509,10 @@ def test_a_merge_gate_runs_the_generation_suites_with_the_check_on() -> None:
     assert any(step.get("run") == shard_run for step in job["steps"])
     checkouts = [step for step in job["steps"] if "actions/checkout" in step.get("uses", "")]
     assert len(checkouts) == 2
-    assert all(step["with"]["persist-credentials"] is False for step in checkouts)
+    engine, flux = checkouts
+    assert engine["with"]["persist-credentials"] is False
+    # tests/test_workflow_pins.py holds that this action keeps no credentials either.
+    assert flux["uses"] == "./flux-engine/.github/actions/checkout-flux"
     makefile = (root / "Makefile").read_text("utf-8")
     for target in ("test-memo-check", "test-memo-check-shard"):
         recipe = _recipe(makefile, target)

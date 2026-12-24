@@ -27,7 +27,9 @@ minutes, so leave that to CI unless you are chasing a slow-test failure.
 The FLUX specification repository is optional. Only the tests that read its
 example bundles need it: clone it next to this repository
 (`git clone https://github.com/Agenticstiger/flux ../FLUX`) to run them. Without
-it they are skipped locally. CI and `make ci-local` refuse to skip them.
+it they are skipped locally. CI and `make ci-local` refuse to skip them. CI reads
+FLUX at the commit named in `.github/actions/checkout-flux/action.yml`; check that
+commit out when a golden value here differs from CI's.
 
 Those tests validate the examples with the `flux_spec` package from the same
 checkout, as CI does, because an example can need a newer specification than

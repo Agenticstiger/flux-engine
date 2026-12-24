@@ -34,7 +34,10 @@ updates:
   # `# vX.Y.Z` comment; Dependabot moves both together. If a composite action is
   # ever added under .github/actions/, list it here with `directories:` as well.
   - package-ecosystem: github-actions
-    directory: /
+    # "/" reads the workflows only; a composite action is listed by its directory.
+    directories:
+      - /
+      - /.github/actions/checkout-flux
     schedule:
       interval: weekly
       day: monday

@@ -80,3 +80,48 @@ def test_the_line_scan_sees_every_uses_entry_the_yaml_has(path: Path) -> None:
     scanned = len(_USES.findall(text))
     parsed = len(_uses_in(yaml.safe_load(text)))
     assert scanned == parsed, f"{path.name}: {parsed} `uses` entries in the YAML, {scanned} seen"
+
+
+_FLUX_ACTION = "./flux-engine/.github/actions/checkout-flux"
+#: The jobs that read another FLUX revision than the pinned one, and the one each names.
+_OTHER_FLUX_REF = {
+    ("ci.yml", "published-spec"): "${{ steps.pin.outputs.tag }}",
+    ("flux-main.yml", "flux-main"): "main",
+}
+
+
+def _steps(path: Path) -> list[tuple[str, dict]]:
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs", {})
+    return [(name, step) for name, job in jobs.items() for step in job.get("steps", [])]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_no_workflow_checks_flux_out_by_itself(path: Path) -> None:
+    for job, step in _steps(path):
+        repository = str(step.get("with", {}).get("repository", ""))
+        assert repository.casefold() != "agenticstiger/flux", (
+            f"{path.name}: {job} checks FLUX out without {_FLUX_ACTION}, "
+            "so it does not read the pinned commit"
+        )
+
+
+@pytest.mark.unit
+def test_only_the_named_jobs_read_another_flux_revision() -> None:
+    other = {}
+    for path in WORKFLOWS:
+        for job, step in _steps(path):
+            if step.get("uses") == _FLUX_ACTION and "ref" in step["with"]:
+                other[(path.name, job)] = step["with"]["ref"]
+    assert other == _OTHER_FLUX_REF
+
+
+@pytest.mark.unit
+def test_the_action_checks_flux_out_at_the_pinned_commit() -> None:
+    action = _ROOT / ".github" / "actions" / "checkout-flux" / "action.yml"
+    document = yaml.safe_load(action.read_text(encoding="utf-8"))
+    assert _SHA.fullmatch(document["inputs"]["ref"]["default"])
+    (checkout,) = document["runs"]["steps"]
+    assert checkout["with"]["repository"] == "Agenticstiger/FLUX"
+    assert checkout["with"]["ref"] == "${{ inputs.ref }}"
+    assert checkout["with"]["persist-credentials"] is False

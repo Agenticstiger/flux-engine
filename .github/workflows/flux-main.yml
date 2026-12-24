@@ -1,0 +1,78 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: FLUX main
+
+# Every other workflow reads FLUX at the commit .github/actions/checkout-flux
+# pins. This one reads FLUX main once a week, so that a change there which would
+# move a golden value or break a test is seen before anybody moves the pin. It is
+# not a required check, and a red run does not hold a pull request. Like every
+# scheduled run it installs the newest releases the ranges allow, as ci.yml's
+# weekly run does at the pinned commit: a failure seen only here comes from FLUX.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Naming bash is what turns on `-o pipefail` (see ci.yml).
+    shell: bash
+
+env:
+  FLUX_EXAMPLES_REQUIRED: "1"
+  FLUX_DEPS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'newest' || 'locked' }}
+  PYTHONUNBUFFERED: "1"
+  BIN: ""
+
+concurrency:
+  group: flux-main-${{ github.ref }}
+
+jobs:
+  flux-main:
+    name: Tests against FLUX main
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: flux-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: flux-engine
+          persist-credentials: false
+
+      - uses: ./flux-engine/.github/actions/checkout-flux
+        with:
+          token: ${{ secrets.FLUX_SPEC_REPO_TOKEN || github.token }}
+          ref: main
+
+      - name: The FLUX commit this run reads
+        run: |
+          echo "FLUX main is at $(git -C ../FLUX rev-parse HEAD)" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
+          cache-dependency-path: |
+            flux-engine/pyproject.toml
+            flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
+
+      - name: Install flux_engine (dev extras) and flux_spec from FLUX main
+        run: |
+          bash scripts/ci_install.sh project --extra dev
+          bash scripts/ci_install.sh checkout ../FLUX
+
+      - name: Fast tests
+        run: make test-fast
+
+      - name: Slow tests
+        if: always()
+        run: make test-slow
