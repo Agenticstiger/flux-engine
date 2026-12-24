@@ -71,6 +71,7 @@ __all__ = [
     "OutcomeStore",
     "StoredOutcome",
     "budget_refusal_record",
+    "parse_index",
 ]
 
 #: The store of outcomes, a directory of the clone directory, and the index, a file there: the
@@ -430,6 +431,11 @@ def _read_index(path: Path) -> List[StoredOutcome]:
         return []
     except OSError as error:
         raise _refuse(f"the outcome index cannot be read: {type(error).__name__}") from None
+    return parse_index(data)
+
+
+def parse_index(data: bytes) -> List[StoredOutcome]:
+    """The outcomes the bytes of an index hold, in its order, or ``FLX-4119``."""
     if len(data) > MAX_INDEX_BYTES:
         raise _refuse(f"the outcome index is above {MAX_INDEX_BYTES} bytes")
     lines = data.split(b"\n")
