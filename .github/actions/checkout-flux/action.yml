@@ -1,0 +1,30 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The one place that says which FLUX commit CI reads. The golden sets pin runs of
+# FLUX's examples, so a change on FLUX main must not reach a pull request by itself:
+# move the commit here in a pull request that brings the new golden values with it.
+# The weekly `FLUX main` workflow says beforehand what a move would change.
+name: Check out FLUX beside the engine
+description: Checks Agenticstiger/FLUX out into FLUX/, at the commit this repository pins.
+
+inputs:
+  token:
+    description: A token that can read Agenticstiger/FLUX.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: Agenticstiger/FLUX
+        # The pinned commit, written here and not taken from an input, so that no
+        # caller can have this action read anything else.
+        ref: 74be310cd6dde4231225269f21a2198937932b3a
+        path: FLUX
+        token: ${{ inputs.token }}
+        # Jobs install and run the FLUX checkout, so its token is not left in
+        # FLUX/.git/config for that code to read; nothing here pushes.
+        persist-credentials: false

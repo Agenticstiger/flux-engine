@@ -80,3 +80,43 @@ def test_the_line_scan_sees_every_uses_entry_the_yaml_has(path: Path) -> None:
     scanned = len(_USES.findall(text))
     parsed = len(_uses_in(yaml.safe_load(text)))
     assert scanned == parsed, f"{path.name}: {parsed} `uses` entries in the YAML, {scanned} seen"
+
+
+_FLUX_ACTION = "./flux-engine/.github/actions/checkout-flux"
+#: The jobs that read another FLUX revision than the pinned one, and so check FLUX out
+#: themselves: each with the ref it names.
+_OWN_FLUX_CHECKOUTS = {
+    ("ci.yml", "published-spec"): "${{ steps.pin.outputs.tag }}",
+    ("flux-main.yml", "flux-main"): "main",
+}
+
+
+def _steps(path: Path) -> list[tuple[str, dict]]:
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs", {})
+    return [(name, step) for name, job in jobs.items() for step in job.get("steps", [])]
+
+
+@pytest.mark.unit
+def test_only_the_named_jobs_check_flux_out_by_themselves() -> None:
+    own = []
+    for path in WORKFLOWS:
+        for job, step in _steps(path):
+            inputs = step.get("with", {})
+            if str(inputs.get("repository", "")).casefold() != "agenticstiger/flux":
+                continue
+            assert inputs["persist-credentials"] is False, f"{path.name}: {job}"
+            own.append(((path.name, job), inputs.get("ref")))
+    assert sorted(own) == sorted(
+        _OWN_FLUX_CHECKOUTS.items()
+    ), f"a job that reads FLUX at the pinned commit checks it out through {_FLUX_ACTION}"
+
+
+@pytest.mark.unit
+def test_the_action_checks_flux_out_at_a_full_commit_it_names_itself() -> None:
+    action = _ROOT / ".github" / "actions" / "checkout-flux" / "action.yml"
+    document = yaml.safe_load(action.read_text(encoding="utf-8"))
+    assert list(document["inputs"]) == ["token"]
+    (checkout,) = document["runs"]["steps"]
+    assert checkout["with"]["repository"] == "Agenticstiger/FLUX"
+    assert _SHA.fullmatch(checkout["with"]["ref"])
+    assert checkout["with"]["persist-credentials"] is False
