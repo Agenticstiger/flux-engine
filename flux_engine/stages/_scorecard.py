@@ -448,10 +448,13 @@ def build_run_scorecard(
     each histogram they scored enters as a ``temporal`` row of format 1-4-0, read from the
     comparison the lines already made.
     *queries* holds the consumers' queries as counted on the run: they score the ``queries``
-    dimension (format 1-4-0, SCORECARD-SPEC.md §3a).
+    dimension (format 1-4-0, SCORECARD-SPEC.md §3a). A pinned profile whose tier is not ``full``
+    gives the ``confidentiality`` member (format 1-8-0,
+    :func:`~flux_engine.stages._confidentiality.scorecard_confidentiality`).
     """
     from flux_engine.concordance.calendar_lines import calendar_rows
     from flux_engine.concordance.scorecard import build_scorecard
+    from flux_engine.stages._confidentiality import scorecard_confidentiality
 
     rows: Dict[str, List["PropertyScore"]] = {}
     for source in (
@@ -477,6 +480,9 @@ def build_run_scorecard(
         profile=pinned.profile,
         module_rows=rows or None,
         queries=queries,
+        confidentiality=scorecard_confidentiality(
+            plan_document, pinned.profile, [table.expose_id for table in tables]
+        ),
     )
 
 
