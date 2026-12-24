@@ -5072,7 +5072,8 @@ def _author_giving_way(
 
     A date or a ``given`` that names no version of a history (:func:`_raise_unnamed_versions`) is no such
     refusal and is not caught here: it gives way before a draw does. Without its draw nothing makes the
-    rows hold the contract's rule, and without the date or the ``given`` only a statistic is unused.
+    rows hold the contract's rule, and without the date or the ``given`` only a statistic is unused. One
+    that gave way is tried again once a draw is held back, which can be the draw it gave way to.
     """
 
     def write() -> AuthoredBundle:
@@ -5128,6 +5129,10 @@ def _author_giving_way(
         raise other
     bring_back((), listed, first)
     fallbacks.held_back = {**held, **reasons}
+    if fallbacks.unlinked or fallbacks.ungiven:
+        fallbacks.unlinked.clear()
+        fallbacks.ungiven.clear()
+        fallbacks.pairs.clear()  # they were counted on a bundle without those dates
     return write()
 
 

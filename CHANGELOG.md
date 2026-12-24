@@ -326,8 +326,8 @@ option given twice is a usage error. The model-assisted mode is still in no rele
   leaves out those it refuses and keeps the rest. The ledger lists each histogram left out as unused, with the plan's
   reason. The report names the rule such a draw would have kept, since `fluxsim verify` fails a run in which more rows
   break it than it allows. This comes before a projection or a history is left out, and works with `--history` and
-  `--window` too. A date within its parent's lifetime, and a column drawn `given` another, give way before a draw
-  instead: without them only a statistic is unused.
+  `--window` too. Where such a draw makes a parent's lifetime differ between the versions of an entity, or the column
+  that another one is drawn `given`, the date or the `given` gives way instead: without it only a statistic is unused.
 - `fluxsim init` no longer writes a bundle that the plan it makes of it refuses because of a table of periods, events or snapshots.
   It made that plan to count the rows of a periodic table, was refused, and wrote the bundle all the same. That plan still
   stops at a row budget of its own (2,000,000 counted rows), and a bundle it refuses at a smaller scale is planned at its full size only when the

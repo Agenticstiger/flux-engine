@@ -258,7 +258,7 @@ def test_the_draw_gives_way_and_the_history_stays(
     assert [entry["emit"] for entry in namespace["asOf"]] == ["invoice"]
     assert _drawn(tmp_path) == []
     assert "FLX-3403" in _unused(result)
-    assert "for rule 'bound', nothing makes the rows hold that rule" in _unused(result)
+    assert "Rows can then break rule 'bound'" in _unused(result)
     _runs(tmp_path)
 
 
@@ -307,6 +307,23 @@ def test_a_date_within_its_parents_lifetime_gives_way_before_a_draw(tmp_path: Pa
     notes = [str(each.get("note")) for each in result.artifacts["ledger"]["statistics"]]
     assert any("no asOf entry says which version a row reads" in note for note in notes), notes
     _holds(tmp_path)
+
+
+def test_a_date_that_gave_way_comes_back_when_its_draw_is_held_back(tmp_path: Path) -> None:
+    """A rule of the visits reads the date a rule of the passes draws, so the plan refuses that draw too."""
+    contract = yaml.safe_load(passes.BY_PASS)
+    by_id = {each["exposeId"]: each["contract"] for each in contract["exposes"]}
+    by_id["tier_version"]["invariants"] = yaml.safe_load(_check("enrolled_on >= member.joined_on"))
+    by_id["visit"]["invariants"] = yaml.safe_load(
+        _check("visited_on >= tier.enrolled_on", "after_pass")
+    )
+    entry = _days("enrolled_on", "joined_on", "member", "tier_version", "gym_member", "member_id")
+    result = _init(tmp_path, contract, _joined(passes._by_pass(), entry))
+    assert result.exit_code == 0, result.stderr
+    assert _drawn(tmp_path) == []
+    assert "'after_pass'" in _unused(result) and "break rule 'bound'" in _unused(result)
+    assert [each["date"] for each in _namespace(tmp_path)["within"]] == ["visited_on"]
+    _planned(tmp_path)
 
 
 def test_a_column_given_a_version_gives_way_before_a_draw(tmp_path: Path) -> None:
