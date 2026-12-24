@@ -49,7 +49,7 @@ jobs:
       - uses: ./flux-engine/.github/actions/checkout-flux
         with:
           token: ${{ secrets.FLUX_SPEC_REPO_TOKEN || github.token }}
-          ref: main
+          revision: main
 
       - name: The FLUX commit this run reads
         run: |

@@ -111,8 +111,8 @@ def test_only_the_named_jobs_read_another_flux_revision() -> None:
     other = {}
     for path in WORKFLOWS:
         for job, step in _steps(path):
-            if step.get("uses") == _FLUX_ACTION and "ref" in step["with"]:
-                other[(path.name, job)] = step["with"]["ref"]
+            if step.get("uses") == _FLUX_ACTION and "revision" in step["with"]:
+                other[(path.name, job)] = step["with"]["revision"]
     assert other == _OTHER_FLUX_REF
 
 
@@ -120,8 +120,8 @@ def test_only_the_named_jobs_read_another_flux_revision() -> None:
 def test_the_action_checks_flux_out_at_the_pinned_commit() -> None:
     action = _ROOT / ".github" / "actions" / "checkout-flux" / "action.yml"
     document = yaml.safe_load(action.read_text(encoding="utf-8"))
-    assert _SHA.fullmatch(document["inputs"]["ref"]["default"])
+    assert _SHA.fullmatch(document["inputs"]["revision"]["default"])
     (checkout,) = document["runs"]["steps"]
     assert checkout["with"]["repository"] == "Agenticstiger/FLUX"
-    assert checkout["with"]["ref"] == "${{ inputs.ref }}"
+    assert checkout["with"]["ref"] == "${{ inputs.revision }}"
     assert checkout["with"]["persist-credentials"] is False

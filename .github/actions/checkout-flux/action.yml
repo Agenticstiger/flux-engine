@@ -13,7 +13,7 @@ inputs:
   token:
     description: A token that can read Agenticstiger/FLUX.
     required: true
-  ref:
+  revision:
     description: >-
       The revision to read. Leave it out to read the pinned commit; only the job that
       tests a released tag, and the weekly run against FLUX main, pass one.
@@ -25,7 +25,7 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: Agenticstiger/FLUX
-        ref: ${{ inputs.ref }}
+        ref: ${{ inputs.revision }}
         path: FLUX
         token: ${{ inputs.token }}
         # Jobs install and run the FLUX checkout, so its token is not left in

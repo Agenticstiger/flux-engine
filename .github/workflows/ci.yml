@@ -1274,7 +1274,7 @@ jobs:
       - uses: ./flux-engine/.github/actions/checkout-flux
         with:
           token: ${{ secrets.FLUX_SPEC_REPO_TOKEN || github.token }}
-          ref: ${{ steps.pin.outputs.tag }}
+          revision: ${{ steps.pin.outputs.tag }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
