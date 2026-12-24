@@ -125,11 +125,11 @@ def test_a_row_with_no_link_that_loses_its_sentinel_breaks_its_line(
     assert other.met is True
 
 
-def test_a_conditional_link_whose_parent_the_run_does_not_emit_is_named_and_fails_nothing(
+def test_a_conditional_link_whose_parent_the_simulation_emits_and_the_run_lacks_fails(
     bundle: Path, tmp_path: Path
 ) -> None:
     layout, verified = _run(bundle, tmp_path / ".flux")
     assert verified.success, verified.stderr
     checks = _checks(bundle, layout, without="account")
-    assert not checks.failures()
+    assert any("invoice" in line and "account" in line for line in checks.failures())
     assert any("invoice" in note and "does not emit" in note for note in checks.notes)

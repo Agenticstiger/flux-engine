@@ -38,7 +38,7 @@ from flux_engine.expr2.scope import Versions
 from flux_engine.generator.rules import model_from_contract
 from flux_engine.seam.history import Histogram, HistoryEnd, HistoryEntry, HistoryTracked
 from flux_engine.seam.projections import EventsEntry, PeriodKind, PeriodsEntry, SnapshotEntry
-from flux_engine.stages._module_checks import _note_unwritten_history
+from flux_engine.stages._module_checks import _note_unwritten_history, _Notes, _Tables
 
 CONTRACT = (
     Path(__file__).resolve().parents[1] / "fixtures" / "history-chain" / "subscriptions.fluid.yml"
@@ -1105,22 +1105,26 @@ def test_a_projection_whose_history_wrote_no_rows_is_listed_as_not_scored(tmp_pa
     extension = _extension(history(), snapshots={"of": "subscription_version", "ended": "keep"})
     emit, layout = _Emit(extension), _Layout(tmp_path)
     needed = {"subscription_current", "subscription_version"}
-    notes: List[str] = []
-    _note_unwritten_history(emit, {"subscription_current": {}}, layout, needed, notes)
+    notes = _Notes()
+    current, hidden = frozenset({"subscription_current"}), frozenset({"subscription_version"})
+    tables = _Tables({"subscription_current": {}}, layout, current, hidden)
+    _note_unwritten_history(emit, tables, needed, notes)
     assert needed == {"subscription_current"}
-    assert len(notes) == 1
-    assert "subscription_version" in notes[0] and "not scored" in notes[0]
-    assert "hidden" in notes[0]
+    (note,) = notes.lines
+    assert "subscription_version" in note and "not scored" in note
+    assert "hidden" in note
+    assert notes.not_made == []
 
 
 def test_a_history_whose_rows_the_run_wrote_is_read(tmp_path: Path) -> None:
     extension = _extension(history(), snapshots={"of": "subscription_version", "ended": "keep"})
     (tmp_path / "subscription_version.jsonl").write_text("", "utf-8")
     needed = {"subscription_current", "subscription_version"}
-    notes: List[str] = []
+    notes = _Notes()
     emitted = {"subscription_current": {}, "subscription_version": {}}
-    _note_unwritten_history(_Emit(extension), emitted, _Layout(tmp_path), needed, notes)
-    assert needed == {"subscription_current", "subscription_version"} and notes == []
+    tables = _Tables(emitted, _Layout(tmp_path), frozenset(emitted), frozenset())
+    _note_unwritten_history(_Emit(extension), tables, needed, notes)
+    assert needed == {"subscription_current", "subscription_version"} and notes.lines == []
 
 
 def test_the_dates_line_holds_a_date_in_the_pair_and_only_with_dates() -> None:

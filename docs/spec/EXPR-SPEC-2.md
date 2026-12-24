@@ -831,8 +831,11 @@ requires one, as it does of every column (`FLX-3402`).
   violating row fails the run. A copy the run did not make is reported with `enforced: false` and fails nothing: a
   member that is a key or a foreign key, and a `sharedColumns` entry through a relationship of the expose to itself. A
   Simulation that does not declare `copies: true` has no copy line at all, scored or reported, under either kernel. What
-  the run made is read from its recorded plan, not from the bundle. When the run does not emit the parent expose,
-  `verify` names the copy in its notes as one that cannot be checked and fails nothing.
+  the run made is read from its recorded plan, not from the bundle. When the Simulation hides the parent expose or does
+  not emit it, `verify` names the copy in its notes as one that cannot be checked and fails nothing. The same holds for
+  the rules of an expose when one of them reads a hidden column; its date facts are still scored. When the Simulation
+  emits the parent expose and the run lacks its rows, or when the engine refuses a rule or cannot read the rows, the
+  check could not be made and the run fails.
 - `fluxsim verify` reports each conditional link and each sentinel as a line of the `rules` of its emit as well, of
   form `check` and origin `bundle`. A conditional link is `link:<relationship>`: it covers the rows whose key names a
   row of the target, whether or not a version of it is valid on the date of an `asOf` entry, and a covered row holds

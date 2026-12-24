@@ -87,7 +87,8 @@ __all__ = [
 class LineFailure:
     """One line of a run that fails it, beyond the scorecard's own thresholds.
 
-    ``kind`` is ``rules`` (a rule off its band or a link not whole), ``calendar`` or ``exposure``;
+    ``kind`` is ``rules`` (a rule off its band or a link not whole), ``unchecked`` (a check of the
+    module that could not be made), ``calendar`` or ``exposure``;
     ``expose_id`` is the emit the line is about; ``line`` is the line ``verify`` prints for it.
     """
 
@@ -106,7 +107,7 @@ def line_failures(
     The one reading of what fails: ``verify`` and ``ship`` both ask here, so a run one of them fails
     the other fails too. A calendar line on a column no ``rates`` entry shapes is not among them.
     """
-    found = [LineFailure("rules", expose_id, line) for expose_id, line in _failed(module)]
+    found = [LineFailure(*each) for each in _failed(module)]
     if calendar is not None:
         found.extend(
             LineFailure("calendar", each.expose_id, each.line()) for each in calendar.failed()
@@ -168,8 +169,14 @@ def _children_line(row: "PropertyScore") -> str:
     )
 
 
-def _failed(module: Optional["ModuleChecks"]) -> List[Any]:
-    return module.failed() if module is not None else []
+def _failed(module: Optional["ModuleChecks"]) -> List[Tuple[str, str, str]]:
+    """Each line of the module checks that fails the run, as ``(kind, exposeId, line)``."""
+    if module is None:
+        return []
+    return [
+        *(("rules", expose_id, line) for expose_id, line in module.broken()),
+        *(("unchecked", expose_id, line) for expose_id, line in module.unchecked()),
+    ]
 
 
 def with_line_failures(scorecard: "Scorecard", failures: Sequence[LineFailure]) -> "Scorecard":

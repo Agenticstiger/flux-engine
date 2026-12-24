@@ -7,7 +7,7 @@
 * a run that made the copies reads ``satisfied == total`` for each, as a rule line of origin ``shared``;
 * a run whose output is edited to break a copy row fails with that line;
 * a copy the run did not make (kernel 0.1.0, a key or foreign key member) is reported and fails nothing;
-* a copy whose parent the run does not emit is named as one that cannot be checked.
+* a copy whose parent the Simulation emits and the run lacks fails, named as one that cannot be checked.
 """
 
 from __future__ import annotations
@@ -141,7 +141,7 @@ def test_a_foreign_key_member_is_reported_and_fails_nothing(tmp_path: Path) -> N
     assert key["total"] > 0
 
 
-def test_a_copy_whose_parent_the_run_does_not_emit_is_named_and_fails_nothing(
+def test_a_copy_whose_parent_the_simulation_emits_and_the_run_lacks_fails(
     bundle: Path, tmp_path: Path
 ) -> None:
     layout, verified = _run(bundle, tmp_path / ".flux")
@@ -150,6 +150,6 @@ def test_a_copy_whose_parent_the_run_does_not_emit_is_named_and_fails_nothing(
     document = json.loads(layout.plan_path.read_text("utf-8"))
     del receipt["emits"]["account"]
     checks = module_checks(bundle, layout, receipt, document, artifacts_ok=True)
-    assert not checks.failures()
+    assert any("invoice" in line and "account" in line for line in checks.failures())
     assert any("invoice" in note and "does not emit" in note for note in checks.notes)
     assert not [s for s in checks.rules if s.expose_id == "invoice"]

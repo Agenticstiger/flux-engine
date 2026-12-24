@@ -631,13 +631,15 @@ def _dependency_share(
     sources: Sequence[str], targets: Sequence[str], rows: Rows, expose_id: str, model: Model
 ) -> Holds:
     columns = model.exposes[expose_id].columns
+    # Looked up before a row is, so that a column the contract does not hold is found on no rows too.
+    kinds = {name: columns[name] for name in (*sources, *targets)}
     held: Dict[Tuple[Hashable, ...], Dict[Tuple[Hashable, ...], int]] = {}
     first_seen: Dict[Tuple[Hashable, ...], Dict[Tuple[Hashable, ...], int]] = {}
     for position, row in enumerate(rows.tables[expose_id]):
-        key = tuple(key_value(columns[name], row.get(name)) for name in sources)
+        key = tuple(key_value(kinds[name], row.get(name)) for name in sources)
         if None in key:
             continue
-        found = tuple(key_value(columns[name], row.get(name)) for name in targets)
+        found = tuple(key_value(kinds[name], row.get(name)) for name in targets)
         counts = held.setdefault(key, {})
         counts[found] = counts.get(found, 0) + 1
         first_seen.setdefault(key, {}).setdefault(found, position)
