@@ -401,6 +401,7 @@ def test_the_document_has_its_shape(clone: Path, exported: ExportReport) -> None
         "runDir",
         "rows",
         "leftOut",
+        "eventsLeftOut",
         "statisticalAlarms",
     }
     assert document["rows"] == exported.rows
@@ -510,11 +511,17 @@ def test_the_export_of_each_kind_of_history_verifies_at_each_tick(
 
 
 def test_streams_that_disagree_on_one_history_are_not_exported() -> None:
-    first = SimpleNamespace(history_id="h", chains={("a",): [{"v": 1}]})
-    second = SimpleNamespace(history_id="h", chains={("a",): [{"v": 2}]})
-    held = SimpleNamespace(pairs=(first, second))
-    with pytest.raises(CloneExportError, match="do not agree"):
-        export_module._history_emits(held, None)  # type: ignore[arg-type]
+    """One may be behind the other; two that took other steps, or made other versions of the same, are not of one chain."""
+
+    def pair(steps: List[str], value: int) -> Any:
+        chains = {("a",): [{"v": value}]}
+        return SimpleNamespace(history_id="h", keys=[("a",)], applied={0: steps}, chains=chains)
+
+    shared = export_module._shared_history([pair(["s", "t"], 2), pair(["s"], 1)])
+    assert shared.steps == {0: ["s"]} and shared.chains == {("a",): [{"v": 1}]}
+    for other in (pair(["u", "t"], 1), pair(["s"], 2)):
+        with pytest.raises(CloneExportError, match="do not agree"):
+            export_module._shared_history([pair(["s"], 1), other])
 
 
 # -- the folders an export makes, whatever the umask --------------------------------------------------

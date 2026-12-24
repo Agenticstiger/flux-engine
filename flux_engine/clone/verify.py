@@ -597,7 +597,7 @@ class _Pair:
         self.keys: List[_Key] = []
         self.ordinal: Dict[_Key, int] = {}
         self._genesis_versions(layout)
-        self.queue: Dict[int, Deque[Tuple[int, Step]]] = {}
+        self.queue: Dict[int, Deque[Tuple[int, Step, Optional[ContinuedEvent]]]] = {}
         self.last_record: Dict[int, int] = {}
         self.window_start: Dict[_Key, int] = {}
         #: The natural key of each entity that came after ``G``, by its ordinal, which is past every
@@ -610,6 +610,8 @@ class _Pair:
         self.regenerated: List[Tuple[leaf_mod.StreamTick, int]] = []
         #: With *keep_steps*, the steps put in the table, by entity ordinal, in the order they went in.
         self.applied: Optional[Dict[int, List[Step]]] = {} if keep_steps else None
+        #: Beside each of those steps the event it made in this stream, ``None`` for one that made none.
+        self.written: Dict[int, List[Optional[ContinuedEvent]]] = {}
         #: The statistical lines of the history; ``None`` where no line is run (a check from a checkpoint).
         self.stats: Optional[StatBook] = StatBook(
             self.events_id,
@@ -658,7 +660,7 @@ class _Pair:
         self.last_record[step.entity] = at
         if step.kind == ARRIVE:
             self._know(step.entity)
-        self.queue.setdefault(step.entity, deque()).append((at, step))
+        self.queue.setdefault(step.entity, deque()).append((at, step, event))
 
     def _know(self, entity: int) -> None:
         """Hold the key, the ordinal and the place of a new *entity*, which no recorded version names."""
@@ -704,10 +706,11 @@ class _Pair:
             key = self.arrived[entity] if entity in self.arrived else self.keys[entity]
             chain = self.chains.setdefault(key, [])
             while waiting and waiting[0][0] <= end_ms:
-                _, step = waiting.popleft()
+                _, step, event = waiting.popleft()
                 self.window_start.setdefault(key, len(chain))
                 if self.applied is not None:
                     self.applied.setdefault(entity, []).append(step)
+                    self.written.setdefault(entity, []).append(event)
                 self._apply_step(chain, step)
                 changed.add(key)
             if not waiting:

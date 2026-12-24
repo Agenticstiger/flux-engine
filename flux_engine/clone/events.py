@@ -151,6 +151,14 @@ class EventStream:
         chain = self.history
         return convert_unit(chain.horizon, chain.kind, self.date_kind) + 1
 
+    @property
+    def longest_lag(self) -> int:
+        """The longest lag an event can draw, in the date column's unit; 0 with no ``lag``."""
+        if self.table is None:
+            return 0
+        held = zip(self.table.firsts, self.table.counts, strict=True)
+        return max(first + count - 1 for first, count in held)
+
     def lag_of(self, entity: int, version: int) -> int:
         """The lag of the event about ``(entity, version)``, in the date column's unit; 0 with no ``lag``."""
         if self.entry.lag is None:
@@ -323,7 +331,14 @@ def advance_events(
         if step.start > through:
             return None, EventCursor(steps, held)
         if taken >= max_steps:
-            raise refuse_steps(stream.history.entry.emit, step.entity, through, max_steps)
+            history = stream.history
+            raise refuse_steps(
+                history.entry.emit,
+                step.entity,
+                through,
+                max_steps,
+                by_entry=history.law.may_add_steps(),
+            )
         taken += 1
         steps = after
         event = _event_of(stream, step, before, held)

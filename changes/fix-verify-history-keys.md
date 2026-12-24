@@ -9,8 +9,8 @@
 - Runs that passed `fluxsim verify` with 0.20.0 or earlier and fail now, with exit 1 and a line that names the table and
   the columns:
   - an export of a clone whose history gained versions, when it repeats a key. One made by 0.19.0 or earlier repeats the
-    surrogate key: make the export again. One whose history declares another `primary` or `unique` key repeats that key
-    in every release, since `fluxsim clone export` copies it from the version before.
+    surrogate key, and one made by 0.20.0 or earlier repeats any other `primary` or `unique` key of the history, since
+    `fluxsim clone export` copied it from the version before: make the export again.
   - any other run whose contract declares FLUID 0.7.7 and a `primary` or `unique` entity, and whose rows repeat that key
     in a table generated from statistics or by a plugin, or in a reference expose. Generation lays such a key out so
     that none repeats, so no such run is known; the check now says so of each run.

@@ -97,6 +97,7 @@ __all__ = [
     "CHANGE",
     "END_CLOSE",
     "END_FINAL",
+    "EXPECTED_STEPS_UNDER_ENTRY",
     "MAX_STEPS_PER_TICK",
     "POSITION_END",
     "POSITION_LENGTH",
@@ -116,6 +117,8 @@ __all__ = [
     "continue_entity",
     "horizon_state",
     "horizon_states",
+    "leaves_no_room",
+    "most_dwell_rate",
     "retime",
     "start_cursor",
 ]
@@ -140,6 +143,10 @@ END_FINAL = "end_final"
 #: The most steps one entity takes in one call, a tick (KERNEL-SPEC-2 section 8.8): a call brings an
 #: entity's steps or events up to an instant, and refuses (``FLX-3406``) past this many.
 MAX_STEPS_PER_TICK = 4096
+#: The most steps an entity may be expected to take in a tick under an entry. Steps come at random, so
+#: this leaves eight standard deviations of a Poisson count below the cap: the largest whole ``n``
+#: with ``n + 8 * sqrt(n) <= MAX_STEPS_PER_TICK``.
+EXPECTED_STEPS_UNDER_ENTRY = 3615
 
 #: The largest length a draw is cut to: the least a version's whole length can be capped at.
 _TOP = 1 << 62
@@ -614,6 +621,58 @@ def check_step_rate(
                 f"a mean of {float(mean):.6g} units gives more than {MAX_STEPS_PER_TICK} expected "
                 f"steps for one entity in {held}; {advice}",
             )
+
+
+def _long(spans: Sequence[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """The stretches an entry holds in that can hold more steps than the cap: a step takes a unit at least."""
+    return [held for held in spans if held[1] > 0 and sum(held) > MAX_STEPS_PER_TICK]
+
+
+def leaves_no_room(continuation: Continuation, spans: Sequence[Tuple[int, int]]) -> bool:
+    """Whether the shortest dwell or length alone can pass :data:`EXPECTED_STEPS_UNDER_ENTRY` over a stretch.
+
+    *spans* are the stretches :func:`most_dwell_rate` reads. Where this holds, only the bundle's own
+    law keeps an entity's steps under the cap, since the entity leaves that level or ends, so no
+    entry may bring it there more often or keep it longer. Where it does not hold, an entity has room
+    in whichever level it stays.
+    """
+    quickest = max(Fraction(1), min(mean for _, mean in _means(continuation)))
+    return any(sum(held) > EXPECTED_STEPS_UNDER_ENTRY * quickest for held in _long(spans))
+
+
+def most_dwell_rate(
+    continuation: Continuation,
+    spans: Sequence[Tuple[int, int]],
+    state: Optional[str] = None,
+) -> Optional[Fraction]:
+    """The largest multiplier on the dwell's rate that keeps an entity's steps in a tick under the cap.
+
+    *spans* are the stretches one call can read, each as the units before the multiplier holds and the
+    units after. An entity can move through any level in one stretch, so its steps are bounded by the
+    fastest rate it can meet: before the multiplier holds that of the shortest dwell or length there
+    is, at the bundle's rate, and after it the faster of that and the multiplied one. Where the
+    shortest alone gives more than the room over a stretch, no multiplier above 1 is safe. *state* is the level
+    of the family's ``given`` column the multiplier is for, or ``None`` for every level: then the
+    shortest dwell decides. The multiplier gives :data:`EXPECTED_STEPS_UNDER_ENTRY` expected steps in
+    the tightest span, and is never below 1: a slower rate is what frees a clone, never what stops it.
+    ``None`` when no multiplier can pass the cap: a step takes a unit at least, so a span of at most
+    :data:`MAX_STEPS_PER_TICK` units holds no more steps. The dwell is exponential for every level, as
+    a multiplier on it needs.
+    """
+    family = continuation.family
+    assert family is not None
+    dwells = [family.dwell_for(state)] if state is not None else [held for _, held in family.states]
+    if state is None and family.otherwise is not None:
+        dwells.append(family.otherwise)
+    mean = min(dwell.mean for dwell in dwells if isinstance(dwell, ExponentialDwell))
+    if leaves_no_room(continuation, spans):
+        return Fraction(1)
+    quickest = max(Fraction(1), min(held for _, held in _means(continuation)))
+    limits = [
+        (EXPECTED_STEPS_UNDER_ENTRY - before / quickest) * mean * continuation.day / after
+        for before, after in _long(spans)
+    ]
+    return max(Fraction(1), min(limits)) if limits else None
 
 
 def _rate_words(

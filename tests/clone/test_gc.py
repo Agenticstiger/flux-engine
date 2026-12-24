@@ -133,6 +133,107 @@ def test_a_clone_a_writer_holds_is_kept_running(tmp_path: Path) -> None:
     assert _names(collect([tmp_path], clock=_clock()).removed) == ["busy"]
 
 
+class _Probe:
+    """A lock on *path* as a liveness probe takes it, shared, and a clock a sweep waits on.
+
+    It lets go at the sweep's *patience*-th wait, or never, so a test never sleeps.
+    """
+
+    def __init__(self, path: Path, patience: Optional[int] = 1) -> None:
+        import fcntl
+
+        self._descriptor: Optional[int] = os.open(path, os.O_RDONLY)
+        fcntl.flock(self._descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        self._patience = patience
+        self.waits = 0
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.waits += 1
+        self.now += seconds
+        if self.waits == self._patience:
+            self.let_go()
+
+    def let_go(self) -> None:
+        descriptor, self._descriptor = self._descriptor, None
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+@pytest.mark.parametrize("staged", [False, True], ids=["clone", "leftover"])
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry run", "sweep"])
+def test_a_status_check_of_an_instant_does_not_keep_a_clone(
+    dry_run: bool, staged: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / (".flux-gc-" + "0" * 16 if staged else "gone")
+    _make(path, expires=5)
+    probe = _Probe(path)
+    monkeypatch.setattr(gc_module, "time", probe, raising=False)
+    report = collect([tmp_path], clock=_clock(), dry_run=dry_run)
+    assert report.kept == () and _names(report.removed) == [path.name]
+    assert probe.waits == 1 and path.exists() == dry_run
+
+
+def test_a_running_clone_is_told_at_once_and_a_sweep_waits_for_none_of_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ["a", "b", "c"]
+    for name in [*names, "gone"]:
+        _make(tmp_path / name, expires=5)
+    probe = _Probe(tmp_path / "gone")
+    probe.let_go()
+    monkeypatch.setattr(gc_module, "time", probe, raising=False)
+    writers = [CloneDirectory.open(tmp_path / name, writer=True) for name in names]
+    try:
+        report = collect([tmp_path], clock=_clock())
+    finally:
+        for writer in writers:
+            writer.close()
+    assert _names(report.kept) == names and _names(report.removed) == ["gone"]
+    assert {entry.reason for entry in report.kept} == {"running: a writer holds its lock"}
+    assert probe.waits == 0
+
+
+def test_a_writer_that_starts_while_a_sweep_waits_is_kept_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "busy", expires=5)
+    probe = _Probe(tmp_path / "busy")
+    writers: List[CloneDirectory] = []
+
+    def start(seconds: float) -> None:
+        _Probe.sleep(probe, seconds)
+        writers.append(CloneDirectory.open(tmp_path / "busy", writer=True))
+
+    monkeypatch.setattr(probe, "sleep", start)
+    monkeypatch.setattr(gc_module, "time", probe, raising=False)
+    try:
+        report = collect([tmp_path], clock=_clock())
+    finally:
+        for writer in writers:
+            writer.close()
+    assert len(writers) == 1 and report.removed == ()
+    assert [entry.reason for entry in report.kept] == ["running: a writer holds its lock"]
+
+
+def test_a_lock_that_is_shared_for_longer_than_a_check_keeps_the_clone_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "held", expires=5)
+    probe = _Probe(tmp_path / "held", patience=None)
+    monkeypatch.setattr(gc_module, "time", probe, raising=False)
+    try:
+        report = collect([tmp_path], clock=_clock())
+    finally:
+        probe.let_go()
+    assert report.removed == () and _names(report.kept) == ["held"]
+    assert "running" not in str(report.kept[0].reason) and "again" in str(report.kept[0].reason)
+    assert 1.0 <= probe.now < 1.1
+
+
 def test_a_clone_that_holds_a_link_is_kept_and_nothing_is_followed(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -613,7 +714,7 @@ def test_a_clone_swapped_after_it_is_locked_is_not_renamed(
     _make(tmp_path / "spare", expires=5)
     real = gc_module._lock
 
-    def lock(fd: int) -> bool:
+    def lock(fd: int) -> Optional[str]:
         _swap_names(tmp_path)
         return real(fd)
 

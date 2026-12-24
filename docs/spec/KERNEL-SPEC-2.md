@@ -1232,7 +1232,8 @@ is continued), or one INT column with neither a declared range nor bins, whose k
 from 1, so row `N + p` takes `N + p + 1`. Every other primary key is `FLX-3403`, a key spread over a declared range
 among them. A row past an identifier's space, or past the INT ceiling `2^63 - 1`, is refused. Every other column of an
 events emit's continued row is drawn on the generator's cell path at row `N + p`, as a genesis row's is. On the history's own emit
-`N + p` is only the place its surrogate key takes: no cell is read there, and the cell rows from `N` on are the candidates'
+`N + p` is only the place its keys take, the surrogate key and every other column the contract keeps unique, each by the
+rule above for its own layout: no cell is read there, and the cell rows from `N` on are the candidates'
 `N + m` for new entities, whose cells later versions carry. A column whose draw reads
 `N` is refused where the rules are compiled, which `plan` runs (`FLX-3403`, naming the emit and the column): a column under
 `allocation: exact`, a column a generator plugin makes, and a rule that holds a window over siblings.
@@ -1263,7 +1264,11 @@ what `plan` accepts a clone runs. A rate outside section 5.4's bounds is
 through `before` or `after` to, the history's validity start, its validity end or its primary key (its surrogate
 key), since such a column has no value until the version closes and a step of the continuation gives no version that
 has closed; and a plain `when`, which reads row values that the continuation does not draw before it keeps an event
-(`on` is read as before).
+(`on` is read as before). `plan` and the start of a clone also refuse (`FLX-3403`, naming the emit and the column) another
+unique column of the history that the **Keys** paragraph gives no value past row `N`, and an events emit that reads one it
+does. A unique column the history sets itself is laid out by no key and is not refused: its validity start and end, its
+natural key and the columns of a relationship, which every version of an entity shares. A clone that is resumed is not held
+to this, and its export is.
 
 **The clone's stream.** A continued stream's NDJSON carries no tombstone after a `d`: the row of a `d` is the
 event, and a sink that needs a tombstone adds it. A column of an events emit that has no `before`, `after`, `op`,
@@ -1311,6 +1316,19 @@ refusal names the window it checked and advises a shorter tick only when one can
 mean of its bins taken at the middle of the units each holds, weighted, with its `open` weight at the lower edge of
 the last bin, and a `length`'s that of its table; every member of a dwell family is checked, and the `length` where
 the rule declares no dwell or a level of the family's column has none. The cap moves no draw.
+An entry that multiplies the rate of the dwell is held to the cap when it is proposed. With `m` the multiplier and `mean`
+the shortest mean of the dwells its group can take, it is refused when `m > 1` and `b / least + a * max(m / mean, 1 / least) > 3615`
+for a stretch one call can read: `b` units before the entry holds and `a` units after. `least` is the shortest mean of any
+dwell of the rule, or of the `length` where a level takes it, and at least one unit: an entity can move through any level in
+one stretch, so the fastest rate it can meet bounds its steps. The stretches are the widest call of a later tick (`b = 0`), which is the tick plus the longest lag of the events, in whole days
+when the chain or the records are dates, since an event that waits holds its entity's later steps back; and, for an entry given by the first tick that
+reaches `G+`, all from `G` to the end that call reads to. A stretch of at most `4096` units is never past the cap. `3615` is
+the largest whole `n` with `n + 8 * sqrt(n) <= 4096`: steps come at random, and that leaves eight standard deviations of a
+Poisson count. Two entries that change no dwell are held to it as well: a multiplier below 1 on the hazard of ending, and a row
+of `transitions` that is not the bundle's own (each share rounded up or down to a whole millionth, where one state of the largest share may give up a millionth for each state whose share is under one, since a row gives that state a whole one). Each is refused when
+`(b + a) / least > 3615` for a stretch, or when a multiplier in force on the dwell is one this rule refuses at the tick it was given for, since the entity
+may then stay in the shortest dwell for the whole stretch. A row of a column that no dwell, no hazard and no `by` of another open parameter
+reads is not refused, and neither is a value in force for its group the tick before. A stored log is not held to this rule when it is read or made again.
 
 **Section 12.** The `arrive` path is additive: the literal `arrive` stands after `exposeId` where no other shape has it,
 only a rule that declares `arrivals` reads it, nothing that exists moves, and `tests/vectors/kernel2-arrival-vectors.json` holds

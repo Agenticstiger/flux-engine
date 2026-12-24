@@ -65,6 +65,7 @@ from typing import (
     Any,
     Collection,
     Dict,
+    FrozenSet,
     Iterator,
     List,
     Mapping,
@@ -77,6 +78,7 @@ from flux_engine.clone.arrivals import Arrivals, check_arrival_rows, largest_mul
 from flux_engine.clone.block import YEAR_DAYS, ContinuationBlock, ContinuedHistory
 from flux_engine.clone.continuation import Continuation, _means, continuation_for
 from flux_engine.clone.keys import (
+    VERSION,
     KeyColumn,
     KeyRule,
     Reach,
@@ -87,8 +89,9 @@ from flux_engine.clone.keys import (
 )
 from flux_engine.clone.refusals import check_continuable, refuse
 from flux_engine.core.canonical import nfc
+from flux_engine.core.errors import FluxError
 from flux_engine.generator.history import tracked_spec, unit_of
-from flux_engine.generator.relations import HistoryPick, IdentifierKey, history_pick_of
+from flux_engine.generator.relations import HistoryPick, IdentifierKey, KeyGrid, history_pick_of
 from flux_engine.generator.rows import _UUID_TYPES
 from flux_engine.generator.rows import _column_levels as _own_levels
 from flux_engine.seam.contract import LogicalKind
@@ -114,7 +117,9 @@ __all__ = [
     "CheckedStream",
     "check_continuation",
     "check_events_plan",
+    "check_new_clone",
     "check_same_horizon",
+    "check_version_keys",
     "key_rule_of",
     "plan_lines",
     "reach_for",
@@ -541,6 +546,94 @@ def key_rule_of(emit: str, outcome: "EmitOutcome") -> KeyRule:
         start=None if start is None else nfc(start),
         identifier=identifier,
     )
+
+
+def _repeated_by_history(entry: HistoryEntry, outcome: "EmitOutcome") -> FrozenSet[str]:
+    """The columns a history sets with no regard to a key of its versions.
+
+    Its validity dates, and what every version of an entity shares: the natural key and the row of each
+    relationship. Any other key is laid out for each version (a tracked, an activation or an end
+    column is refused as a key).
+    """
+    semantics = declared_exposes(outcome.resolved.contract_document).get(nfc(entry.emit), {})
+    keys = outcome.resolved.keys
+    links = () if keys is None else keys.relationships
+    return frozenset(
+        [
+            *(nfc(name) for name in window_ends(semantics.get("semantics")).values()),
+            *_keys_of(outcome, "natural"),
+            *(nfc(name) for link in links for name in link.from_columns),
+        ]
+    )
+
+
+def _own_key_rule(emit: str, outcome: "EmitOutcome", column: str) -> KeyRule:
+    """The key rule of *column*, a key of the history *emit* besides its primary one, or ``FLX-3403``."""
+    plan = outcome.plan
+    assert plan is not None  # key_rule_of refuses an emit with no plan
+    driver = None if plan.relations is None else plan.relations.driver(column)
+    held = _key_column(plan.column_plan(column))
+    if held.kind is LogicalKind.INT and not isinstance(driver, KeyGrid):
+        raise refuse(
+            emit,
+            printable(column),
+            "the column is a unique key and takes its values from another one, so a version the "
+            "clone adds has no value of its own for it; take the unique entity off the column",
+        )
+    try:
+        return key_rule(
+            emit,
+            (column,),
+            {column: held},
+            genesis_rows=plan.rows,
+            identifier=driver if isinstance(driver, IdentifierKey) else None,
+        )
+    except FluxError as error:
+        raise FluxError(
+            error.code,
+            f"{error.detail}. The column is a unique key, and each version a clone adds needs a value of "
+            "its own for it: declare it so, or take the unique entity off the column",
+        ) from None
+
+
+def check_version_keys(
+    history: HistoryEntry, outcome: "EmitOutcome", events: EventsEntry, columns: Collection[str]
+) -> Tuple[KeyRule, ...]:
+    """The rule of each key a version of *history* holds alone: its surrogate key and every other unique one.
+
+    A row the history gains takes each of them by its place (:func:`~flux_engine.clone.keys.continued_key`),
+    so none repeats. A key of the entity and the start needs no rule. A unique column the history sets
+    itself, such as its start or the natural key, repeats in a recorded run too: it is not among them.
+
+    Refused (``FLX-3403``), naming the emit and the column: a unique key that cannot go on past the
+    recorded rows, and an *events* emit whose *columns* read one, since a version's place is not known
+    when its event is written. ``plan`` and the start of a clone make the check, and so does an
+    export; a clone that runs is not held to it, so one started before the check goes on.
+    """
+    emit = nfc(history.emit)
+    surrogate = key_rule_of(emit, outcome)
+    unique = _keys_of(outcome, "unique")
+    set_here = _repeated_by_history(history, outcome)
+    others = [name for name in dict.fromkeys(unique) if name not in {*set_here, *surrogate.columns}]
+    rules = [_own_key_rule(emit, outcome, name) for name in others]
+    mapped = [nfc(held) for _, held in (*events.before, *events.after)]
+    for name in [*(nfc(column) for column in columns), *mapped]:
+        if name in others:
+            raise refuse(
+                nfc(events.emit),
+                printable(name),
+                f"the column reads a unique key of {printable(emit)}, which a version the clone "
+                "adds takes only when it is exported; a continued events emit does not carry it",
+            )
+    return (*(() if surrogate.kind == VERSION else (surrogate,)), *rules)
+
+
+def check_new_clone(checked: Optional[CheckedContinuation]) -> None:
+    """:func:`check_version_keys` of every stream of *checked*: what ``plan`` asks besides the block's own check."""
+    for stream in () if checked is None else checked.streams:
+        assert stream.history is not None
+        names = [column.column.name for column in stream.outcome.plan.columns]
+        check_version_keys(stream.history.entry, stream.history.outcome, stream.entry, names)
 
 
 #: Names of the powers of a thousand a key room past :data:`_PLAIN_ROOM` is written in.

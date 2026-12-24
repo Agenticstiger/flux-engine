@@ -539,3 +539,16 @@ its description and is reviewed against this table before it merges.
 - **Not changed.** The record of `CloneBadge`, the leaf, the head, and every digest. The threat-model row for a surface
   that shows a badge the evidence does not support stands, and a clone with a tampered receipt now reads `unverified`
   with its reason on every surface.
+
+## Amendment of 2026-12-24: a sweep waits out a probe
+
+- **What was missing.** Section 4 has a writer that starts wait out a probe of its lock. `fluxsim clone gc` did not: it asked for
+  the lock once (ADR 0043, its rule of what a sweep removes), so a probe at that instant, such as the terminal view's once a
+  second, kept an expired fork as `running: a writer holds its lock` with no writer there.
+- **The rule.** A probe asks for the lock shared, and a writer or another sweep holds it exclusively. A sweep whose request is refused
+  therefore asks for it shared. Refused again, a writer or another sweep has it, and the clone is kept as running at once. Granted, only probes had it:
+  the sweep lets go and asks again, for up to the second a writer that starts waits.
+- **What it costs.** Nothing for a clone that runs, however many a sweep meets, and an instant for one that is being
+  probed. Only a clone whose lock stays shared for a whole second costs that second. It is kept, with a reason that does
+  not say it runs.
+- **Not changed.** What a sweep removes, the probe, the writer, and every digest.

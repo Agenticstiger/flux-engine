@@ -203,7 +203,9 @@ class TickKernel:
         held = self._held[self._next] if self._next < len(self._held) else None
         book = self._judging.before(self._later if held is None else held.seq)
         try:
-            verdict = book.propose(parameter, group, value, author=author, tick=self._tick)
+            verdict = book.propose(
+                parameter, group, value, author=author, tick=self._tick, held=held
+            )
         except entries_mod.EntryError as error:
             raise FluxError(FLX_4121, str(error)) from None
         entry, reason = verdict.entry, verdict.reason

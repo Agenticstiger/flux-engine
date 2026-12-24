@@ -13,12 +13,14 @@ one that does not hold is refused, naming the line that fails. The recorded run'
 copied as they are, except these:
 
 * each events emit is the recorded run's emit followed by the stored ticks ``1..N``, which are
-  already framed (their rows continue at the recorded count plus those placed);
+  already framed (their rows continue at the recorded count plus those placed). Where several events
+  emits read one history, each with a lag of its own, the export holds the state every one of them
+  knows: an event about a change another has not recorded yet is left out, and the report counts it;
 * each continued history's emit is its versions table as of tick ``N``, built from the rows the
   generator makes for the recorded history: each step the clone took is replayed on them (the closes
   and opens ``version_deltas`` gives), the entities stay contiguous, and an entity's new versions
   follow its recorded ones. A version the clone added takes the surrogate key of its place among the
-  rows the history gains (:func:`inserted_keys`). Before anything is written two checks are made: the
+  rows the history gains, and so every other unique key of the history (:func:`inserted_keys`). Before anything is written two checks are made: the
   unchanged rows render to the recorded history emit byte for byte, and the table rendered decodes to
   the versions table the verification checked the clone's windows against, which numbers no added
   version;
@@ -56,7 +58,7 @@ import shutil
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Collection, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple, Union
 
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.continuation import END_CLOSE, Step, advance
@@ -67,10 +69,11 @@ from flux_engine.clone.directory import (
     is_same_or_inside,
     make_private_folder,
 )
+from flux_engine.clone.events import record_order
 from flux_engine.clone.gc import safe_folder
-from flux_engine.clone.keys import VERSION, continued_key
+from flux_engine.clone.keys import continued_key
 from flux_engine.clone.leaf import LEAF_FORMAT, LeafError, StreamTick
-from flux_engine.clone.plan_lines import key_rule_of
+from flux_engine.clone.plan_lines import check_version_keys
 from flux_engine.clone.run import CloneError, _Stream
 from flux_engine.clone.verify import (
     _DEFAULT_STATE,
@@ -112,6 +115,7 @@ from flux_engine.stages.run_binding import _FIXED_FILES
 
 __all__ = [
     "CloneExportError",
+    "EventsLeftOut",
     "ExportReport",
     "export_clone",
     "genesis_rows",
@@ -138,6 +142,8 @@ _WRITTEN = frozenset({"plan.json", "run-digest.json", "receipt.json", "lineage.n
 _COPIED_PER_EMIT = re.compile(r"(?:seam-attestation|fidelity-input)-(?P<id>.+)\.json")
 _ATTESTATION = re.compile(r"seam-attestation-(?P<id>.+)\.json")
 _STREAM = re.compile(r"(?P<id>.+)\.ndjson")
+#: The keys of the versions a clone added: by column, then by entity and version.
+_Keys = Mapping[str, Mapping[Tuple[int, int], Any]]
 #: A share of an emit's stream (``apply --shard I/N``): not part of an export.
 _SHARD = re.compile(r"\.shard-[0-9]{1,9}-of-[0-9]{1,9}$")
 
@@ -148,6 +154,42 @@ class CloneExportError(CloneError):
 
 def _changed() -> CloneExportError:
     return CloneExportError("the clone changed while it was exported")
+
+
+@dataclass(frozen=True)
+class EventsLeftOut:
+    """The events of one stream that are about changes another stream of the same history has not recorded yet."""
+
+    stream: str
+    #: How many of the events the clone wrote are left out, and how many it wrote.
+    events: int
+    written: int
+    #: The streams that have not recorded all of those changes.
+    waits_on: Tuple[str, ...]
+
+    def reason(self) -> str:
+        names = ", ".join(printable(name) for name in self.waits_on)
+        if len(self.waits_on) == 1:
+            why = f"{names} reads the same history and has not recorded those changes yet"
+        else:
+            why = f"{names} read the same history and each change is still to be recorded by one or more of them"
+        return f"{why}; the clone keeps the events, and an export of a later tick has them once those are recorded"
+
+    def text(self) -> str:
+        """The line of a report: the stream, how many of its events are left out, and why."""
+        return (
+            f"events left out of {printable(self.stream)}: {self.events} of the {self.written} the "
+            f"clone wrote, because {self.reason()}"
+        )
+
+    def as_document(self) -> Dict[str, Any]:
+        return {
+            "stream": self.stream,
+            "events": self.events,
+            "written": self.written,
+            "waitsOn": list(self.waits_on),
+            "reason": self.reason(),
+        }
 
 
 @dataclass(frozen=True)
@@ -166,6 +208,8 @@ class ExportReport:
     rows: Mapping[str, int]
     #: The names, relative to the recorded run, of what was not copied.
     left_out: Tuple[str, ...]
+    #: The events the clone wrote and the export does not hold, by stream (:class:`EventsLeftOut`).
+    events_left_out: Tuple[EventsLeftOut, ...] = ()
     #: The statistical lines of the clone's verify that fail. They warn and refuse nothing: the rows are the bundle's.
     statistical_alarms: Tuple[StatisticalAlarm, ...] = ()
 
@@ -180,6 +224,7 @@ class ExportReport:
             "runDir": self.run_dir,
             "rows": dict(self.rows),
             "leftOut": list(self.left_out),
+            "eventsLeftOut": [held.as_document() for held in self.events_left_out],
             "statisticalAlarms": [alarm.as_document() for alarm in self.statistical_alarms],
         }
 
@@ -210,6 +255,86 @@ def _why(report: VerifyReport) -> str:
                 found = f"window {window.window} fails the line {printable(name)}{where}"
                 break
     return f"the clone does not verify, so it is not exported: {found}; `fluxsim clone verify` has the report"
+
+
+# -- the state every stream knows ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _SharedHistory:
+    """A continued history as every stream that reads it knows it by the clone's last tick.
+
+    A stream takes a change in when its own event of it is recorded, and each events emit draws its
+    own lag, so of two streams one can be ahead on an entity. Both take the same steps in the same
+    order, so what they share is the shorter list. ``steps`` holds it by entity ordinal and ``chains``
+    the versions it gives by natural key. ``pairs`` are the history's streams; with one, it is that stream's.
+    """
+
+    pairs: Tuple[_Pair, ...]
+    steps: Mapping[int, Sequence[Step]]
+    chains: Mapping[Any, Sequence[Mapping[str, Any]]]
+
+    @property
+    def pair(self) -> _Pair:
+        return self.pairs[0]
+
+
+def _shared_history(pairs: Sequence[_Pair]) -> _SharedHistory:
+    """What the streams *pairs* of one history share, or a refusal when they are not of one chain."""
+    first = pairs[0]
+    if len(pairs) == 1:
+        return _SharedHistory((first,), first.applied or {}, first.chains)
+    steps: Dict[int, Sequence[Step]] = {}
+    chains: Dict[Any, Sequence[Mapping[str, Any]]] = {}
+    for entity, natural in enumerate(first.keys):
+        taken = [(pair.applied or {}).get(entity, []) for pair in pairs]
+        behind = min(range(len(pairs)), key=lambda place: len(taken[place]))
+        known, chain = taken[behind], pairs[behind].chains[natural]
+        for pair, own in zip(pairs, taken, strict=True):
+            if own[: len(known)] != known or (own == known and pair.chains[natural] != chain):
+                raise CloneExportError(
+                    f"the streams of the history {printable(first.history_id)} do not agree on "
+                    "its versions, so the history is not exported"
+                )
+        steps[entity], chains[natural] = known, chain
+    return _SharedHistory(tuple(pairs), steps, chains)
+
+
+def _shared_histories(held: Regenerated) -> Dict[str, _SharedHistory]:
+    """Each continued history as its streams share it, by expose id."""
+    streams: Dict[str, List[_Pair]] = {}
+    for pair in held.pairs:
+        stream = pair.stream
+        check_version_keys(stream.cont.entry, stream.history_outcome, stream.entry, stream.names)
+        streams.setdefault(pair.history_id, []).append(pair)
+    return {history_id: _shared_history(pairs) for history_id, pairs in streams.items()}
+
+
+def _past_shared(shared: _SharedHistory, pair: _Pair) -> Tuple[FrozenSet[int], EventsLeftOut]:
+    """The places, among the rows the clone wrote to *pair*'s stream, of the events past what is shared.
+
+    A stream's rows go by :func:`~flux_engine.clone.events.record_order` across its ticks, and a pair
+    holds the event of each step, so an event's place in that order is its row's.
+    """
+    written = sorted(
+        (record_order(event), entity, place)
+        for entity, events in pair.written.items()
+        for place, event in enumerate(events)
+        if event is not None
+    )
+    past = {
+        row: (entity, place)
+        for row, (_, entity, place) in enumerate(written)
+        if place >= len(shared.steps.get(entity, ()))
+    }
+    waits_on = tuple(
+        other.events_id
+        for other in shared.pairs
+        if any(
+            len((other.applied or {}).get(entity, ())) <= place for entity, place in past.values()
+        )
+    )
+    return frozenset(past), EventsLeftOut(pair.events_id, len(past), len(written), waits_on)
 
 
 # -- the history's rows ----------------------------------------------------------------------------
@@ -256,7 +381,7 @@ def _steps_through(pair: _Pair, last: int) -> List[Step]:
     so they are the steps the clone will take.
     """
     found: List[Step] = [step for steps in (pair.applied or {}).values() for step in steps]
-    found.extend(step for waiting in pair.queue.values() for _, step in waiting)
+    found.extend(step for waiting in pair.queue.values() for _, step, _event in waiting)
     for cursor in pair.stream.cursors.values():
         step, steps = advance(pair.stream.cont, cursor.steps)
         while step is not None and step.start <= last:
@@ -265,19 +390,22 @@ def _steps_through(pair: _Pair, last: int) -> List[Step]:
     return [step for step in found if step.start <= last]
 
 
-def inserted_keys(pair: _Pair) -> Tuple[Optional[str], Dict[Tuple[int, int], Any]]:
-    """The history's surrogate key column and its value on each version the clone added, by entity and version.
+def inserted_keys(pair: _Pair) -> _Keys:
+    """The keys each version the clone added holds alone, by column and then by entity and version.
 
+    They are the history's surrogate key and every other column its contract keeps unique
+    (:func:`~flux_engine.clone.plan_lines.check_version_keys`, which refuses one that cannot go on).
     KERNEL-SPEC-2 section 8.8 numbers the rows a history gains by start, entity, then version, with no
-    lag: the one at place ``p`` is row ``N + p``, ``N`` the recorded rows, and takes that row's key. The
+    lag: the one at place ``p`` is row ``N + p``, ``N`` the recorded rows, and takes that row's keys. The
     place counts every version that starts before it, exported or still waiting on its lag, so a
-    version has the same key in every export that holds it. A history keyed by its entity and start
-    has no such column, and gives ``None``.
+    version has the same keys in every export that holds it. A history keyed by its entity and start
+    has no surrogate key, and with no other unique key it gives nothing.
     """
-    rule = key_rule_of(pair.history_id, pair.stream.history_outcome)
-    if rule.kind == VERSION:
-        return None, {}
-    entry = pair.stream.cont.entry
+    stream = pair.stream
+    entry = stream.cont.entry
+    rules = check_version_keys(entry, stream.history_outcome, stream.entry, stream.names)
+    if not rules:
+        return {}
     starts = [
         delta.at
         for steps in (pair.applied or {}).values()
@@ -291,9 +419,12 @@ def inserted_keys(pair: _Pair) -> Tuple[Optional[str], Dict[Tuple[int, int], Any
         for delta in version_deltas(entry, step)
         if delta.action == INSERT
     )
-    return rule.columns[0], {
-        (entity, version): continued_key(rule, place)[0]
-        for place, (_, entity, version) in enumerate(inserts)
+    return {
+        rule.columns[0]: {
+            (entity, version): continued_key(rule, place)[0]
+            for place, (_, entity, version) in enumerate(inserts)
+        }
+        for rule in rules
     }
 
 
@@ -301,12 +432,11 @@ def _replay_entity(
     pair: _Pair,
     chain: List[List[Any]],
     steps: Sequence[Any],
-    key: Optional[str],
-    keys: Mapping[Tuple[int, int], Any],
+    keys: _Keys,
 ) -> None:
     """Replay one entity's *steps* on its *chain* of rows: a close sets the end, an open adds a version.
 
-    A version that is added takes its own key in the column *key*, from *keys* (:func:`inserted_keys`).
+    A version that is added takes its own value in each column of *keys* (:func:`inserted_keys`).
     """
     stream = pair.stream
     entry, kind = stream.cont.entry, pair.kind
@@ -324,8 +454,8 @@ def _replay_entity(
             made[start_at] = unit_value(kind, delta.at)
             made[end_at] = open_value
             _set_version_values(made, pair, delta)
-            if key is not None:
-                made[position[key]] = keys[(delta.entity, delta.version)]
+            for column, held in keys.items():
+                made[position[column]] = held[(delta.entity, delta.version)]
             chain.append(made)
 
 
@@ -347,70 +477,66 @@ def _set_version_values(row: List[Any], pair: _Pair, delta: Any) -> None:
         row[position[column]] = value
 
 
-def _versions_table(
-    pair: _Pair, key: Optional[str], keys: Mapping[Tuple[int, int], Any]
-) -> List[List[Any]]:
-    """The history's versions table as of the clone's last tick, in the generator's cell values.
+def _versions_table(shared: _SharedHistory, keys: _Keys) -> List[List[Any]]:
+    """The history's versions table as its streams share it, in the generator's cell values.
 
     Each entity's recorded versions are the rows the generator makes for them. Each step the clone
     took is replayed as :meth:`_Pair._apply_step` replays it on the decoded table: a close sets the
     last version's end, an open copies the last version and sets its start, its open end, its tracked
-    levels and the values the end entry sets. An added version also takes its own key in the column
-    *key*, from *keys*, which the decoded table does not have.
+    levels and the values the end entry sets. An added version also takes its own value in each
+    column of *keys*, which the decoded table does not have.
     """
+    pair, steps = shared.pair, shared.steps
     base = genesis_rows(pair.stream)
     offsets, counts = pair.stream.chain.versions.offsets, pair.stream.chain.versions.counts
     _check_laid_out(pair, len(base))
-    steps = pair.applied or {}
     table: List[List[Any]] = []
     for entity in range(len(offsets)):
         first = int(offsets[entity])
         chain = base[first : first + int(counts[entity])]
-        _replay_entity(pair, chain, steps.get(entity, ()), key, keys)
+        _replay_entity(pair, chain, steps.get(entity, ()), keys)
         table.extend(chain)
     return table
 
 
 def _verified_table(
-    pair: _Pair, names: Sequence[str], key: Optional[str], decoded: Sequence[Mapping[str, Any]]
+    shared: _SharedHistory,
+    names: Sequence[str],
+    keys: Collection[str],
+    decoded: Sequence[Mapping[str, Any]],
 ) -> List[Dict[str, Any]]:
     """The versions table the clone was verified against, in the columns *names*.
 
-    It copies an entity's surrogate key onto each version the clone added, since no line of a verify
-    reads it. Those cells are taken from the table as built (*decoded*), so every other cell is
-    compared, and so is the key of each recorded version.
+    It copies the columns *keys* of an entity onto each version the clone added, since no line of a
+    verify reads a key a version holds alone. Those cells are taken from the table as built
+    (*decoded*), so every other cell is compared, and so are the keys of each recorded version.
     """
-    counts = pair.stream.chain.versions.counts
+    counts = shared.pair.stream.chain.versions.counts
     table: List[Dict[str, Any]] = []
-    for entity, natural in enumerate(pair.keys):
-        for version, row in enumerate(pair.chains[natural]):
+    for entity, natural in enumerate(shared.pair.keys):
+        for version, row in enumerate(shared.chains[natural]):
             held = {name: row.get(name) for name in names}
-            if key is not None and version >= int(counts[entity]) and len(table) < len(decoded):
-                held[key] = decoded[len(table)].get(key)
+            if version >= int(counts[entity]) and len(table) < len(decoded):
+                held.update({key: decoded[len(table)].get(key) for key in keys})
             table.append(held)
     return table
 
 
-def _history_emits(held: Regenerated, recorded: RunLayout) -> Dict[str, bytes]:
-    """Each continued history's emit as of the clone's last tick, after the two checks."""
+def _history_emits(
+    histories: Mapping[str, _SharedHistory], recorded: RunLayout
+) -> Dict[str, bytes]:
+    """Each continued history's emit as its streams share it by the clone's last tick, after the two checks."""
     emits: Dict[str, bytes] = {}
-    first: Dict[str, _Pair] = {}
-    for pair in held.pairs:
-        other = first.setdefault(pair.history_id, pair)
-        if other is not pair and other.chains != pair.chains:
-            raise CloneExportError(
-                f"the streams of the history {printable(pair.history_id)} do not agree on its "
-                "versions, so the history is not exported"
-            )
-    for history_id, pair in first.items():
+    for history_id, shared in histories.items():
+        pair = shared.pair
         stored = pair._history_emit
         if render_history(pair.stream, genesis_rows(pair.stream)) != stored:
             raise CloneExportError(
                 f"the history {printable(history_id)} generated again is not the recorded run's "
                 "emit, so its versions are not exported"
             )
-        key, keys = inserted_keys(pair)
-        data = render_history(pair.stream, _versions_table(pair, key, keys))
+        keys = inserted_keys(pair)
+        data = render_history(pair.stream, _versions_table(shared, keys))
         names = _columns_of(recorded, history_id)
         decoded = stored_rows(
             pair.model_history,
@@ -418,7 +544,7 @@ def _history_emits(held: Regenerated, recorded: RunLayout) -> Dict[str, bytes]:
             names,
             [json.loads(line) for line in json_lines(data.decode("utf-8")) if line],
         )
-        if decoded != _verified_table(pair, names, key, decoded):
+        if decoded != _verified_table(shared, names, keys, decoded):
             raise CloneExportError(
                 f"the history {printable(history_id)} as built is not the versions table the clone "
                 "was verified against, so it is not exported"
@@ -455,10 +581,27 @@ def _stored_ticks(directory: CloneDirectory, pair: _Pair, last: int) -> List[byt
     return parts
 
 
+def _without(rows: bytes, past: FrozenSet[int], written: int) -> bytes:
+    """The framed *rows* of a stream's ticks, *written* of them, without those at the places *past*."""
+    if not past:
+        return rows
+    lines = block_lines(rows)
+    if len(lines) != written:
+        raise _changed()
+    return b"".join(line for place, line in enumerate(lines) if place not in past)
+
+
 def _events_emits(
-    held: Regenerated, recorded: RunLayout, clone_dir: Path, components: Mapping[str, Any]
-) -> Dict[str, bytes]:
+    held: Regenerated,
+    recorded: RunLayout,
+    clone_dir: Path,
+    components: Mapping[str, Any],
+    histories: Mapping[str, _SharedHistory],
+) -> Tuple[Dict[str, bytes], Tuple[EventsLeftOut, ...]]:
     """Each events emit: the recorded run's, then the stored ticks ``1..N``, each read against what was verified.
+
+    An event about a change another stream of the history has not recorded is left out of its emit
+    (:func:`_past_shared`), and what was left out is returned beside the emits.
 
     The clone is opened again to read the ticks, so each is held to what the verification saw: a
     read is no longer than the regenerated tick, and its digest and rows are the regenerated
@@ -467,6 +610,7 @@ def _events_emits(
     """
     last = held.report.through
     emits: Dict[str, bytes] = {}
+    left: List[EventsLeftOut] = []
     with CloneDirectory.open(clone_dir) as directory:
         _check_clone_unchanged(directory, held)
         for pair in held.pairs:
@@ -474,8 +618,12 @@ def _events_emits(
             if len(pair.regenerated) != last:
                 raise _changed()
             first = _recorded_emit(recorded, components, name)
-            emits[name] = b"".join([first, *_stored_ticks(directory, pair, last)])
-    return emits
+            past, out = _past_shared(histories[pair.history_id], pair)
+            rows = b"".join(_stored_ticks(directory, pair, last))
+            emits[name] = first + _without(rows, past, out.written)
+            if past:
+                left.append(out)
+    return emits, tuple(left)
 
 
 @dataclass(frozen=True)
@@ -832,8 +980,11 @@ def export_clone(
     refuse_links_within(recorded.run_dir)
 
     files = _read_recorded(recorded, held)
-    emits = _events_emits(held, recorded, Path(clone_dir), files.components)
-    emits.update(_history_emits(held, recorded))
+    histories = _shared_histories(held)
+    emits, events_left_out = _events_emits(
+        held, recorded, Path(clone_dir), files.components, histories
+    )
+    emits.update(_history_emits(histories, recorded))
 
     layout = RunLayout.for_state_dir(target, _planned_run_id(files, held))
     _check_target(target, layout)
@@ -864,5 +1015,6 @@ def export_clone(
         run_dir=str(layout.run_dir),
         rows=rows,
         left_out=tuple(left_out),
+        events_left_out=events_left_out,
         statistical_alarms=report.statistical_alarms,
     )

@@ -407,7 +407,8 @@ are in no leaf, manifest, checkpoint or receipt.
   clone as of tick `N` (default the committed tick) as a run, `DIR/runs/<run id>/`, that `fluxsim verify` takes as it
   takes any run. The clone is verified through `N` first, as `clone verify` checks it, and one that does not hold is
   refused, naming the line that fails (exit 1). The recorded run's files are copied as they are, except the ones the
-  clone changed: each events emit is the recorded emit followed by the clone's stored ticks 1 to `N`; each continued
+  clone changed: each events emit is the recorded emit followed by the clone's stored ticks 1 to `N` (less the events that
+  the amendment of 2026-12-23 on several streams leaves out); each continued
   history's emit is its versions table as of tick `N`, built by replaying the clone's closes and opens on the
   recorded rows. Two checks run before anything is written: the unchanged rows render to the recorded history emit
   byte for byte, and the rendered table decodes to the versions table the verification used. The seam attestations
@@ -455,7 +456,7 @@ are in no leaf, manifest, checkpoint or receipt.
   sweep of them is not refused for their mode. A refusal exits 1 and a bad `--at` or `--ttl` exits 2.
 - **Gc.** `fluxsim clone gc PATH [PATH ...] [--dry-run] [--json]` is the only thing that removes a fork. Each path is a
   clone directory or a folder whose immediate children are clone directories; nothing is searched below that. A clone
-  is removed only when its `fork.expires` has passed, no writer holds its lock (the lock is taken without waiting), the
+  is removed only when its `fork.expires` has passed, no writer holds its lock (which a sweep does not wait for), the
   user running the sweep owns it, neither it nor the folder that holds it grants group or other write permission (a
   sticky folder is taken when root or the user owns it), and nothing in it is a link or an entry other than a plain
   file or directory. A `clone.json` that cannot be read as a manifest, whatever is wrong with it, keeps the clone. A
@@ -781,3 +782,113 @@ says of them.
   Addressing each draw by the event it is for follows Klein et al. (arXiv 2409.02086). Ciw 3.2.6 and Starsim 4.0.6 draw a number of arrivals for each
   interval or step, which would make an arrival depend on how time is cut, so this departs from them.
 - **Not changed.** A clone with no `arrivals`: no draw, row, leaf, head, checkpoint or plan digest moves. No new error code.
+
+## Amendment of 2026-12-23: every unique key of an exported version
+
+- **What was missing.** An export gave each version the clone added a surrogate key of its own and copied every other
+  column from the version before. A history whose contract declares a `unique` entity beside its primary one repeated
+  that key: in one export, 200 of 249 were unique.
+- **The rule.** Every column the contract keeps unique on all rows of the history goes on as the surrogate key does: the
+  version at place `p` among the rows the history gains takes the value the column's layout gives row `N + p`. So it is
+  a STRING or UUID identifier, or an INT with no range and no bins.
+- **What is refused.** Any other unique key (`FLX-3403`, naming the emit and the column): one spread over a declared
+  range, which a DATE or a DECIMAL key always is, and one that follows an identifier format. So is an events emit that
+  reads such a key, since a version's place is not known when its event is written. `plan` and `clone start` make the
+  check, so nobody meets it first at the export. The room of a short identifier is not checked there, since it depends
+  on how long the clone runs: an export whose versions run past it is refused, as for the surrogate key. A clone started
+  before the check is not held to it when it is resumed or checked; its export is refused by name, where it used to be
+  written with the key repeated.
+- **What is left alone.** A unique column the history sets itself: its validity start and end, its natural key and the
+  columns of a relationship, which every version of an entity shares. Generation lays no key of the versions out there,
+  and a recorded run repeats it as well.
+- **Not changed.** No tick, leaf, head or plan digest. An export of a history with no other unique key has the bytes it
+  had.
+
+## Amendment of 2026-12-23: an export of several streams of one history
+
+- **What was missing.** An export compared the versions tables of the events emits that read one history and refused
+  when they differed. Each events emit draws its own lag, and a stream takes a change in when its own event of it is
+  recorded. So with a lag on either, two sound streams stand at different places on one chain at almost any tick, and
+  such a clone could not be exported at all.
+- **The rule.** An export holds the last state every stream of a history knows. For each entity that is the changes all
+  of them have recorded, which are the first ones of its chain, since every stream takes the same steps in the same
+  order. The history's emit holds the versions these give. An event about a later change is left out of its emit. With
+  one stream nothing changes: a version was already exported only once its event was recorded.
+- **What the stored ticks say.** They stay the full record of what the clone delivered. An export is a state, so where
+  events are left out its events emit is no longer every stored tick in full, as the amendment of 2026-12-03 has it. The
+  other lines are the stored ones, in their order, each with the key it was delivered with.
+- **Never silently.** The report, as text and as `eventsLeftOut` in the JSON document, gives for each stream how many of
+  the events the clone wrote are left out, and the streams that have not recorded those changes. An export of a later
+  tick holds the events once these have. The run that is written holds no such count, so the report is the only record
+  of it. A stream whose lag is longer than the clone has run records none of its events. If its entry lists every op,
+  the history is then exported as it was recorded; a change whose op the entry does not list makes no event there, and
+  is taken in at its own instant.
+- **Why not otherwise.** With the versions some stream has recorded, or with all events kept, `event:matches_transition`
+  fails, since a version has no event in one of the emits or an event has no version. `verify` is not told that an event
+  may be missing: it could not tell one that waits from one that is lost.
+- **What is still refused.** Streams whose steps are not of one chain, or that made other versions of the same steps.
+- **Not changed.** No tick, leaf, head or plan digest, and no key: the place of a version counts every version that
+  starts before it, those that wait included. A clone with one events emit for each history exports the same bytes.
+
+## Amendment of 2026-12-23: an entry's step rate
+
+- **What was missing.** The check of the step cap before any draw read the bundle's own dwell. An entry on `dwell.rate`
+  was held to `times` and its caps in nats, never to the 4,096 steps an entity may take in a tick. With a mean near that
+  cap an accepted entry took an entity past it, the tick was refused (`FLX-3406`), and every resume met the same tick.
+- **The rule.** Such a multiplier is judged when it is proposed, before its line is written, for a person's entry and a
+  model's alike, after `times` and the caps in nats. It is refused when it could give an entity more than 3,615 expected
+  steps in a tick, which leaves eight standard deviations of a Poisson count below the cap. The refusal names the largest value
+  the group can take. The dwell is the shortest one a version of the group can have. An entity can move through every level
+  in one tick, so its steps are bounded by the fastest rate it can meet, that of any other level at the bundle's rate among
+  them. A multiplier of 1 or less is never refused by this rule. KERNEL-SPEC-2 section 8.8 states it.
+- **What the bound costs.** Where the shortest dwell of any level alone gives more than 3,615 expected steps over what one tick can
+  read, no group takes a multiplier above 1, whether or not an entity would stay in that level so long. With a daily tick
+  and a lag of 8 days that is a dwell under 3.6 minutes. Such a bundle can run, when its entities leave the level quickly, and
+  a faster dwell in another level brings them back to it more often: in one case four times the rate of a dwell of 14 minutes
+  beside one of 43 seconds stopped the clone, which ran without it.
+- **What one tick can read.** More than the tick, in three cases. A chain or records in days make it whole days, so with
+  records that are dates and a tick of an hour, one tick in 24 reads a day. An event whose lag puts its record past the tick
+  waits, and its entity takes no step until then, so the longest lag counts. No record falls before `G+`, so the first tick that
+  reaches it reads every step since `G`: in that example, the 24th.
+- **A clone that is already stopped.** 0.18.0 and later versions accepted such entries, so a stored log is not held to the
+  rule: the clone opens, its committed ticks verify, and a tick a model's entry was made in is made again as it was. A
+  person's entry with a lower multiplier (1000 is the bundle's own rate) for each group the fast entry names takes effect from
+  the tick that was refused, and the clone goes on. It cannot reach steps drawn before that tick that a lag held back. If
+  they alone pass the cap, the tick is refused again, and the way on is a fork at the tick before the fast entry's, which
+  does not carry it; the ticks between are given up. A clone whose entry is of tick 1 has no such tick and is started again.
+  The `FLX-3406` of such a tick says all of this.
+- **What stays.** The check at the start of a clone compares the bundle's own expected steps with the cap itself: it leaves no
+  room for chance, and it counts neither a lag nor the days before the first record when a tick is under a day. So a bundle
+  whose own rate is within the cap for one tick can still meet `FLX-3406` at some tick. Making it
+  as strict would refuse to resume clones that run today. Two other entries change no dwell
+  and can add steps too: the next amendment holds them to the cap.
+- **Not changed.** No draw, row, leaf, head or digest, no format and no error code.
+- **Tests.** `tests/clone/test_entry_step_rate.py`, `tests/clone/test_entry_spans.py`, `tests/clone/test_law.py` and `tests/clone/test_proposals.py`.
+
+## Amendment of 2026-12-23: rows and hazards under the step cap
+
+- **What was missing.** Two entries change no dwell and can still take an entity past the 4,096 steps of a tick (`FLX-3406`). A
+  row of `transitions` can send an entity to a short dwell more often, or keep it among short ones. A multiplier below 1 on
+  `end.hazardPerYear` keeps an entity going that would have ended. Where a dwell is short enough, the clone ran only because
+  its entities left that dwell or ended, and such an entry stopped it at a tick no resume got past.
+- **The rule.** Both are judged on the bound of the amendment before this one, when they are proposed, for a person and a model
+  alike. They are refused where an entity that stays in the shortest dwell is expected to take more than 3,615 steps over what
+  one tick can read. Elsewhere an entity has room in whichever level it stays, so both are taken. Every dwell counts at the
+  bundle's rate, also where an entry slows it, since a rate of 1000 is always taken again. A faster rate that an earlier version
+  took and this rule refuses counts too, until another replaces it. A row is judged as it is held, after its caps in nats have pulled it back.
+- **What is always taken.** The bundle's own row and a hazard of 1000 thousandths or more, since they are how a clone is brought
+  back. A row of a column that no dwell, no hazard and no `by` of another open parameter reads, since it moves no rate. And a
+  value that is in force already, which changes nothing: a model that gives one answer at every cadence is answered as before.
+- **What the bound costs.** In a bundle with such a dwell no other row is taken, even one that sends fewer entities to it. Which rows are
+  safe there depends on every other row and dwell, and a row that sends an entity elsewhere can bring it back sooner. The start of
+  the clone is not refused instead: a clone that runs with no such entry keeps running.
+- **A clone that is already stopped.** As for the dwell: the log still opens and its ticks are made again as they were. The
+  bundle's own value for each group takes effect from the tick that was refused, a fork from before the entry
+  leaves out steps a lag held back, and the `FLX-3406` says both. The bundle's own dwell may be what passed the cap, so it
+  names the longer dwell and the shorter tick as well.
+- **What stays.** A dwell given in bins, and the history's own `length`, are judged by their mean, as at the start of a clone.
+  The bundle's own row is known by its whole millionths, and a state whose share is under one takes a whole one. In a row
+  of more than about 2,000 states, most of them that rare, no row may count as the bundle's own, or one that does may give a
+  state so much less than its share that the clone still stops.
+- **Not changed.** No draw, row, leaf, head or digest, no format and no error code.
+- **Tests.** `tests/clone/test_entry_spans.py`, `tests/clone/test_entry_step_rate.py` and `tests/clone/test_proposals.py`.

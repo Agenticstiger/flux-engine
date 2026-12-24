@@ -28,7 +28,13 @@ FLX_3406: ErrorCode = register(
     "dwell's mean, or the mean of the history's own length, in the chain's unit, gives more than "
     "4096 expected steps for one entity in one tick, and a call is refused when an entity takes "
     "more than the cap in it. The message names the history's emit, the entity and the instant "
-    "the call went through. Raise the dwell's mean or cut the tick to fewer units.",
+    "the call went through. Raise the dwell's mean or cut the tick to fewer units. An entry that "
+    "could take an entity past the cap is refused when it is given: one that speeds up the dwell, "
+    "lowers the hazard of ending or changes a row of transitions. A clone whose log holds one from "
+    "an earlier version can stop at a tick. Give the group the bundle's own value (1000 for a rate) with "
+    "fluxsim clone entry add, which takes effect from that tick. If the tick is still refused, a lag "
+    "can have held back steps drawn before it: fork the clone at the tick before the entry's with fluxsim "
+    "clone fork --at, and go on from the fork, or start the clone again when that entry is of tick 1.",
 )
 
 FLX_3407: ErrorCode = register(

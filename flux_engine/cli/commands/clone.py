@@ -726,6 +726,7 @@ def _add_entry_parser(
             "The kernel sets the author, the entry's place in the log and the tick it takes "
             "effect from, the first one not yet generated, and checks the entry against its "
             "bounds: a multiplier outside times, or past klPerDecision or klPerWindow, is refused, "
+            "and so is an entry that could take an entity past the cap on its steps in a tick, "
             "and a row past "
             "klPerDecision or what klPerWindow leaves is pulled back towards the bundle's row. The "
             "clone must be one no process runs. Exit 0 when the entry is written, accepted or "
@@ -1908,7 +1909,10 @@ def _add_export_parser(
             "checks it, and one that does not hold is not exported. A clone whose rows hold and whose "
             "statistical lines do not is exported with a warning (statisticalAlarms in the JSON "
             "report). The events and the history "
-            "are the ones the clone made through that tick; the plan carries a clone member that "
+            "are the ones the clone made through that tick. Where several events emits read one "
+            "history, each with a lag of its own, the export holds the changes every one of them has "
+            "recorded: an event about any other is left out, and the report counts them by stream "
+            "(eventsLeftOut in the JSON report). The plan carries a clone member that "
             "names the clone, the tick and its head, and the run id is the one its new plan gives. "
             "What fluxsim ship wrote for the recorded run (the scorecard, the evidence report, the "
             "accuracy and calibration records, the sink receipts and the fidelity records) is not "
@@ -2092,6 +2096,7 @@ def _export_text(report: Any, args: argparse.Namespace) -> str:
             "left out, ship the export for its own evidence: "
             + ", ".join(printable(name) for name in report.left_out)
         )
+    lines.extend(held.text() for held in report.events_left_out)
     lines.extend(_alarm_lines(report))
     lines.append(f"next: fluxsim verify {bundle} --run-id {report.run_id} --state-dir {state}")
     return "\n".join(lines)

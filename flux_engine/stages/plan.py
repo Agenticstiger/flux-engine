@@ -1334,9 +1334,9 @@ def _check_continuation(result: "_pipeline.PipelineResult") -> None:
     """Refuse a continuation block no clone could run (``FLX-3403``); nothing for a bundle without one."""
     if not _declares_continuation(result):
         return
-    from flux_engine.clone.plan_lines import check_continuation
+    from flux_engine.clone.plan_lines import check_continuation, check_new_clone
 
-    check_continuation(result)
+    check_new_clone(check_continuation(result))
 
 
 def _continuation_lines(result: "_pipeline.PipelineResult") -> Tuple[str, ...]:

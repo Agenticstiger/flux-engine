@@ -99,6 +99,8 @@ $ fluxsim clone entry add steered other.json   # exit 1
 clone: refused: 'membership_version.dwell.rate' is not open: the Simulation's spec.clone.open names ['membership_version.end.hazardPerYear']
 ```
 
+A multiplier on `dwell.rate` is also refused when it is too fast for the clone: one entity takes at most 4,096 steps in a tick, and those that waited behind a late event count too. The refusal names the largest value it can take. Where a dwell is so short that an entity which stays in it could pass that cap, two more entries are refused: a value below 1000 on `end.hazardPerYear`, and any new row of `transitions` but the bundle's own, for a column that the dwell or the hazard depends on.
+
 A refused entry writes nothing, so the clone is as it was.
 
 ## 6. Carry on and check the record
