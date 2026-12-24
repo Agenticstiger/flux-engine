@@ -272,17 +272,21 @@ FLX_2125: ErrorCode = register(
     "`--scorecard-out` names instead. Before it reads a row it refuses a name that is a "
     "directory, a name inside the run-state directory, which holds only what the engine "
     "writes (a scorecard written there could take the place of a receipt, a record or a "
-    "golden baseline), a name inside the bundle directory, which holds only the "
-    "Simulation's own files, and a name whose directory the filesystem cannot examine (a part "
+    "golden baseline), a name directly in the bundle directory, whose every file is read as part "
+    "of the bundle, a name in a folder of the bundle that is not your own (`run/`, where the "
+    "evidence pack puts the run's files, `store/`, which holds the bundle's stored tables, and a "
+    "folder that holds the records of earlier runs), and a name whose directory the filesystem cannot examine (a part "
     "of the path that is a file, a loop of links, a name that is too long). The name is "
     "checked again just before the write, so a path that changed while the legs ran is refused too. A name given with `--scorecard-out` whose "
     "scorecard cannot be written after the legs ran is refused with the same code, and the "
     "message names the cause. Without `--scorecard-out` the write into the run directory is "
     "best effort: a run directory that cannot be written is skipped with one note on stderr, "
     "and verify carries on. A link at the name is replaced and never followed, and a directory "
-    "that is a link is refused (`FLX-2118`). Name a file in a directory of your own, outside "
-    "the state directory and the bundle directory, or leave `--scorecard-out` out to write the "
-    "scorecard beside the run.",
+    "that is a link is refused (`FLX-2118`). Name a file in a directory of your own, for example "
+    "`out/scorecard.json` in a project `fluxsim init` wrote, or leave `--scorecard-out` out to "
+    "write the scorecard beside the run. `fluxsim ship` packs what lies in the bundle's folders, "
+    "except the folder it writes to and state directories, so a scorecard in `out/` is left out "
+    "of the pack by `ship -o out` and packed with the bundle by `ship -o dist`.",
 )
 
 FLX_2126: ErrorCode = register(

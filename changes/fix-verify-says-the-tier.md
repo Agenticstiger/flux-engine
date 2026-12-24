@@ -7,3 +7,10 @@
   states it: the widest band of the column's statistics (`under2`, `2to5` or `5andOver`), on the column's `transform`
   line and as `distortion` in `--json`. `fluxsim init --json` holds it too. Plans, digests, rows, scores and scorecards
   do not change.
+
+### Fixed
+
+- `fluxsim verify --scorecard-out` takes a file in a folder of the bundle, such as `out/scorecard.json` in a project
+  `fluxsim init` wrote. It used to refuse every place inside the bundle directory (`FLX-2125`). A file directly beside
+  the bundle's documents is still refused, and so is one in a folder the engine reads or fills: `run/`, where the
+  evidence pack puts the run, `store/`, which holds stored tables, and the records of earlier runs. `fluxsim ship` packs what lies in the bundle's folders, except the folder it writes to and state directories.

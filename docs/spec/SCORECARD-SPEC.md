@@ -566,11 +566,15 @@ scorecard is formed. The write replaces what the name holds and follows no link.
 for it (a run that pins a profile it was handed none of, or a run that pins none
 whose bundle has no property to score: `FLX-3109`; and a usage error with
 `--sample`), when its directory is a link (`FLX-2118`), and when its name is not a
-regular file, lies inside the state directory or the bundle directory, sits in a
-directory that cannot be written, or sits in a directory the filesystem cannot
-examine (a part of the path that is a file, a loop of links, a name that is too
-long) (`FLX-2125`). The name is checked again just before
-the write, so a path changed while the legs ran is refused too. A write that fails
+regular file, lies inside the state directory, lies directly in the bundle directory
+or in a folder of it that is not the user's own, sits in a directory that cannot be
+written, or sits in a directory the filesystem cannot examine (a part of the path that
+is a file, a loop of links, a name that is too long) (`FLX-2125`). The folders that are
+not the user's own are `run`, where the evidence pack puts the run, `store`, which holds
+the bundle's stored tables, and any folder laid out as a state directory. Any other
+folder of the bundle may hold the file, since the bundle's reader does not open it.
+`ship` packs what lies in the bundle's folders, except the folder it writes to and state
+directories. The name is checked again just before the write, so a path changed while the legs ran is refused too. A write that fails
 for a name given with `--scorecard-out` is `FLX-2125`. The default write into the run
 directory is best effort: when the run directory cannot be written, the write is
 skipped, one note on stderr says so, and the verdict and the exit code are those the

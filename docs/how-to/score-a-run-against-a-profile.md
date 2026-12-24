@@ -211,7 +211,10 @@ coverage.
 
 `verify` leaves the scores as `scorecard.json` in the run's directory, whether the run
 passes or not, in the bytes `ship` packs for the same run and profile; `--scorecard-out PATH`
-writes them to a file of your own instead. `ship` needs the profile too, and packs the scores
+writes them to a file of your own instead. That file may lie in a folder of the bundle, such as
+`out/scorecard.json`, but not directly beside the bundle's documents, in its `run/` or `store/` folder,
+or among the records of earlier runs ([FLX-2125](../reference/errors/FLX-2125.md)). `ship` packs
+what lies in the bundle's folders, except the folder it writes to and state directories. `ship` needs the profile too, and packs the scores
 as `run/scorecard.json`. A property
 outside its margin withholds the ship ([Ship with
 evidence](./ship-with-evidence.md#score-against-a-pinned-profile) has thresholds on the

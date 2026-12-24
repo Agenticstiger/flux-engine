@@ -588,26 +588,119 @@ def test_scorecard_out_is_checked_again_just_before_the_write(
     assert not (runs / "card.json").exists()
 
 
-def test_scorecard_out_inside_the_bundle_is_refused_before_any_leg(
+def test_scorecard_out_beside_the_bundles_documents_is_refused_before_any_leg(
     tmp_path: Path, own_profile: Dict[str, Any]
 ) -> None:
-    """The bundle holds only the Simulation's own files, so a scorecard there would spoil it."""
+    """The reader takes every file directly in the directory, so a scorecard there would spoil it."""
     from flux_engine.stages.validate import validate
 
     pinned = Pinned(tmp_path, own_profile)
     before = sorted(path.name for path in pinned.bundle.iterdir())
 
     refused = pinned.verify(profile=pinned.profile, scorecard_out=pinned.bundle / SCORECARD_FILE)
-    nested = pinned.verify(
-        profile=pinned.profile, scorecard_out=pinned.bundle / "new" / SCORECARD_FILE
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "inside the bundle directory" in refused.stderr and "outside it" in refused.stderr
+    assert str(pinned.bundle / "out" / SCORECARD_FILE) in refused.stderr
+    assert sorted(path.name for path in pinned.bundle.iterdir()) == before
+    assert validate(pinned.bundle).success
+
+
+@pytest.mark.parametrize(
+    ("folder", "why"),
+    [
+        ("run", "evidence pack"),
+        ("RUN", "evidence pack"),
+        ("run/deeper", "evidence pack"),
+        ("store", "stored tables"),
+        ("store/blobs/sha256", "stored tables"),
+    ],
+)
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_in_a_folder_the_engine_reads_or_fills_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any], folder: str, why: str
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+
+    refused = pinned.verify(
+        profile=pinned.profile, scorecard_out=pinned.bundle / folder / SCORECARD_FILE
     )
 
-    for answer in (refused, nested):
-        assert answer.exit_code == 1 and answer.error_code == "FLX-2125", answer.stderr
-        assert "bundle directory" in answer.stderr and "outside it" in answer.stderr
-    assert sorted(path.name for path in pinned.bundle.iterdir()) == before
-    assert not (pinned.bundle / "new").exists()
-    assert validate(pinned.bundle).success
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert why in refused.stderr
+    assert str(pinned.bundle / "out" / SCORECARD_FILE) in refused.stderr
+    assert not (pinned.bundle / folder).exists()
+
+
+@pytest.mark.parametrize("folder", [".flux", "kept/.flux"])
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_among_the_records_of_earlier_runs_is_refused(
+    tmp_path: Path, own_profile: Dict[str, Any], folder: str
+) -> None:
+    """A state directory in the bundle that this verify does not use is one all the same."""
+    pinned = Pinned(tmp_path, own_profile)
+    earlier = pinned.bundle / folder / "runs" / "r1"
+    earlier.mkdir(parents=True)
+    (earlier / "plan.json").write_text("{}", encoding="utf-8")
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=earlier / "receipt.json")
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "records of earlier runs" in refused.stderr
+    assert sorted(path.name for path in earlier.iterdir()) == ["plan.json"]
+
+
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_in_a_bundle_that_was_itself_a_state_directory_is_refused(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    earlier = pinned.bundle / "runs" / "r1"
+    earlier.mkdir(parents=True)
+    (earlier / "plan.json").write_text("{}", encoding="utf-8")
+
+    for name in (earlier / "receipt.json", pinned.bundle / "out" / SCORECARD_FILE):
+        refused = pinned.verify(profile=pinned.profile, scorecard_out=name)
+        assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+        assert "earlier runs" in refused.stderr and "outside it" in refused.stderr
+
+
+@pytest.mark.parametrize("folder", ["out", "reports/run", "new/deeper"])
+def test_scorecard_out_in_a_folder_of_the_bundle_leaves_the_bundle_as_the_reader_sees_it(
+    tmp_path: Path, own_profile: Dict[str, Any], folder: str
+) -> None:
+    from flux_engine.core.kernels import KERNEL_V2
+    from flux_engine.seam.resolve import load_bundle
+    from flux_engine.stages.pipeline import input_digest_of
+
+    pinned = Pinned(tmp_path, own_profile)
+    before = input_digest_of(load_bundle(pinned.bundle), kernel=KERNEL_V2).ref.value
+    target = pinned.bundle / folder / SCORECARD_FILE
+
+    written = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert written.success, written.stderr
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+    assert input_digest_of(load_bundle(pinned.bundle), kernel=KERNEL_V2).ref.value == before
+    again = pinned.verify(profile=pinned.profile)
+    assert again.success, again.stderr
+    assert target.read_bytes() == (pinned.run_dir / SCORECARD_FILE).read_bytes()
+
+
+def test_ship_packs_a_scorecard_in_a_folder_of_the_bundle_unless_it_writes_there(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    """As the page of ``FLX-2125`` says of every file in a folder of the bundle."""
+    pinned = Pinned(tmp_path, own_profile)
+    target = pinned.bundle / "out" / SCORECARD_FILE
+    assert pinned.verify(profile=pinned.profile, scorecard_out=target).success
+
+    for out, held in ((tmp_path / "dist", True), (pinned.bundle / "out", False)):
+        shipped = pinned.ship(out, profile=pinned.profile)
+        assert shipped.success, shipped.stderr
+        with tarfile.open(Path(shipped.artifacts["archive"])) as packed:
+            names = packed.getnames()
+        assert any(name.endswith(f"/out/{SCORECARD_FILE}") for name in names) is held
 
 
 def _file_as_a_parent(root: Path) -> Path:
