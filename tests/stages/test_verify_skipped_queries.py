@@ -30,7 +30,7 @@ pytest.importorskip("duckdb")
 pyarrow_or_skip()
 
 from flux_engine.cli._init import run_init  # noqa: E402
-from flux_engine.concordance.scorecard import SCHEMA_URL_1_6_0  # noqa: E402
+from flux_engine.concordance.scorecard import SCHEMA_URL_1_8_0  # noqa: E402
 from flux_engine.stages.run import run  # noqa: E402
 from flux_engine.stages.verify import verify  # noqa: E402
 from tests.sinks._confidential import CONTRACT, PROFILE, profile_document  # noqa: E402
@@ -215,10 +215,11 @@ def test_a_question_with_a_tolerance_runs_for_the_perturbed_rule_only(verified: 
     assert _rows(verified)["above-average"]["status"] == "measured"
 
 
-def test_the_scorecard_holding_a_skipped_row_names_1_6_0_and_validates(verified: Any) -> None:
-    schema = REPO_ROOT / "docs" / "spec" / "scorecard-1-6.schema.json"
+def test_the_scorecard_holding_a_skipped_row_names_1_8_0_and_validates(verified: Any) -> None:
+    """The row alone is format 1-6-0; the profile that causes it is distorted, which is format 1-8-0."""
+    schema = REPO_ROOT / "docs" / "spec" / "scorecard-1-8.schema.json"
     document = verified.artifacts["scorecard"]["document"]
-    assert document["_schemaURL"] == SCHEMA_URL_1_6_0
+    assert document["_schemaURL"] == SCHEMA_URL_1_8_0
     Draft202012Validator(json.loads(schema.read_text(encoding="utf-8"))).validate(document)
     rows = document["dimensions"]
     queries = next(item for item in rows if item["dimension"] == "queries")["queries"]["queries"]

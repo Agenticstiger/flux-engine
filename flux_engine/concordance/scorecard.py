@@ -85,6 +85,7 @@ __all__ = [
     "SCHEMA_URL_1_5_0",
     "SCHEMA_URL_1_6_0",
     "SCHEMA_URL_1_7_0",
+    "SCHEMA_URL_1_8_0",
     "SCORECARD_FILE",
     "Aggregate",
     "ContractShape",
@@ -138,6 +139,13 @@ SCHEMA_URL_1_6_0 = (
 #: section 3, ADR 0046): every other scorecard keeps the format it named before, byte for byte.
 SCHEMA_URL_1_7_0 = (
     "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-7-0/FluxScorecard.json"
+)
+
+#: Format ``1-8-0``, written only by a scorecard that holds the ``confidentiality`` member, which a run
+#: that pins a coarse or distorted profile has (SCORECARD-SPEC.md section 1): every other scorecard
+#: keeps the format it named before, byte for byte.
+SCHEMA_URL_1_8_0 = (
+    "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-8-0/FluxScorecard.json"
 )
 
 #: The ``reference`` member of a scorecard formed against what the run's bundle declares.
@@ -692,6 +700,10 @@ class Scorecard:
     #: The consumers' queries as counted on the run (ADR 0028 section 7), which score the ``queries``
     #: dimension; ``None`` for a bundle that declares none. A scorecard that holds it is format 1-4-0.
     queries: Optional[QueriesDimension] = None
+    #: The ``confidentiality`` member as written: the tier of the pinned profile and the widest
+    #: distortion band of each scaled column (format 1-8-0). ``None`` for a profile of the ``full``
+    #: tier or with no such block, and for a run that pins none. No score and no threshold reads it.
+    confidentiality: Optional[Mapping[str, Any]] = None
     #: The rule, calendar and exposure lines that fail the run, as ``verify`` prints them. They are
     #: not scores, so no threshold reads them, but a run with one is not met.
     line_failures: Tuple[str, ...] = ()
@@ -877,6 +889,8 @@ class Scorecard:
 
     def _format(self) -> str:
         """The schema the document names: the oldest format that can hold every row it has."""
+        if self.confidentiality is not None:
+            return SCHEMA_URL_1_8_0
         rows = [prop for table in self.tables for prop in table.properties]
         if any(prop.kind == PropertyKind.DAYS_BETWEEN.value for prop in rows):
             return SCHEMA_URL_1_7_0
@@ -959,6 +973,8 @@ class Scorecard:
         }
         if self.overlay is not None:
             run_document["overlay"] = {"name": self.overlay[0], "digest": self.overlay[1]}
+        if self.confidentiality is not None:
+            run_document["confidentiality"] = dict(self.confidentiality)
         return run_document
 
     def _dimension_document(self, name: str, aggregate: Aggregate) -> Dict[str, Any]:
@@ -1198,6 +1214,7 @@ def build_scorecard(
     overlay: Optional[Tuple[str, str]] = None,
     queries: Optional[QueriesDimension] = None,
     copula_alphas: Optional[Mapping[str, str]] = None,
+    confidentiality: Optional[Mapping[str, Any]] = None,
 ) -> Scorecard:
     """Score a run from its per-emit evaluations against the pinned profile.
 
@@ -1213,7 +1230,8 @@ def build_scorecard(
     (format 1-4-0): the scorecard then names it. *queries* holds the consumers' queries as counted on
     the run (format 1-4-0): it scores the ``queries`` dimension, which otherwise no property of a
     table does. *copula_alphas* holds the shrinkage of each emit whose plan has a copula, by
-    ``exposeId`` (format 1-5-0): a rank correlation row of that emit carries it.
+    ``exposeId`` (format 1-5-0): a rank correlation row of that emit carries it. *confidentiality* is
+    the member of that name (format 1-8-0), which the scorecard holds as it is given and scores nothing by.
     """
     if module_rows:
         tables = [
@@ -1288,4 +1306,5 @@ def build_scorecard(
         shape_limit=declaration.max_shape_flags if declaration is not None else None,
         overlay=overlay,
         queries=queries,
+        confidentiality=confidentiality,
     )

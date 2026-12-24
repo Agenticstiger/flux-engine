@@ -29,6 +29,7 @@ __all__ = [
     "CONFIDENTIALITY_PLAN_KEY",
     "confidentiality_document",
     "report_lines",
+    "scorecard_confidentiality",
     "stream_confidentiality",
     "tier_lines",
     "tier_report",
@@ -168,6 +169,29 @@ def report_lines(report: Mapping[str, Any]) -> List[str]:
     for pointer in report["perturbed"]:
         lines.append(f"    perturbed statistic {printable(pointer)}")
     return lines
+
+
+def scorecard_confidentiality(
+    plan_document: Mapping[str, Any], profile: Profile, exposes: Collection[str]
+) -> Optional[Dict[str, Any]]:
+    """The scorecard's ``confidentiality`` member (SCORECARD-SPEC.md section 1), or ``None``.
+
+    The tier and, for each scaled column with a band, its table, its name and the widest band of its
+    statistics. The columns are those the plan's record names, in the tables *exposes* the run wrote,
+    so a column no file holds is named nowhere and counted nowhere. ``None`` for a tier of ``full``, a
+    profile without the block, and a plan recorded without the key.
+    """
+    held, block = plan_document.get(CONFIDENTIALITY_PLAN_KEY), profile.confidentiality
+    if not isinstance(held, Mapping) or block is None or block.tier == ("full",):
+        return None
+    recorded = held.get("exposes") or {}
+    bands = [
+        {"exposeId": expose_id, "column": item["column"], "band": band["distortion"]}
+        for expose_id in sorted(set(exposes) & set(recorded))
+        for item in recorded[expose_id].get("transforms", ())
+        if (band := _widest_band(block, expose_id, item["column"]))
+    ]
+    return {"tier": list(block.tier), **({"distortion": bands} if bands else {})}
 
 
 def tier_report(profile: Profile) -> Optional[Dict[str, Any]]:

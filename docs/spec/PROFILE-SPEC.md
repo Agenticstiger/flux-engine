@@ -1567,7 +1567,10 @@ fields KERNEL-SPEC §8 gives it, and `outputDigest` does not cover them. A run p
 writes none of them, and its files are what they were. `verify` reports the classification, the tier, the transforms
 and the pointers of the perturbed statistics of the profile it scores against, beside its grade, and a run is not scored differently for them.
 A transform of a scaled column carries `distortion`, the widest band of the statistics in the column's own list, when one
-of them has a band. `init`, `plan` and `run` name a tier that is not `full` in one line, which names no column.
+of them has a band. The scorecard holds a tier that is not `full`, with the bands of the columns the run writes, in its
+`confidentiality` member (SCORECARD-SPEC.md section 1). `ship` packs the scorecard, so an owner who publishes a band
+states it to whoever is given the evidence pack. `init`, `plan` and `run` name a tier that is not `full` in one line,
+which names no column.
 
 ## 6. Pinning a profile
 
