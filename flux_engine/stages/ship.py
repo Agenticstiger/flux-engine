@@ -1430,11 +1430,11 @@ def _gate_on_scorecard(
 def _gate_on_lines(
     decisions: Dict[str, GateDecision], failed: Sequence["LineFailure"]
 ) -> Dict[str, GateDecision]:
-    """Withhold every emit a failed rule, calendar or exposure line is about.
+    """Withhold every emit a failed line is about: a rule's, an unmade check's, a calendar's or an exposure's.
 
     These are the lines ``verify`` fails the run on, formed by the same functions. Each failed line
-    is a failed check named for its kind (``run.rules``, ``run.calendar``, ``run.exposure``) whose
-    detail is the line ``verify`` prints, so a withheld ship names every one. A line about an emit
+    is a failed check named for its kind (``run.rules``, ``run.unchecked``, ``run.calendar``,
+    ``run.exposure``) whose detail is the line ``verify`` prints, so a withheld ship names every one. A line about an emit
     this run did not decide withholds every emit rather than none.
     """
     gated = dict(decisions)
@@ -1485,6 +1485,11 @@ _CHECK_REMEDY: Tuple[Tuple[str, str], ...] = (
         "pass --committed-slice or --boundary-state, or --profile to check against a profile",
     ),
     ("scorecard.", "raise what the scorecard flags, or relax the declared limit"),
+    (
+        "run.unchecked",
+        "ship with the engine version that recorded the run, or correct the bundle, plan again and "
+        "apply",
+    ),
     (
         "run.",
         "change what the bundle declares for that line, so `fluxsim verify` passes it, "
@@ -2799,6 +2804,9 @@ def ship(
                 pack_output.getvalue().rstrip("\n"),
                 _register_line(summary),
                 *_document_lines(decisions, documents_checked),
+                # What was left out by design, in the words of `verify`: a check that could have
+                # failed the run and was not made has withheld its table above.
+                *module.note_lines(),
                 f"shipped {result.archive}",
             )
             if line

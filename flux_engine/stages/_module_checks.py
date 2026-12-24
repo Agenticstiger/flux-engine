@@ -33,6 +33,7 @@ from typing import (
     Any,
     Dict,
     FrozenSet,
+    Iterable,
     List,
     Mapping,
     Optional,
@@ -67,7 +68,6 @@ from flux_engine.concordance.rule_shares import (
 from flux_engine.concordance.shares import Holds
 from flux_engine.core import kernel2
 from flux_engine.core.errors import FluxError
-from flux_engine.expr2.errors import Expr2Error
 from flux_engine.generator.reference import ReferenceRows, reference_rows
 from flux_engine.generator.relations import related_columns
 from flux_engine.generator.rules import (
@@ -109,6 +109,77 @@ _UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexEr
 
 
 @dataclass(frozen=True)
+class NotMade:
+    """A check that could have failed the run and could not be made: the table it is about, and why.
+
+    ``line`` is its line among the notes, and ``code`` is the refusal's own, or ``FLX-8001`` when the
+    run's rows could not be read. It fails the run, since nothing says the check would have passed.
+    """
+
+    expose_id: str
+    line: str
+    code: str
+
+
+class _Notes:
+    """The notes of a pass in the order they are found, and which of them fail the run."""
+
+    def __init__(self) -> None:
+        self.lines: List[str] = []
+        self.not_made: List[NotMade] = []
+
+    def note(self, line: str) -> None:
+        """A check that is left out by design: it is named, and fails nothing."""
+        self.lines.append(line)
+
+    def fail(self, expose_id: str, line: str, error: Optional[BaseException] = None) -> None:
+        """A check of *expose_id* that could not be made, for *error* when that is what kept it."""
+        from flux_engine.concordance.errors import FLX_8001
+
+        code = error.code if isinstance(error, FluxError) else FLX_8001
+        self.lines.append(line)
+        self.not_made.append(NotMade(expose_id, line, code.code))
+
+
+@dataclass(frozen=True)
+class _Tables:
+    """Which tables the run holds, and why it holds no rows of another."""
+
+    emitted: Mapping[str, Any]
+    layout: RunLayout
+    #: The tables the Simulation emits rows of: every one it names that it does not hide.
+    expected: FrozenSet[str]
+    hidden: FrozenSet[str]
+
+    def written(self, expose_id: str) -> bool:
+        """Whether the run emits the table and its file is there."""
+        return expose_id in self.emitted and is_regular_file(self.layout.emit_path(expose_id))
+
+    def absent(self, names: Iterable[str]) -> List[str]:
+        """Those of *names* the run does not emit, in order."""
+        return sorted(name for name in names if name not in self.emitted)
+
+    def report(self, notes: _Notes, expose_id: str, absent: Sequence[str], what: str) -> None:
+        """Say that *what* of *expose_id* cannot be checked, since the run emits no rows of *absent*.
+
+        It fails the run when the Simulation emits one of them, so the run lacks what it should hold.
+        A run directory that lost a file is refused before this (``FLX-2110``). A table the Simulation
+        hides or leaves out is a note. For one it leaves out, no run was found that reaches the note,
+        and none was shown impossible.
+        """
+        listed = ", ".join(absent)
+        if self.expected.intersection(absent):
+            notes.fail(
+                expose_id,
+                f"{what} {listed}, which this run does not emit though its Simulation does",
+            )
+        elif self.hidden.issuperset(absent):
+            notes.note(f"{what} {listed}, which is hidden, so this run does not emit it")
+        else:
+            notes.note(f"{what} {listed}, which this run does not emit")
+
+
+@dataclass(frozen=True)
 class ModuleChecks:
     """The shares ``verify`` found on a run's rows, and what it could not check."""
 
@@ -133,6 +204,8 @@ class ModuleChecks:
     min_children_unchecked: Tuple[str, ...] = ()
     #: The refusal that kept the run's own bundle from being read, so that nothing here was checked.
     refused: Optional[FluxError] = None
+    #: The notes that fail the run: each a check that could have failed it and could not be made.
+    not_made: Tuple[NotMade, ...] = ()
 
     @property
     def empty(self) -> bool:
@@ -142,7 +215,16 @@ class ModuleChecks:
         )
 
     def failed(self) -> List[Tuple[str, str]]:
-        """What fails the stage: each rule off its band, each link not whole and each key that repeats, as ``(exposeId, line)``."""
+        """What fails the stage, as ``(exposeId, line)``: what is :meth:`broken`, then what is :meth:`unchecked`."""
+        return [*self.broken(), *self.unchecked()]
+
+    def unchecked(self) -> List[Tuple[str, str]]:
+        """Each check that could have failed the run and could not be made, as ``(exposeId, line)``."""
+        return [(each.expose_id, not_made_line(each)) for each in self.not_made]
+
+    def broken(self) -> List[Tuple[str, str]]:
+        """Each rule off its band, each link not whole, each key that repeats and each parent
+        short of its minimum, as ``(exposeId, line)``."""
         found = [
             (
                 share.expose_id,
@@ -222,8 +304,12 @@ class ModuleChecks:
             held = f"{len(self.keys) - len(repeated)} of {len(self.keys)} unique"
             out.append(f"  integrity keys: {'; '.join([held, *repeated])}")
         out.extend(f"  facts: not scored -- {name}: {reason}" for name, reason in self.not_scored)
-        out.extend(f"  checks: not run -- {note}" for note in self.notes)
+        out.extend(self.note_lines())
         return out
+
+    def note_lines(self) -> List[str]:
+        """A line for each check that was not made: what ``ship`` prints of a run it packs."""
+        return [f"  checks: not run -- {note}" for note in self.notes]
 
     def scorecard_rows(self, profile: Optional[Profile]) -> Mapping[str, Sequence["PropertyScore"]]:
         """The fact and relationship rows these checks make for the scorecard, by ``exposeId``.
@@ -248,7 +334,9 @@ class ModuleChecks:
         for share in self.rules:
             emits.setdefault(share.expose_id, []).append(share.to_document())
         document: Dict[str, Any] = {
-            "ok": self.refused is None and not any(share.met is False for share in self.rules),
+            "ok": self.refused is None
+            and not self.not_made
+            and not any(share.met is False for share in self.rules),
             "emits": emits,
         }
         if self.notes:
@@ -286,6 +374,11 @@ def min_children_line(link: LinkIntegrity) -> str:
         f"{link.child}.{link.name}: the output leaves a parent with fewer children than the "
         f"contract's minChildren {link.min_children}"
     )
+
+
+def not_made_line(found: NotMade) -> str:
+    """The line that fails the run for a check that could not be made."""
+    return f"check not run: {found.line}"
 
 
 def _min_children_unchecked(link: Relationship, why: str) -> Tuple[str, ...]:
@@ -331,6 +424,24 @@ class RuleJob:
     lifetimes: Mapping[str, Tuple[str, Optional[str]]] = field(default_factory=dict)
     #: The as-of entries of every emit, which a path from this one may cross.
     asof: Tuple[AsOfEntry, ...] = ()
+    #: The contract with the hidden columns the plan read the rules against, or ``None`` when no
+    #: emit declares one. The run's rows hold none of them.
+    planning_document: Optional[Mapping[str, Any]] = None
+
+    def source(self) -> RuleSource:
+        """What the rules are scored against besides the contract and the rows."""
+        return RuleSource(
+            extension=self.extension,
+            generated=self.generated,
+            copies=self.copies,
+            reported=self.reported,
+            counted=self.counted,
+            counts=self.counts,
+            time_bounds=self.time_bounds,
+            histories=self.histories,
+            lifetimes=self.lifetimes,
+            asof=self.asof,
+        )
 
 
 @dataclass(frozen=True)
@@ -358,6 +469,8 @@ class EmitModule:
     notes: Tuple[str, ...] = ()
     #: The facts over dates no row is covered by, each ``(name, reason)``.
     not_scored: Tuple[Tuple[str, str], ...] = ()
+    #: Those of *notes* that fail the run.
+    not_made: Tuple[NotMade, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -385,6 +498,10 @@ class ModulePlan:
     counts: Tuple[CountsEntry, ...] = ()
     #: The refusal of the run's own bundle, when this engine cannot read what it declares.
     refused: Optional[FluxError] = None
+    #: The hidden columns of every emit, each ``(exposeId, column)``.
+    hidden_columns: FrozenSet[Tuple[str, str]] = frozenset()
+    #: Those of *notes* that fail the run.
+    not_made: Tuple[NotMade, ...] = ()
 
 
 def _reference_share(emit: Any, layout: RunLayout, plan_document: Mapping[str, Any]) -> RuleShare:
@@ -417,23 +534,31 @@ def _reference_share(emit: Any, layout: RunLayout, plan_document: Mapping[str, A
     )
 
 
+def _said(error: BaseException) -> str:
+    """An error as a note names it: the code of a refusal, else its type. Never its text, which may quote a value."""
+    return error.code.code if isinstance(error, FluxError) else type(error).__name__
+
+
 def _plan_reference_share(
     emit: Any,
-    emitted: Mapping[str, Any],
-    layout: RunLayout,
+    tables: _Tables,
     plan_document: Mapping[str, Any],
-    notes: List[str],
+    notes: _Notes,
     reference_rules: List[RuleShare],
 ) -> None:
     """Add a reference expose's published-rows share to *reference_rules*, or a note saying why not."""
     expose_id = emit.expose_id
-    if expose_id not in emitted or not is_regular_file(layout.emit_path(expose_id)):
-        notes.append(f"{expose_id}: the run holds no rows for it")
+    if not tables.written(expose_id):
+        notes.fail(expose_id, f"{expose_id}: the run holds no rows for it")
         return
     try:
-        reference_rules.append(_reference_share(emit, layout, plan_document))
+        reference_rules.append(_reference_share(emit, tables.layout, plan_document))
     except (FluxError, *_UNREADABLE) as error:
-        notes.append(f"{expose_id}: its published rows cannot be compared ({type(error).__name__})")
+        notes.fail(
+            expose_id,
+            f"{expose_id}: its published rows cannot be compared ({_said(error)})",
+            error,
+        )
 
 
 def _has_module_rules(
@@ -464,10 +589,10 @@ def _has_module_rules(
 
 def _usable_copies(
     emit: Any,
-    emitted: Mapping[str, Any],
+    tables: _Tables,
     copies: Sequence[Tuple[str, str, str, Optional[str]]],
     needed: Set[str],
-    notes: List[str],
+    notes: _Notes,
     histories: Sequence[str] = (),
 ) -> Tuple[Tuple[str, str, str, Optional[str]], ...]:
     """The copies whose tables this run emits; each adds its tables to *needed*, each other has a note."""
@@ -477,11 +602,13 @@ def _usable_copies(
         more = tables_needed(
             emit.contract_document, expose_id, emit.extension, (copy,), histories=histories
         )
-        missing = sorted(name for name in more if name not in emitted)
+        missing = tables.absent(more)
         if missing:
-            notes.append(
-                f"{expose_id}: the copy {copy[0]} cannot be checked, "
-                f"it reads {missing}, which this run does not emit"
+            tables.report(
+                notes,
+                expose_id,
+                missing,
+                f"{expose_id}: the copy {copy[0]} cannot be checked, it reads",
             )
         else:
             usable.append(copy)
@@ -489,17 +616,21 @@ def _usable_copies(
     return tuple(usable)
 
 
-def _note_unwritten_history(
-    emit: Any, emitted: Mapping[str, Any], layout: RunLayout, needed: Set[str], notes: List[str]
-) -> None:
+def _note_unwritten_history(emit: Any, tables: _Tables, needed: Set[str], notes: _Notes) -> None:
     """Leave out of *needed* a projected history the run wrote no rows for, and say it is not scored."""
     entry = projection_entry_of(emit.extension, emit.expose_id)
     if entry is None or entry.of not in needed:
         return
-    if entry.of in emitted and is_regular_file(layout.emit_path(entry.of)):
+    if tables.written(entry.of):
         return
     needed.discard(entry.of)
-    notes.append(
+    if entry.of in tables.expected:
+        notes.fail(
+            emit.expose_id,
+            f"{emit.expose_id}: its projection reads {entry.of}, whose rows this run does not hold",
+        )
+        return
+    notes.note(
         f"{emit.expose_id}: its projection reads {entry.of}, whose rows this run did not write "
         "(the emit is hidden), so the projection is not scored"
     )
@@ -507,11 +638,10 @@ def _note_unwritten_history(
 
 def _plan_rule_job(
     emit: Any,
-    emitted: Mapping[str, Any],
-    layout: RunLayout,
+    tables: _Tables,
     copy_groups: Tuple[Any, Any],
     rule_jobs: Dict[str, RuleJob],
-    notes: List[str],
+    notes: _Notes,
     counted: FrozenSet[Tuple[str, str]] = frozenset(),
     counts: Tuple[CountsEntry, ...] = (),
     dates: Tuple[DateLine, ...] = (),
@@ -522,8 +652,8 @@ def _plan_rule_job(
 ) -> None:
     """Plan one expose's rule job into *rule_jobs*, or add the note saying what keeps it from running."""
     expose_id = emit.expose_id
-    if expose_id not in emitted or not is_regular_file(layout.emit_path(expose_id)):
-        notes.append(f"{expose_id}: the run holds no rows for it")
+    if not tables.written(expose_id):
+        notes.fail(expose_id, f"{expose_id}: the run holds no rows for it")
         return
     try:
         needed = tables_needed(
@@ -536,19 +666,19 @@ def _plan_rule_job(
         )
         for line in dates:
             needed |= set(line.tables)
-        _note_unwritten_history(emit, emitted, layout, needed, notes)
-        absent = sorted(name for name in needed if name not in emitted)
+        _note_unwritten_history(emit, tables, needed, notes)
+        absent = tables.absent(needed)
         if absent:
-            notes.append(f"{expose_id}: its rules read {absent}, which this run does not emit")
+            tables.report(notes, expose_id, absent, f"{expose_id}: its rules read")
             return
         made, unmade = (
-            _usable_copies(emit, emitted, group, needed, notes, [found.emit for found in histories])
+            _usable_copies(emit, tables, group, needed, notes, [found.emit for found in histories])
             for group in copy_groups
         )
         rule_jobs[expose_id] = RuleJob(
             emit.contract_document,
             emit.extension,
-            bool(emitted[expose_id].get("declaresFidelity")),
+            bool(tables.emitted[expose_id].get("declaresFidelity")),
             tuple(sorted(needed)),
             made,
             unmade,
@@ -559,15 +689,16 @@ def _plan_rule_job(
             histories,
             dict(lifetimes or {}),
             asof,
+            emit.rules_document,
         )
-    except (FluxError, Expr2Error) as error:
-        notes.append(f"{expose_id}: {type(error).__name__} {getattr(error, 'code', '')}")
+    except FluxError as error:
+        notes.fail(expose_id, f"{expose_id}: its rules cannot be read ({_said(error)})", error)
 
 
 def _plan_links(
     emit: Any,
-    emitted: Mapping[str, Any],
-    notes: List[str],
+    tables: _Tables,
+    notes: _Notes,
     links: List[PlannedLink],
     key_columns_of: Dict[str, List[Tuple[str, ...]]],
 ) -> None:
@@ -575,14 +706,19 @@ def _plan_links(
     expose_id = emit.expose_id
     try:
         keys = compile_keys(emit.contract_document)
-    except FluxError:
+    except FluxError as error:
+        # Resolving the bundle reads the same keys first and refuses it as a whole, so no run comes
+        # here. Were that to change, the table's relationships must not go unchecked without a word.
+        notes.fail(
+            expose_id, f"{expose_id}: its relationships cannot be read ({_said(error)})", error
+        )
         return
-    if keys is None or expose_id not in emitted:
+    if keys is None or expose_id not in tables.emitted:
         return
     for link in keys.expose(expose_id).relationships:
-        if link.target not in emitted:
-            notes.append(
-                f"{expose_id}.{link.name}: its parent {link.target} is not emitted by this run"
+        if link.target not in tables.emitted:
+            tables.report(
+                notes, expose_id, [link.target], f"{expose_id}.{link.name}: its parent is"
             )
             continue
         links.append(PlannedLink(link, keys.expose(link.target).versioned))
@@ -814,8 +950,11 @@ def plan_module_checks(
     rule_jobs: Dict[str, RuleJob] = {}
     key_columns_of: Dict[str, List[Tuple[str, ...]]] = {}
     formats_of: Dict[str, Tuple[FormatCheck, ...]] = {}
-    notes: List[str] = []
+    notes = _Notes()
     links: List[PlannedLink] = []
+    hidden = frozenset(emit.expose_id for emit in resolved if emit.is_hidden_table)
+    expected = frozenset(emit.expose_id for emit in resolved) - hidden
+    tables = _Tables(emitted, layout, expected, hidden)
     reference_rules: List[RuleShare] = []
     histories = tuple(
         found for emit in resolved for found in history_entries_of(emit.extension, emit.expose_id)
@@ -833,7 +972,7 @@ def plan_module_checks(
         if emit.is_hidden_table:
             continue  # no stream holds its rows: what reads it is not scored (ADR 0024 section 3)
         if emit.is_reference:
-            _plan_reference_share(emit, emitted, layout, plan_document, notes, reference_rules)
+            _plan_reference_share(emit, tables, plan_document, notes, reference_rules)
         entry = declared_exposes(emit.contract_document).get(expose_id)
         related = related_columns(emit.keys)
         generates = counter_based and emit.fidelity is not None
@@ -845,8 +984,7 @@ def plan_module_checks(
         if entry is not None and _has_module_rules(emit, entry, made, unmade, counts, dates):
             _plan_rule_job(
                 emit,
-                emitted,
-                layout,
+                tables,
                 (made, unmade),
                 rule_jobs,
                 notes,
@@ -858,9 +996,9 @@ def plan_module_checks(
                 lifetimes,
                 asof,
             )
-        _plan_links(emit, emitted, notes, links, key_columns_of)
+        _plan_links(emit, tables, notes, links, key_columns_of)
         if counter_based:
-            _plan_formats(emit, emitted, layout, notes, formats_of)
+            _plan_formats(emit, tables, notes, formats_of)
     unique_of = _plan_unique(resolved, emitted, links)
     jobs = {
         expose_id: ModuleJob(
@@ -876,18 +1014,21 @@ def plan_module_checks(
         jobs=jobs,
         links=tuple(links),
         facts=facts,
-        notes=tuple(notes),
+        notes=tuple(notes.lines),
         not_scored=not_scored,
         reference_rules=tuple(reference_rules),
         counts=tuple(entries),
+        not_made=tuple(notes.not_made),
+        hidden_columns=frozenset(
+            (emit.expose_id, column.name) for emit in resolved for column in emit.hidden_columns
+        ),
     )
 
 
 def _plan_formats(
     emit: Any,
-    emitted: Mapping[str, Any],
-    layout: RunLayout,
-    notes: List[str],
+    tables: _Tables,
+    notes: _Notes,
     formats_of: Dict[str, Tuple[FormatCheck, ...]],
 ) -> None:
     """Add the emit's columns that declare an identifier format to *formats_of*, or a note saying why not.
@@ -901,55 +1042,159 @@ def _plan_formats(
         return
     listed = frozenset((emit.extension or {}).get(IDENTIFIERS_KEY) or ())
     checks, unread = format_checks(emit.expose, listed, where=expose_id, code=FLX_3105)
-    notes.extend(unread)
+    for line in unread:  # a format of a column the Simulation does not list: nothing is held to it
+        notes.note(line)
     if not checks:
         return
-    if expose_id not in emitted or not is_regular_file(layout.emit_path(expose_id)):
-        notes.append(f"{expose_id}: the run holds no rows to check its identifier formats on")
+    if not tables.written(expose_id):
+        notes.fail(
+            expose_id, f"{expose_id}: the run holds no rows to check its identifier formats on"
+        )
         return
     formats_of[expose_id] = checks
 
 
 def _format_shares(
-    reader: Any, expose_id: str, checks: Sequence[FormatCheck]
-) -> Tuple[Tuple[RuleShare, ...], Tuple[str, ...]]:
-    """The share of each column of *checks*, or a note when the emit's rows cannot be read."""
+    reader: Any, expose_id: str, checks: Sequence[FormatCheck], notes: _Notes
+) -> Tuple[RuleShare, ...]:
+    """The share of each column of *checks*, or a failing note when the emit's rows cannot be read."""
     if not checks:
-        return (), ()
+        return ()
     table, problem = reader.table(expose_id)
     if problem is not None:
-        return (), (
+        notes.fail(
+            expose_id,
             f"{expose_id}: its rows cannot be read, so its identifier formats are not checked",
         )
+        return ()
     cells = getattr(table, "cells", None) or (lambda name: [row[name] for row in table])
-    return tuple(format_share(expose_id, check, cells(check.column)) for check in checks), ()
+    return tuple(format_share(expose_id, check, cells(check.column)) for check in checks)
 
 
 def _unique_keys(
-    reader: Any, expose_id: str, job: ModuleJob
-) -> Tuple[Tuple[KeyIntegrity, ...], Tuple[str, ...]]:
-    """How far each key of *job* is unique in the emit, or a note when the emit's rows cannot be read."""
+    reader: Any, expose_id: str, job: ModuleJob, notes: _Notes
+) -> Tuple[KeyIntegrity, ...]:
+    """How far each key of *job* is unique in the emit, or a note when the emit's rows cannot be read.
+
+    The note fails the run when a repeat of one of the keys would: a key nothing holds only informs.
+    """
     if not job.unique:
-        return (), ()
+        return ()
     table, problem = reader.table(expose_id)
     try:
         if problem is not None:
             raise ValueError("rows unreadable")
         types = _types_of(reader.layout, expose_id)
-        return (
-            tuple(
-                KeyIntegrity(expose_id, key, unique_key(table, key, types), unheld)
-                for key, unheld in job.unique
-            ),
-            (),
+        return tuple(
+            KeyIntegrity(expose_id, key, unique_key(table, key, types), unheld)
+            for key, unheld in job.unique
         )
     except _UNREADABLE:
-        return (), (f"{expose_id}: its rows cannot be read, so its keys are not checked",)
+        line = f"{expose_id}: its rows cannot be read, so its keys are not checked"
+        if any(not unheld for _, unheld in job.unique):
+            notes.fail(expose_id, line)
+        else:
+            notes.note(line)
+        return ()
 
 
 def _types_of(layout: RunLayout, expose_id: str) -> Dict[str, str]:
     attestation = json.loads(read_text_nofollow(layout.seam_attestation_path(expose_id)))
     return dict(zip(attestation["columns"], attestation["types"], strict=True))
+
+
+def _what_is_unread(
+    rules: RuleJob, expose_id: str, error: BaseException
+) -> Optional[BaseException]:
+    """What keeps the rules of *expose_id* from being read, or ``None`` when it is only a hidden column.
+
+    *error* is what reading them on the run's rows raised.
+
+    The plan reads the rules against the contract with the hidden columns, and the run's rows hold
+    none of them, so a rule that names one cannot be read here in a run that is as it should be. The
+    rules are read again on no rows: not read against the contract as it is written, and not refused
+    with the hidden columns, they miss nothing else.
+    """
+    if rules.planning_document is None:
+        return error
+
+    def read(document: Mapping[str, Any]) -> None:
+        rule_shares(
+            document, expose_id, {name: () for name in declared_exposes(document)}, rules.source()
+        )
+
+    try:
+        read(rules.contract_document)
+    except (FluxError, *_UNREADABLE):
+        pass
+    else:
+        return error  # the rules are read, so it was a row that could not be
+    try:
+        read(rules.planning_document)
+    except (FluxError, *_UNREADABLE) as refused:
+        return refused
+    return None
+
+
+def _rule_tables(
+    reader: Any, rules: RuleJob, model: Any, expose_id: str, notes: _Notes
+) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+    """The rows the rules of *expose_id* read, by table, or ``None`` with a failing note."""
+    tables: Dict[str, List[Dict[str, Any]]] = {}
+    try:
+        for name in rules.needed:
+            table, problem = reader.table(name)
+            if problem is not None:
+                raise ValueError("rows unreadable")
+            tables[name] = stored_rows_of(model, name, table)
+    except (FluxError, *_UNREADABLE) as error:
+        notes.fail(
+            expose_id,
+            f"{expose_id}: its rows cannot be read as the contract types them ({_said(error)})",
+            error,
+        )
+        return None
+    return tables
+
+
+def _rule_pass(
+    reader: Any, rules: RuleJob, expose_id: str, notes: _Notes
+) -> Tuple[Tuple[RuleShare, ...], Tuple[Tuple[str, str], ...]]:
+    """The shares of the emit's rules and of its date facts, and the facts no row is covered by.
+
+    The rules and the date facts are read apart, so rules that read a hidden column cost no fact.
+    """
+
+    def unread(what: str, error: BaseException) -> None:
+        notes.fail(expose_id, f"{expose_id}: its {what} cannot be read ({_said(error)})", error)
+
+    try:
+        model = model_from_contract(rules.contract_document)
+    except FluxError as error:
+        unread("rules", error)
+        return (), ()
+    tables = _rule_tables(reader, rules, model, expose_id, notes)
+    if tables is None:
+        return (), ()
+    found: Tuple[RuleShare, ...] = ()
+    not_scored: Tuple[Tuple[str, str], ...] = ()
+    try:
+        found = rule_shares(rules.contract_document, expose_id, tables, rules.source())
+    except (FluxError, *_UNREADABLE) as error:
+        cause = _what_is_unread(rules, expose_id, error)
+        if cause is None:
+            notes.note(
+                f"{expose_id}: its rules read a hidden column, which the run's rows do not hold"
+            )
+        else:
+            unread("rules", cause)
+    if rules.dates:
+        try:
+            dated, not_scored = _dated(rules, model, expose_id, tables)
+            found += dated
+        except (FluxError, *_UNREADABLE) as error:
+            unread("date facts", error)
+    return found, not_scored
 
 
 def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
@@ -959,45 +1204,11 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
     is taken as codes. Nothing is parsed again. What the decoded reader does not take, a key of another
     type or an emit it refused, is left to the row path with the same refusal (``None`` for the key).
     """
-    notes: List[str] = []
+    notes = _Notes()
     found: Tuple[RuleShare, ...] = ()
     not_scored: Tuple[Tuple[str, str], ...] = ()
     if job.rules is not None:
-        try:
-            model = model_from_contract(job.rules.contract_document)
-            tables = {}
-            for name in job.rules.needed:
-                table, problem = reader.table(name)
-                if problem is not None:
-                    raise ValueError("rows unreadable")
-                tables[name] = stored_rows_of(model, name, table)
-            found = rule_shares(
-                job.rules.contract_document,
-                expose_id,
-                tables,
-                RuleSource(
-                    extension=job.rules.extension,
-                    generated=job.rules.generated,
-                    copies=job.rules.copies,
-                    reported=job.rules.reported,
-                    counted=job.rules.counted,
-                    counts=job.rules.counts,
-                    time_bounds=job.rules.time_bounds,
-                    histories=job.rules.histories,
-                    lifetimes=job.rules.lifetimes,
-                    asof=job.rules.asof,
-                ),
-            )
-            if job.rules.dates:
-                dated, not_scored = _dated(job.rules, model, expose_id, tables)
-                found += dated
-        except (FluxError, Expr2Error) as error:
-            notes.append(f"{expose_id}: {type(error).__name__} {getattr(error, 'code', '')}")
-        except _UNREADABLE as error:
-            notes.append(
-                f"{expose_id}: its rows cannot be read as the contract types them "
-                f"({type(error).__name__})"
-            )
+        found, not_scored = _rule_pass(reader, job.rules, expose_id, notes)
     keys: Dict[Tuple[str, ...], Optional[KeyColumns]] = {}
     if job.keys:
         table, problem = reader.table(expose_id)
@@ -1009,9 +1220,11 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
             keys[columns] = (
                 key_columns(table, columns, types) if problem is None and types else None
             )
-    unique, unkeyed = _unique_keys(reader, expose_id, job)
-    shares, unread = _format_shares(reader, expose_id, job.formats)
-    return EmitModule(found + shares, keys, unique, (*notes, *unkeyed, *unread), not_scored)
+    unique = _unique_keys(reader, expose_id, job, notes)
+    shares = _format_shares(reader, expose_id, job.formats, notes)
+    return EmitModule(
+        found + shares, keys, unique, tuple(notes.lines), not_scored, tuple(notes.not_made)
+    )
 
 
 #: Why a date within an as-of link's lifetime is not scored when it covers no row of an emit with rows.
@@ -1059,13 +1272,16 @@ def finish_module_checks(
         return ModuleChecks(
             skipped=plan.skipped, notes=plan.notes, facts=plan.facts, counts=plan.counts
         )
-    notes = list(plan.notes)
+    notes = _Notes()
+    notes.lines.extend(plan.notes)
+    notes.not_made.extend(plan.not_made)
     rules: List[RuleShare] = list(plan.reference_rules)
     keys: List[KeyIntegrity] = []
     for expose_id in sorted(results):
         rules.extend(results[expose_id].rules)
         keys.extend(results[expose_id].unique)
-        notes.extend(results[expose_id].notes)
+        notes.lines.extend(results[expose_id].notes)
+        notes.not_made.extend(results[expose_id].not_made)
     rows: Dict[str, Tuple[List[str], List[List[Any]]]] = {}
 
     def row_path(expose_id: str) -> Tuple[List[str], List[List[Any]]]:
@@ -1101,8 +1317,10 @@ def finish_module_checks(
                     parent_versioned=planned.parent_versioned,
                 )
             except _UNREADABLE as error:
-                notes.append(
-                    f"{link.source}.{link.name}: its rows cannot be read ({type(error).__name__})"
+                notes.fail(
+                    link.source,
+                    f"{link.source}.{link.name}: the rows of {link.source} or of its parent "
+                    f"{link.target} cannot be read ({_said(error)})",
                 )
                 unchecked.extend(_min_children_unchecked(link, "its rows cannot be read"))
                 continue
@@ -1113,7 +1331,12 @@ def finish_module_checks(
                 )
             )
         given = _given_of(plan.counts, link)
-        if given is not None and not planned.parent_versioned:
+        if given is not None and (link.target, given) in plan.hidden_columns:
+            notes.note(
+                f"{link.source}.{link.name}: its rows are not grouped by the column its counts entry "
+                "is given, which is hidden"
+            )
+        elif given is not None and not planned.parent_versioned:
             # A relationship laid out given a column of its parent is scored per class of it
             # (ADR 0037 decision 7), so its parents are counted apart by that column's value.
             try:
@@ -1132,9 +1355,10 @@ def finish_module_checks(
                     ),
                 )
             except _UNREADABLE as error:
-                notes.append(
+                notes.fail(
+                    link.source,
                     f"{link.source}.{link.name}: its rows cannot be grouped by {given} "
-                    f"({type(error).__name__})"
+                    f"({_said(error)})",
                 )
         links.append(found)
     return ModuleChecks(
@@ -1142,12 +1366,13 @@ def finish_module_checks(
         links=tuple(links),
         keys=tuple(keys),
         facts=plan.facts,
-        notes=tuple(notes),
+        notes=tuple(notes.lines),
         counts=plan.counts,
         not_scored=plan.not_scored
         + tuple(item for expose_id in sorted(results) for item in results[expose_id].not_scored),
         min_children_unchecked=tuple(unchecked),
         refused=plan.refused,
+        not_made=tuple(notes.not_made),
     )
 
 

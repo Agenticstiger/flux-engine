@@ -665,7 +665,7 @@ Format `1-6-0` scores such a run against what its bundle declares. The scorecard
 - **When there is one.** A run with no property to score has no `scorecard` key. A run that pins a profile is scored
   against the profile, as before, and a scorecard never holds both references.
 - **It informs and does not gate.** A property `outside` or `refused` fails neither `verify` nor `ship`. Only a measured
-  `minCredibility` floor (§4) and the lines that fail the run (a rule, calendar or exposure line, §5) do: the
+  `minCredibility` floor (§4) and the lines that fail the run (a rule, calendar or exposure line, or a check that could not be made, §5) do: the
   scorecard's `met` is false for them, in the file `verify` leaves and in the one `ship` packs.
 - **Where it goes.** `ship` packs it as it packs any scorecard (§5).
 

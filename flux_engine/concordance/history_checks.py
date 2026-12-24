@@ -210,7 +210,12 @@ def _ended_holds(ordered: Sequence[_Row], entry: HistoryEntry) -> bool:
 
 
 def open_sentinel(entry: HistoryEntry, rows: Sequence[_Row], versions: Versions) -> Any:
-    """The ``openEnd`` sentinel of *entry* as the stored value its start column's cells have, or ``None``."""
+    """The ``openEnd`` sentinel of *entry* as the stored value its start column's cells have, or ``None``.
+
+    No rows have no version to leave open, and no cell that says whether the text is a date or an instant.
+    """
+    if not rows:
+        return None
     sample = next((row.get(versions.start) for row in rows if row.get(versions.start)), None)
     return _instant(entry.open_end, sample)
 

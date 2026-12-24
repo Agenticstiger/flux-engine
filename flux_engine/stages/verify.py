@@ -3840,6 +3840,8 @@ class _Legs:
     #: no other leg fails but, at most, a fidelity refusal; :func:`_verdict_code` ranks it below a
     #: golden regression and a refusal, so a run reports the code it reported before the check.
     min_children_code: Optional[str]
+    #: The code of the first check that could not be made, when nothing else fails the run.
+    not_made_code: Optional[str]
     #: The first refusal's code when refusals are the only failure of every leg here
     #: (:func:`_refusal_code`); :func:`_verdict_code` ranks it below a golden regression.
     refusal_code: Optional[str]
@@ -3855,6 +3857,10 @@ class _Legs:
     def about_the_run(self) -> List[str]:
         """What is said before any leg's own failures."""
         return [detail for detail in (self.artifact_detail, self.bundle_detail) if detail]
+
+    def module_code(self) -> Optional[str]:
+        """The code of a run only its module checks fail: what is wrong with it, before what is not known."""
+        return self.min_children_code or self.not_made_code
 
     def refused(self) -> Optional[str]:
         """The code of a refusal: of the run's own bundle, else the first of the fidelity leg's."""
@@ -3991,7 +3997,19 @@ def _run_legs(
     min_children_problems = _min_children_problems(module)
     # The below-minimum lines fail the scorecard like any rule line, and are printed there; the
     # codes are read from what else failed.
-    other_failures = [line for line in scorecard_failures if line not in min_children_problems]
+    # So do the lines of the checks that could not be made, so that a run that also has one keeps the
+    # code it would have had without it.
+    not_made = [line for _, line in module.unchecked()]
+    coded = {*min_children_problems, *not_made}
+    other_failures = [line for line in scorecard_failures if line not in coded]
+    # Whether anything else fails. A fidelity leg that refused does not count: its code ranks above.
+    more_fails = bool(
+        artifact_mismatches
+        or row_findings
+        or vector_failures
+        or other_failures
+        or (fidelity_failed and _refusal_code(fidelity_outcomes, fidelity_failed) is None)
+    )
     legs_ok = (
         not artifact_mismatches
         and not row_findings
@@ -4024,16 +4042,8 @@ def _run_legs(
         bundle_detail=_unread_detail(unread, receipt),
         bundle_code=unread[0].error.code.code if unread else None,
         error_code=RunArtifactsMoved(components=()).code.code if artifact_mismatches else None,
-        min_children_code=(
-            FLX_2124.code
-            if min_children_problems
-            and not (artifact_mismatches or row_findings or vector_failures or other_failures)
-            # A fidelity leg that fails is another failing leg, unless it refused, whose code ranks above.
-            and (
-                not fidelity_failed or _refusal_code(fidelity_outcomes, fidelity_failed) is not None
-            )
-            else None
-        ),
+        min_children_code=(FLX_2124.code if min_children_problems and not more_fails else None),
+        not_made_code=module.not_made[0].code if not_made and not more_fails else None,
         refusal_code=(
             _refusal_code(fidelity_outcomes, fidelity_failed)
             if not (artifact_mismatches or row_findings or vector_failures or other_failures)
@@ -4202,21 +4212,22 @@ def _verdict_code(
     moved: Optional[str],
     regressed: bool,
     refused: Optional[str],
-    short: Optional[str] = None,
+    module: Optional[str] = None,
 ) -> Optional[str]:
-    """The one code a failing verify reports: moved artifacts, a golden regression, a refusal, then a parent short of its minimum.
+    """The one code a failing verify reports: moved artifacts, a golden regression, a refusal, then the module checks' own.
 
     FLX-2110 outranks the rest, as :class:`_Legs` says. A golden regression comes next: it is a
     catalogued failure with its own remedy (``--update-golden --reason``), whatever else failed. A
     refusal's code is reported only when nothing else is, since it names what the profile lacks
-    and nothing about the run. A parent short of the contract's minimum is reported only when no
-    other leg but a refusal fails (:class:`_Legs`), and a refusal keeps the code it had before.
+    and nothing about the run. A parent short of the contract's minimum, or a check that could not
+    be made, is reported only when nothing else but a refusal fails (:class:`_Legs`), and a refusal
+    keeps the code it had before.
     """
     if moved is not None:
         return moved
     if regressed:
         return FLX_2114.code
-    return refused or short
+    return refused or module
 
 
 def _refusal_code(outcomes: Mapping[str, Any], failed: Sequence[str]) -> Optional[str]:
@@ -4290,9 +4301,7 @@ def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[st
                 **scorecard_extra,
             },
             stderr="refusing to update the golden baseline -- a leg failed: " + "; ".join(problems),
-            error_code=_verdict_code(
-                legs.error_code, False, legs.refused(), legs.min_children_code
-            ),
+            error_code=_verdict_code(legs.error_code, False, legs.refused(), legs.module_code()),
         )
     golden = _golden(
         loaded.layout,
@@ -4504,7 +4513,7 @@ def _verdict(
         leg_error_code,
         reproducibility is Reproducibility.NOT_REPRODUCIBLE,
         legs.refused(),
-        legs.min_children_code,
+        legs.module_code(),
     )
 
     return StageResult(

@@ -389,7 +389,7 @@ def test_a_parent_that_repeats_its_key_by_version_is_said_not_to_be_checked(
     assert f"  minChildren: {sentence}" in result.stdout.splitlines()
 
 
-def test_a_relationship_whose_rows_cannot_be_read_is_said_not_to_be_checked(
+def test_a_relationship_whose_rows_cannot_be_read_fails_and_its_minimum_is_said_unchecked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import flux_engine.stages._module_checks as module_checks
@@ -401,7 +401,8 @@ def test_a_relationship_whose_rows_cannot_be_read_is_said_not_to_be_checked(
     monkeypatch.setattr(module_checks, "_read_rows", unreadable)
     bundle, run_id = _spread_run(tmp_path)
     result = _verified(tmp_path, bundle, run_id)
-    assert result.exit_code == 0, result.stderr
+    assert (result.exit_code, result.error_code) == (1, "FLX-8001")
+    assert "orders.order_to_customer: the rows of orders" in result.stderr
     (sentence,) = result.artifacts["minChildrenNotChecked"]
     assert sentence == (
         "orders.order_to_customer: minChildren 1 not checked: its rows cannot be read"

@@ -360,7 +360,9 @@ end, is not covered and is not counted. The evidence pack lists, per fact, the v
 `infeasible`). A run without a target keeps its receipt.
 
 **What `verify` scores of them.** What follows is read from the run's own bundle; when the engine refuses that bundle,
-nothing of it is scored and `verify` fails with the refusal's code. `fluxsim verify` scores each fact as a line of its
+nothing of it is scored and `verify` fails with the refusal's code. When only one table's rules or rows cannot be read,
+the other tables are still scored and `verify` fails, with the code of what kept that table from being checked when
+nothing else fails. `fluxsim verify` scores each fact as a line of its
 `rules`: `lifetime:<start>.<end>` for each lifetime, `within:<relationship>.<column>` for each `within` entry (`within:<relationship>.lifetime` for a period),
 and, for each chain of entries, the outer level as `within:<relationship>.<relationship>.<column>`, so every level of a
 chain is scored. A fact with no target is enforced: a violating row fails the run, as a `derive` without a band does. A
