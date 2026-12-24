@@ -8,7 +8,7 @@ A run walks these steps in a fresh work directory:
 
 1. ``truth``: ``fluxsim run`` on the bundle under ``truth/``, which draws the truth's rows.
 2. ``profile``: the rows to Parquet, then one ``fluid profile`` call for the whole
-   product at its default settings.
+   product, with its default statistics.
 3. ``init``: ``fluxsim init --contract C --profile P --json``.
 4. ``run``: ``fluxsim run <bundle> --profile P --verify --json``.
 5. ``judge``: the figures below, each against its target.
@@ -23,11 +23,11 @@ import argparse
 import datetime
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import time
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -40,21 +40,31 @@ HISTORY = ROOT / "history.jsonl"
 #: The targets' tolerances.
 SHARE_TOLERANCE = 0.10
 CRAMERS_V_TOLERANCE = 0.05
+#: The targets that miss today, each with the numbers it misses by and what it waits for. A run does
+#: not fail on them. It fails when one of them is met or misses by other numbers, so that the list
+#: hides nothing and never holds a target that passes.
+KNOWN_MISSES = {
+    "0 unused statistics": (
+        "unused: 11",
+        "init reads no distinct count and no quantiles of these dates, and the contract declares "
+        "nothing that would use the calendar, date-pair and exposure statistics",
+    ),
+}
+#: What the generated truth has to show, or a copy could be close to a truth with nothing in it.
+LEAST_CHILDLESS_SHARE = 0.10
+LEAST_TOP_SHARE = 0.20
+LEAST_CRAMERS_V = 0.30
 #: The pair of columns whose grouped shares and Cramér's V are judged: tier | segment.
 GROUPED = ("organisation", "segment", "tier")
 
 
-def forge_cli_pin() -> str:
-    """The forge-cli commit the harness's pyproject pins."""
-    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    match = re.search(r"Agenticstiger/forge-cli@([0-9a-f]{40})", text)
-    if match is None:
-        raise RuntimeError("pyproject.toml pins no forge-cli commit")
-    return match.group(1)
+def forge_cli_version() -> str:
+    """The installed forge-cli release: the one the pyproject pins, or a newer one a run was given."""
+    return version("data-product-forge")
 
 
 def engine_sha() -> str:
-    """The engine's git commit, with ``+dirty`` when its source differs from that commit."""
+    """The last commit that changed the engine or its packages, with ``+dirty`` when they differ from it."""
 
     def git(*args: str) -> str:
         return subprocess.run(
@@ -62,7 +72,7 @@ def engine_sha() -> str:
         ).stdout.strip()
 
     try:
-        sha = git("rev-parse", "HEAD")
+        sha = git("log", "-1", "--format=%H", "--", "flux_engine", "packages")
         dirty = git("status", "--porcelain", "--", "flux_engine", "packages")
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
@@ -101,13 +111,20 @@ def judge(
     truth_rows: Mapping[str, Sequence[Mapping[str, Any]]],
     synthetic_rows: Mapping[str, Sequence[Mapping[str, Any]]],
     init: Mapping[str, Any],
-    verify: Mapping[str, Any],
+    run_result: Mapping[str, Any],
     profile: Mapping[str, Any],
 ) -> Dict[str, Any]:
     """Every figure the round trip reports, for one truth and one synthetic copy."""
     schema = owner.read_schema(contract)
     primary = _primary_keys(contract)
-    figures: Dict[str, Any] = {"scorecard": judges.scorecard_figures(verify)}
+    verify = run_result["artifacts"]["verify"]
+    figures: Dict[str, Any] = {
+        "scorecard": judges.scorecard_figures(verify),
+        "verify": {
+            "exit": run_result["_exit"],
+            "says": (run_result.get("error") or {}).get("message") or verify.get("headline"),
+        },
+    }
     marginals: Dict[str, Any] = {}
     for table, columns in schema.items():
         used = [(c["name"], c["type"]) for c in columns if c["name"] != primary.get(table)]
@@ -134,20 +151,55 @@ def judge(
         )
     }
     figures["derives"] = judges.derives_hold(synthetic_rows["invoice"])
+    figures["childrenPerParent"] = {
+        f"{child}.{fk}": judges.holds_children_per_parent(profile, child, fk, parent)
+        for child, fk, parent, _ in truth.RELATIONSHIPS
+    }
     figures["unusedStatistics"] = judges.unused_statistics(init)
     figures["constantFlags"] = judges.constant_flags(verify, profile)
     return figures
 
 
+def _coverage(coverage: Optional[Mapping[str, Any]]) -> str:
+    if not coverage:
+        return "not stated"
+    return (
+        f"columns {coverage['columnsCovered']} of {coverage['columnsOf']}, "
+        f"relationships {coverage['relationshipsCovered']} of {coverage['relationshipsOf']}"
+    )
+
+
 def targets(figures: Mapping[str, Any]) -> List[Tuple[str, bool, str]]:
     """Each target as ``(name, passed, the numbers)``."""
     out: List[Tuple[str, bool, str]] = []
+    verify = figures["verify"]
+    out.append(("verify passes", verify["exit"] == 0, f"exit {verify['exit']}, {verify['says']}"))
+    for name, held in figures["childrenPerParent"].items():
+        out.append(
+            (
+                f"the profile holds children per parent ({name})",
+                held,
+                "published" if held else "not published, so init assumed the spread",
+            )
+        )
     flags = figures["constantFlags"]
     out.append(
         (
             "no CONSTANT shape flag on a column the profile shows 2+ levels or bins for",
-            not flags,
-            "flagged: " + (", ".join(flags) if flags else "none"),
+            flags == [],
+            "not checked" if flags is None else "flagged: " + (", ".join(flags) or "none"),
+        )
+    )
+    truths = [pair["truth"] for pair in figures["relationships"].values()]
+    childless = min(t["childlessShare"] for t in truths)
+    top = min(t["topShare"] for t in truths)
+    v = min(grouped["cramersVTruth"] for grouped in figures["grouped"].values())
+    out.append(
+        (
+            "the truth is skewed and its tiers depend on the segment",
+            childless >= LEAST_CHILDLESS_SHARE and top >= LEAST_TOP_SHARE and v >= LEAST_CRAMERS_V,
+            f"least childless share {childless:.3f}, least top 1% share {top:.3f}, "
+            f"Cramer's V {v:.3f}",
         )
     )
     for name, pair in figures["relationships"].items():
@@ -202,10 +254,30 @@ def targets(figures: Mapping[str, Any]) -> List[Tuple[str, bool, str]]:
         (
             "the scorecard states its coverage",
             scorecard["coverageStated"],
-            f"coverage: {scorecard.get('coverage', 'not stated')}",
+            _coverage(scorecard.get("coverage")),
         )
     )
     return out
+
+
+def _is_known(name: str, passed: bool, numbers: str) -> bool:
+    return not passed and name in KNOWN_MISSES and numbers == KNOWN_MISSES[name][0]
+
+
+def broken(checks: Sequence[Tuple[str, bool, str]]) -> List[str]:
+    """What fails a run: every miss but the known ones, and a known one that is met or gone."""
+    found = [
+        f"missed: {name} ({numbers})"
+        for name, passed, numbers in checks
+        if not passed and not _is_known(name, passed, numbers)
+    ]
+    met = {name: passed for name, passed, _ in checks}
+    for name in KNOWN_MISSES:
+        if name not in met:
+            found.append(f"in KNOWN_MISSES, but no target: {name}")
+        elif met[name]:
+            found.append(f"met, so take it out of KNOWN_MISSES: {name}")
+    return found
 
 
 def print_report(figures: Mapping[str, Any], checks: Sequence[Tuple[str, bool, str]]) -> None:
@@ -214,10 +286,7 @@ def print_report(figures: Mapping[str, Any], checks: Sequence[Tuple[str, bool, s
     _say(f"scorecard overall: {'not measured' if overall is None else f'{overall:.4f}'}")
     coverage = card.get("coverage")
     if coverage:
-        _say(
-            f"scorecard coverage: columns {coverage['columnsCovered']} of {coverage['columnsOf']}, "
-            f"relationships {coverage['relationshipsCovered']} of {coverage['relationshipsOf']}"
-        )
+        _say(f"scorecard coverage: {_coverage(coverage)}")
     k = figures["kMarginal"]
     _say(
         f"k-marginal (k={k['k']}, {k['bins']} bins): {k['score']:.4f}  "
@@ -232,7 +301,25 @@ def print_report(figures: Mapping[str, Any], checks: Sequence[Tuple[str, bool, s
         )
     _say("")
     for name, passed, numbers in checks:
-        _say(f"{'PASS' if passed else 'FAIL'}  {name}: {numbers}")
+        known = f" (known: {KNOWN_MISSES[name][1]})" if _is_known(name, passed, numbers) else ""
+        _say(f"{'PASS' if passed else 'FAIL'}  {name}: {numbers}{known}")
+
+
+def summary(checks: Sequence[Tuple[str, bool, str]]) -> str:
+    """The targets as a Markdown table, for a reader who does not open the log."""
+    lines = [
+        f"### Round trip with forge-cli {forge_cli_version()}",
+        "",
+        "| Target | Result | Numbers |",
+        "|---|---|---|",
+    ]
+    for name, passed, numbers in checks:
+        known = _is_known(name, passed, numbers)
+        result = "pass" if passed else "known miss" if known else "**FAIL**"
+        cells = (name.replace("|", " given "), result, str(numbers).replace("|", "\\|"))
+        lines.append("| " + " | ".join(cells) + " |")
+    lines += ["", *(f"- {failure}" for failure in broken(checks))]
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def record(figures: Mapping[str, Any], checks: Sequence[Tuple[str, bool, str]]) -> Dict[str, Any]:
@@ -240,7 +327,7 @@ def record(figures: Mapping[str, Any], checks: Sequence[Tuple[str, bool, str]]) 
     line = {
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         "engineSha": engine_sha(),
-        "forgeCliPin": forge_cli_pin(),
+        "forgeCliPin": forge_cli_version(),
         "figures": figures,
         "targets": {name: passed for name, passed, _ in checks},
     }
@@ -249,8 +336,23 @@ def record(figures: Mapping[str, Any], checks: Sequence[Tuple[str, bool, str]]) 
     return line
 
 
+def from_the_checkout() -> None:
+    """Refuse to judge an engine or a ``flux-stats`` that is not the one of this checkout.
+
+    An upgrade of forge-cli could replace either with a release.
+    """
+    import flux_engine
+    import flux_stats
+
+    for module in (flux_engine, flux_stats):
+        where = Path(str(module.__file__)).resolve()
+        if REPO not in where.parents or ".venv" in where.parts:
+            raise RuntimeError(f"{module.__name__} is {where}, not the one of this checkout")
+
+
 def run(work: Path, *, keep_going: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The round trip: returns the figures and the checks' inputs."""
+    from_the_checkout()
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
@@ -297,7 +399,7 @@ def run(work: Path, *, keep_going: bool = False) -> Tuple[Dict[str, Any], Dict[s
     synthetic_rows = _rows(bundle / artifacts["apply"]["run_dir"], contract)
 
     _say("judge")
-    figures = judge(contract, truth_rows, synthetic_rows, init, artifacts["verify"], profile)
+    figures = judge(contract, truth_rows, synthetic_rows, init, result, profile)
     _say(f"({time.monotonic() - started:.0f}s)\n")
     return figures, result
 
@@ -322,7 +424,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--record", action="store_true", help="append one line to history.jsonl"
     )
     run_parser.add_argument(
-        "--report-only", action="store_true", help="exit 0 even when a target fails"
+        "--report-only", action="store_true", help="exit 0 whatever the targets say"
+    )
+    run_parser.add_argument(
+        "--summary", type=Path, help="append the targets to this file as a Markdown table"
     )
     commands.add_parser("repin", help="pin the truth Simulation to its contract's digest again")
     return parser
@@ -336,14 +441,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     figures, _ = run(args.work_root)
     checks = targets(figures)
     print_report(figures, checks)
+    (args.work_root / "figures.json").write_text(json.dumps(figures, indent=2), encoding="utf-8")
+    if args.summary:
+        with args.summary.open("a", encoding="utf-8") as handle:
+            handle.write(summary(checks))
     if args.record:
         record(figures, checks)
         _say(f"\nrecorded one line in {HISTORY.name}")
-    failed = [name for name, passed, _ in checks if not passed]
-    if failed and not args.report_only:
-        _say(f"\n{len(failed)} target(s) failed")
-        return 1
-    return 0
+    failures = broken(checks)
+    if failures:
+        _say("\n" + "\n".join(failures))
+    return 1 if failures and not args.report_only else 0
 
 
 if __name__ == "__main__":

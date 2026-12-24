@@ -1,0 +1,130 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Round trip
+
+# The data owner's path end to end, with the forge-cli a data owner installs: a
+# generated truth is profiled by `fluid profile` of a released forge-cli, `fluxsim
+# init` writes a bundle from the contract and that profile alone, `fluxsim run
+# --verify` runs it, and the copy is judged against the truth. e2e/roundtrip/README.md
+# says what each target means.
+#
+# The job fails when a step or `verify` fails, when a target is missed, unless
+# KNOWN_MISSES in e2e/roundtrip/flux_roundtrip/cli.py names it with these numbers, and
+# when one that it names is met. The table of targets is in the job summary.
+#
+# This is not one of the jobs `CI gate` in ci.yml waits for, on purpose, as the first
+# run is not: it installs from PyPI. The packages of the lock are cached, so a run
+# whose lock has not changed since the last one downloads none of them again.
+on:
+  pull_request:
+    paths:
+      - "flux_engine/**"
+      - "packages/flux-stats/**"
+      - "e2e/roundtrip/**"
+      - "pyproject.toml"
+      - ".github/release/build-tools.txt"
+      - ".github/workflows/roundtrip.yml"
+  push:
+    branches: [main]
+    paths:
+      - "flux_engine/**"
+      - "packages/flux-stats/**"
+      - "e2e/roundtrip/**"
+      - "pyproject.toml"
+      - ".github/release/build-tools.txt"
+      - ".github/workflows/roundtrip.yml"
+  schedule:
+    # Mondays 06:23 UTC, after the first run's weekly pass (05:41).
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Naming bash is what turns on `-o pipefail` (see ci.yml).
+    shell: bash
+
+env:
+  PYTHONUNBUFFERED: "1"
+  # A pull request installs what e2e/roundtrip/uv.lock records, its forge-cli included.
+  # The weekly and manual runs then take the newest forge-cli, and the newest releases it
+  # allows, so a forge-cli release that breaks the path is seen within a week.
+  FLUX_DEPS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'newest' || 'locked' }}
+
+concurrency:
+  group: roundtrip-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  roundtrip:
+    name: Round trip (released forge-cli)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
+          cache-dependency-path: .github/release/build-tools.txt
+
+      - name: Install uv
+        run: python -m pip install --quiet --require-hashes -r .github/release/build-tools.txt
+
+      - name: Keep uv's packages between runs
+        if: env.FLUX_DEPS != 'newest'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/uv
+          key: roundtrip-uv-${{ runner.os }}-${{ hashFiles('e2e/roundtrip/uv.lock') }}
+
+      # --frozen, not --locked: the lock records the version of the engine, which is
+      # installed from this checkout, so --locked would fail at every release.
+      # tests/test_ci_install.py allows it for this project alone.
+      - name: Install the engine of this checkout and the locked forge-cli
+        run: python -m uv sync --frozen --project e2e/roundtrip
+
+      # Both packages of this checkout are named, or --upgrade takes the flux-stats that
+      # PyPI has: forge-cli depends on it. --python is named, or uv takes the interpreter
+      # it runs in instead of the project's environment.
+      - name: Take the newest forge-cli
+        if: env.FLUX_DEPS == 'newest'
+        run: |
+          python -m uv pip install --python=e2e/roundtrip/.venv/bin/python \
+            --upgrade "data-product-forge[profile]" -e . -e packages/flux-stats
+
+      # The lock can fall behind the engine: a floor raised in pyproject.toml, or a new
+      # dependency, that nobody locked here. --frozen says nothing of it; this does.
+      - name: Check that what is installed fits the engine
+        run: python -m uv pip check --python e2e/roundtrip/.venv/bin/python
+
+      - name: Tests of the judges
+        if: env.FLUX_DEPS != 'newest'
+        working-directory: e2e/roundtrip
+        run: .venv/bin/python -m pytest
+
+      - name: Round trip
+        working-directory: e2e/roundtrip
+        run: |
+          .venv/bin/python -m flux_roundtrip run \
+            --work-root "${RUNNER_TEMP}/roundtrip" --summary "${GITHUB_STEP_SUMMARY}"
+
+      - name: Keep the figures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roundtrip
+          path: |
+            ${{ runner.temp }}/roundtrip/figures.json
+            ${{ runner.temp }}/roundtrip/init.json
+            ${{ runner.temp }}/roundtrip/run.json
+          if-no-files-found: warn
+          # A re-run of a failed job uploads again into the same run.
+          overwrite: true
