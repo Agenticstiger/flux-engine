@@ -13,6 +13,9 @@ Of the date and link lines, these runs hold ``lifetime:``, ``within:`` on a date
 ``sentinel:`` and ``asOf:``. Periods, outer levels of a chain, ``bridge:`` and the ``pairs``
 line of an association are compared in ``test_second_count_dates.py``.
 
+One more run hides a table (EXPR-SPEC-2 section 9): the lines that read it are listed as not
+scored, with the reason, and every other line is counted as usual.
+
 Uncompared: ``calendar:``, ``exposure:`` and the ``rows:<side>`` lines of an association (their
 numbers are distances from a shape of a profile), history lines under a parent that is itself a
 history, row rules over a versioned parent, over a path of two steps or with ``previous``, and
@@ -347,6 +350,16 @@ def _load(run: Path, contract: Dict[str, Any]) -> Any:
     return con
 
 
+def _by_distance(rule: str) -> bool:
+    """Whether a line is an association's ``rows:<side>``, which no count here covers."""
+    return rule.startswith("association:") and ".rows:" in rule
+
+
+def _compared(contract: Dict[str, Any], bundle: Dict[str, Any]) -> Set[Tuple[str, str]]:
+    """The declared lines that are counted here."""
+    return {line for line in declared(contract, bundle) if not _by_distance(line[1])}
+
+
 def _rules(contract: Dict[str, Any], bundle: Dict[str, Any], expose: str) -> List[Dict[str, Any]]:
     (held,) = [item for item in contract["exposes"] if item["exposeId"] == expose]
     emits = bundle["extensions"]["com.agentics.flux/1"].get("emits") or {}
@@ -361,7 +374,7 @@ def _counts(
     uncounted: AbstractSet[Tuple[str, str]],
 ) -> Iterator[Tuple[Tuple[str, str], Tuple[List[int], List[int]]]]:
     links = bundle["extensions"]["com.agentics.flux/1"].get("links") or []
-    rows = [line for line in declared(contract, bundle) if not line[1].startswith(GROUPED)]
+    rows = [line for line in _compared(contract, bundle) if not line[1].startswith(GROUPED)]
     for expose, name in sorted(set(rows) - uncounted):
         sentinels = [c for k in links if k["emit"] == expose for c in (k.get("sentinels") or {})]
         rules = _rules(contract, bundle, expose)
@@ -401,8 +414,13 @@ def _rules_alike(
 ) -> Set[Tuple[str, str]]:
     """Hold ``verify``'s rule lines to DuckDB's, and give the lines that some row violates."""
     emits = found["rules"]["emits"]
-    lines = {(expose, line["rule"]): line for expose, held in emits.items() for line in held}
-    exposes = {expose for expose, name in declared(contract, bundle) if name.startswith(GROUPED)}
+    lines = {
+        (expose, line["rule"]): line
+        for expose, held in emits.items()
+        for line in held
+        if not _by_distance(line["rule"])
+    }
+    exposes = {expose for expose, name in _compared(contract, bundle) if name.startswith(GROUPED)}
     grouped = _grouped(con, contract, bundle, exposes)
     assert set(grouped) == {key for key in lines if key[1].startswith(GROUPED)}
     for key, (low, high, total) in grouped.items():
@@ -486,7 +504,7 @@ def test_a_run_s_rule_lines_are_counted_alike(
     assert {line for _, line in undecided(contract, bundle)} <= {"history:open_end"}
 
     uncounted = UNCOUNTED.get(name, set())
-    called = declared(contract, bundle)
+    called = _compared(contract, bundle)
     assert {line for line in called if line[1].startswith(FORMS)} == FORM_LINES.get(name, set())
 
     code, found = _verify(common, capsys)
@@ -581,3 +599,114 @@ def test_a_rule_that_only_counts_a_child_s_rows_is_counted_alike(
     code, found = _verify(common, capsys)
     assert code != 0
     assert ("account", name) in _rules_alike(_load(run, contract), contract, bundle, found)
+
+
+def _beside_a_hidden_table(target: Path) -> None:
+    """Copy ``counts-invoices`` with the invoices hidden and more rules beside them.
+
+    The rules read a column of an invoice, only count invoices, follow a path across one, are
+    left to by a condition on one, or read nothing of it.
+    """
+    shutil.copytree(FIXTURES / "counts-invoices", target)
+    path = target / BUNDLES["counts-invoices"]
+    contract = yaml.safe_load(path.read_text("utf-8"))
+    exposes = {expose["exposeId"]: expose["contract"] for expose in contract["exposes"]}
+    exposes["account"]["schema"] += [
+        {"name": "invoice_count", "type": "INT", "required": True},
+        {"name": "billed", "type": "DECIMAL(18,2)", "required": True},
+    ]
+    over = {"from": "invoice", "via": "account"}
+    billed = {"function": "sum", "column": "total", **over, "ifNone": 0}
+    exposes["account"]["invariants"] = [
+        {"id": "count", "derive": "invoice_count", "aggregate": {"function": "count", **over}},
+        {"id": "billed", "derive": "billed", "aggregate": billed},
+        {"id": "segment_known", "check": "segment <> 'other'", "mustBe": 0, "unit": "rows"},
+    ]
+    exposes["invoice_line"]["schema"] += [
+        {"name": name, "type": "STRING", "required": False}
+        for name in ("invoice_status", "size", "note")
+    ]
+    size = "CASE WHEN quantity > 5 THEN 'big' ELSE 'small' END"
+    exposes["invoice_line"]["invariants"] = [
+        {"id": "status_of_invoice", "derive": "invoice_status", "expr": "invoice.status"},
+        {"id": "size_of_quantity", "derive": "size", "expr": size},
+        {
+            "id": "note_of_void",
+            "derive": "note",
+            "expr": "'void'",
+            "when": "invoice.status = 'void'",
+        },
+        {"id": "note_of_rest", "derive": "note", "expr": "'live'"},
+        {"id": "some_quantity", "check": "quantity >= 1", "mustBe": 0, "unit": "rows"},
+    ]
+    path.write_text(yaml.safe_dump(contract, sort_keys=False), "utf-8")
+    repin_contract(path, target / "simulation.flux.yml", "retail.invoice_book")
+
+    def bounded(rule: str, check: str) -> Dict[str, Any]:
+        return {"id": rule, "language": "flux-expr/2", "check": check, "mustBe": 0, "unit": "rows"}
+
+    def hide(document: Dict[str, Any]) -> None:
+        emits = document["extensions"][_NAMESPACE]["emits"]
+        emits["invoice"]["hidden"] = True
+        counted = "status = 'closed' OR COUNT(CHILDREN.invoice) > 0"
+        emits["account"]["rules"] = [bounded("open_has_invoices", counted)]
+        across = "invoice.account.status <> 'gone'"
+        emits["invoice_line"]["rules"] = [bounded("account_not_gone", across)]
+
+    edit_simulation(target, hide)
+
+
+def test_the_lines_beside_a_hidden_table_are_counted_alike(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "bundle"
+    _beside_a_hidden_table(folder)
+    contract = yaml.safe_load((folder / BUNDLES["counts-invoices"]).read_text("utf-8"))
+    bundle = yaml.safe_load((folder / "simulation.flux.yml").read_text("utf-8"))
+    run, common = _apply(folder, tmp_path / "state", capsys)
+    scored = {
+        ("account", "segment_known"),
+        ("invoice_line", "size_of_quantity"),
+        ("invoice_line", "some_quantity"),
+    }
+    left_out = [
+        "account.count",
+        "account.billed",
+        "account.open_has_invoices",
+        "invoice_line.status_of_invoice",
+        "invoice_line.note_of_void",
+        "invoice_line.note_of_rest",
+        "invoice_line.account_not_gone",
+        "invoice_line.counts:invoice.minChildren",
+    ]
+    assert _compared(contract, bundle) == scored
+    listed = not_scored(contract, bundle)
+    assert listed == {tuple(name.split(".", 1)): ["invoice"] for name in left_out}
+
+    def held(found: Dict[str, Any]) -> None:
+        """``verify`` prints the scored lines alone and lists the others with the same names."""
+        emits = found["rules"]["emits"]
+        assert {(e, x["rule"]) for e, lines in emits.items() for x in lines} == scored
+        reasons = {x["rule"]: x["reason"].partition(";")[0] for x in found["rules"]["notScored"]}
+        assert reasons == {
+            f"{expose}.{rule}": "it reads the hidden table " + " and ".join(names)
+            for (expose, rule), names in listed.items()
+        }
+
+    code, found = _verify(common, capsys)
+    assert code == 0
+    held(found)
+    assert _rules_alike(_load(run, contract), contract, bundle, found) == set()
+    # The hidden table wrote no rows: relationships and keys are read over the others.
+    written = [emit for emit in bundle["spec"]["emits"] if emit["exposeId"] != "invoice"]
+    others = {**bundle, "spec": {**bundle["spec"], "emits": written}}
+    assert _integrity_alike(_load(run, contract), contract, others, found) == (set(), set())
+
+    _set(run, "account", "segment", "other")
+    _set(run, "invoice_line", "size", "huge")
+    _set(run, "invoice_line", "quantity", 0)
+    monkeypatch.setattr(verify_stage, "component_mismatches", lambda *_: ())
+    code, found = _verify(common, capsys)
+    assert code != 0
+    held(found)
+    assert _rules_alike(_load(run, contract), contract, bundle, found) == scored
