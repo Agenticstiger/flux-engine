@@ -279,7 +279,7 @@ def _per_parent(con, contract, child, rel, condition, minimum, entity):
 
 def _called(contract, bundle, expose_id, prefix):
     """The line names of one expose; a line the declarations leave open is refused."""
-    lines, open_lines = layout_lines(contract, bundle)
+    lines, open_lines, _ = layout_lines(contract, bundle)
     for (expose, name), why in open_lines.items():
         if expose == expose_id and name.startswith(prefix) and name != "history:open_end":
             raise NotImplementedError(f"{name}: {why}")

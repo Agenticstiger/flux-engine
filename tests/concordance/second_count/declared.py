@@ -8,8 +8,9 @@ bridge, asOf and the ``pairs`` line of an association.
 
 Lines of other forms (names starting with one of OTHER_PREFIXES, among others) are
 outside this count. ``undecided`` lists lines whose presence or name the documents leave open.
-``not_scored`` lists the rules left out for a hidden column (EXPR-SPEC-2 section 9). The bundle
-declares one at ``extensions["com.agentics.flux/1"].emits[<exposeId>].hiddenColumns[].name`` and
+``not_scored`` lists the rules left out for a hidden column or table (EXPR-SPEC-2 section 9),
+each with the hidden tables and the hidden columns behind it. The bundle
+declares a column at ``extensions["com.agentics.flux/1"].emits[<exposeId>].hiddenColumns[].name`` and
 a hidden table at ``emits[<exposeId>].hidden`` (SEAM-FIDELITY-SPEC section 2).
 """
 
@@ -34,7 +35,10 @@ def undecided(contract, bundle):
 
 
 def not_scored(contract, bundle):
-    """(expose id, rule id) to the sorted hidden columns it reads, as `rules.notScored`."""
+    """(expose id, rule id) to the sorted names behind it, as `rules.notScored`.
+
+    The names are hidden tables and hidden columns; a column of a hidden table is not named.
+    """
     return _lines(contract, bundle)[2]
 
 
@@ -116,52 +120,70 @@ class _Hidden:
     def __bool__(self):
         return bool(self.tables or self.columns or self.absent)
 
+    def names(self, tables, columns):
+        """The hidden tables among *tables*, and the hidden columns among *columns* of others."""
+        named = {c for e, c in columns & self.columns if e not in self.tables}
+        return sorted((tables & self.tables) | named)
+
+
+def _partitions(node):
+    """The relationship names a text's windows partition by."""
+    if isinstance(node, list):
+        return set().union(*(_partitions(item) for item in node))
+    if not isinstance(node, tuple):
+        return set()
+    found = {node[3][1][-1]} if node[:1] == ("window",) and node[3][0] == "path" else set()
+    return found.union(*(_partitions(item) for item in node))
+
+
+def _partitioned_into(contract, expose_id, rule, tables):
+    """Whether a window of the rule groups rows by a link into one of the tables."""
+    names = set()
+    for key in ("check", "expr", "when"):
+        if rule.get(key) is not None:
+            names |= _partitions(parse(rule[key]))
+    return any(r["name"] in names and r["to"] in tables for r in relationships(contract, expose_id))
+
+
+def _conditions(contract, expose_id, rules, index):
+    """What the `when` of each earlier derive of the rule's column reads: (columns, tables)."""
+    columns, tables = set(), set()
+    rule = rules[index]
+    for other in rules[:index]:
+        if "derive" in rule and other.get("derive") == rule["derive"]:
+            read = _reads(contract, expose_id, other, ("when",))
+            columns |= read[0]
+            tables |= read[1]
+    return columns, tables
+
 
 def _judge(contract, expose_id, rules, block, hidden):
-    """Sort the rules of one expose: (scored, open, not scored, darkened)."""
+    """Sort the rules of one expose: (scored, open, not scored)."""
     scored, open_rules, unscored = [], {}, {}
-    read, unread = {}, {}
-    for index, rule in enumerate(rules):
-        try:
-            read[index] = (
-                *_reads(contract, expose_id, rule),
-                _drawn_from(contract, expose_id, rule, block),
-            )
-        except NotImplementedError as exc:
-            unread[index] = str(exc)
-    if any(tables & hidden.tables for _, tables, _ in read.values()):
-        return [], {}, {}, True
     for index, rule in enumerate(rules):
         name = rule["id"]
-        # A text that was not read may reach a hidden table, which would darken every rule.
-        if unread and (hidden.tables or index in unread):
-            open_rules[name] = "a text that is not read"
-            continue
-        columns, tables, drawn = read[index]
-        target = (expose_id, rule.get("derive"))
-        own = (columns - {target}) & hidden.columns
         try:
-            after_hidden = "derive" in rule and any(
-                other.get("derive") == rule["derive"]
-                and _reads(contract, expose_id, other, ("when",))[0] & hidden.columns
-                for other in rules[:index]
-            )
+            columns, tables = _reads(contract, expose_id, rule)
+            drawn = _drawn_from(contract, expose_id, rule, block)
+            earlier = _conditions(contract, expose_id, rules, index)
         except NotImplementedError:
             open_rules[name] = "a text that is not read"
             continue
-        if own or target in hidden.columns or after_hidden:
-            stated = own and target not in hidden.columns and not after_hidden
-            if stated and all(e == expose_id for e, _ in own):
-                unscored[name] = sorted(c for _, c in own)
-            else:
-                open_rules[name] = "how rules.notScored lists it"
-        elif drawn & hidden.columns:
-            open_rules[name] = "a distribution that reads a hidden column"
+        target = (expose_id, rule.get("derive"))
+        behind = hidden.names(tables | earlier[1], (columns | earlier[0]) - {target})
+        if target in hidden.columns:
+            open_rules[name] = "how rules.notScored lists it"
+        elif behind:
+            unscored[name] = behind
+        elif _partitioned_into(contract, expose_id, rule, hidden.tables):
+            open_rules[name] = "a window partitioned by a link into a hidden table"
+        elif hidden.names({e for e, _ in drawn}, drawn):
+            open_rules[name] = "a distribution that reads a hidden column or table"
         elif tables & hidden.absent:
             open_rules[name] = "a link into an expose the bundle does not emit"
         else:
             scored.append(rule)
-    return scored, open_rules, unscored, False
+    return scored, open_rules, unscored
 
 
 def _simulation(bundle):
@@ -191,7 +213,7 @@ def namespace_of(bundle):
 
 
 def layout_lines(contract, bundle):
-    """The `counts:` and `history:` lines the declarations call for, and those left open."""
+    """The `counts:` and `history:` lines called for, those left open and those not scored."""
     namespace = namespace_of(bundle)
     settings = namespace.get("emits") or {}
     emitted = {
@@ -200,23 +222,25 @@ def layout_lines(contract, bundle):
         if e.get("productRef") == contract["id"]
     }
     hidden = _Hidden(contract, settings, emitted)
-    lines, open_lines = set(), {}
+    lines, open_lines, unscored = set(), {}, {}
     for entry in namespace.get("counts") or []:
-        _counts_entry(contract, entry, emitted, hidden, lines, open_lines)
+        _counts_entry(contract, entry, emitted, hidden, lines, open_lines, unscored)
     for entry in namespace.get("history") or []:
         # A history on a hidden table is not scored (ADR 0017 section 14).
         if entry["emit"] in emitted - hidden.tables:
-            _history_entry(contract, namespace, entry, hidden, lines, open_lines)
-    return lines, open_lines
+            _history_entry(contract, namespace, entry, hidden, lines, unscored, open_lines)
+    return lines, open_lines, unscored
 
 
-def _reads_hidden(contract, parent, condition, hidden):
-    if condition is None:
-        return False
-    return bool(_reads(contract, parent, {"when": condition}, ("when",))[0] & hidden.columns)
+def _behind_parent(contract, parent, condition, hidden):
+    """What hides a line over the parent's rows: the parent, or what its condition reads."""
+    columns, tables = set(), set()
+    if condition is not None:
+        columns, tables = _reads(contract, parent, {"when": condition}, ("when",))
+    return hidden.names(tables | {parent}, columns)
 
 
-def _counts_entry(contract, entry, emitted, hidden, lines, open_lines):
+def _counts_entry(contract, entry, emitted, hidden, lines, open_lines, unscored):
     """The lines of an entry (ADR 0016 section 8), each there when its key asks for something."""
     expose_id = entry["emit"]
     held = {item["name"] for item in relationships(contract, expose_id)}
@@ -230,13 +254,15 @@ def _counts_entry(contract, entry, emitted, hidden, lines, open_lines):
     names = [
         (expose_id, f"counts:{entry['relationship']}.{n}") for n, held in asked.items() if held
     ]
-    if {expose_id, parent} & (hidden.tables | hidden.absent):
+    if expose_id in hidden.tables or {expose_id, parent} & hidden.absent:
         open_lines.update(dict.fromkeys(names, "a hidden or absent table"))
-    elif not _reads_hidden(contract, parent, entry.get("parentWhen"), hidden):
+    elif behind := _behind_parent(contract, parent, entry.get("parentWhen"), hidden):
+        unscored.update(dict.fromkeys(names, behind))
+    else:
         lines.update(names)
 
 
-def _history_entry(contract, namespace, entry, hidden, lines, open_lines):
+def _history_entry(contract, namespace, entry, hidden, lines, unscored, open_lines):
     """The lines of ADR 0017 section 14 and the amendments that add to it."""
     expose_id = entry["emit"]
 
@@ -270,17 +296,16 @@ def _history_entry(contract, namespace, entry, hidden, lines, open_lines):
     if lifetime:
         life = [e for e in namespace.get("lifetimes") or [] if e["emit"] == to]
         read = {(to, e[k]) for e in life for k in ("start", "end") if e.get(k)}
-        if to in hidden.tables:
-            open_lines[(expose_id, "history:within_parent")] = "a hidden parent table"
-        elif not read & hidden.columns:
+        if behind := hidden.names({to}, read):
+            unscored[(expose_id, "history:within_parent")] = behind
+        else:
             add("within_parent")
-    # A hidden parent leaves both lines out, and so does a condition on a hidden column.
-    if to in hidden.tables or _reads_hidden(contract, to, parent.get("parentWhen"), hidden):
-        return
-    if minimum:
-        add("min_children")
-    if "parentWhen" in parent:
-        add("parent_when")
+    wanted = (("min_children", minimum), ("parent_when", "parentWhen" in parent))
+    names = [(expose_id, f"history:{name}") for name, asked in wanted if asked]
+    if behind := _behind_parent(contract, to, parent.get("parentWhen"), hidden):
+        unscored.update(dict.fromkeys(names, behind))
+    else:
+        lines.update(names)
 
 
 def within_is_lifetime(contract, namespace, entry):
@@ -301,7 +326,8 @@ def within_is_lifetime(contract, namespace, entry):
 
 
 def form_lines(contract, bundle):
-    """The date and link lines: ``(expose id, name)`` to what it compares, and those left open."""
+    """The date and link lines: ``(expose id, name)`` to what it compares, those left open and
+    those not scored."""
     namespace = namespace_of(bundle)
     emitted = {
         e["exposeId"]
@@ -314,7 +340,7 @@ def form_lines(contract, bundle):
     forms.link_entries()
     forms.pair_lines()
     forms.as_of_lines()
-    return forms.lines, forms.open_lines
+    return forms.lines, forms.open_lines, forms.unscored
 
 
 class _Forms:
@@ -323,7 +349,7 @@ class _Forms:
     def __init__(self, contract, namespace, emitted):
         self.contract, self.namespace, self.emitted = contract, namespace, emitted
         self.hidden = _Hidden(contract, namespace.get("emits") or {}, emitted)
-        self.lines, self.open_lines = {}, {}
+        self.lines, self.open_lines, self.unscored = {}, {}, {}
 
     def entries(self, key):
         """The entries of a namespace list whose emit the contract holds and the bundle emits."""
@@ -347,8 +373,10 @@ class _Forms:
 
     def add(self, expose_id, name, spec, tables, columns):
         line = (expose_id, name)
-        if set(tables) & (self.hidden.tables | self.hidden.absent) or columns & self.hidden.columns:
-            self.open_lines[line] = "a hidden or absent table or column"
+        if expose_id in self.hidden.tables or set(tables) & self.hidden.absent:
+            self.open_lines[line] = "a hidden or absent table"
+        elif behind := self.hidden.names(set(tables), columns):
+            self.unscored[line] = behind
         else:
             self.lines[line] = spec
 
@@ -440,9 +468,12 @@ class _Forms:
             return
         path, source, earlier = found
         tables, columns = walked
-        columns |= {(tables[-1], source), (expose_id, column)}
+        # The source is the copy's to read: a sentinel's rows are those that reach no row.
+        columns |= {(expose_id, column)}
         for rule in earlier:
-            columns |= _reads(self.contract, expose_id, rule, ("when",))[0]
+            read = _reads(self.contract, expose_id, rule, ("when",))
+            columns |= read[0]
+            tables += sorted(read[1])
         spec = {
             "form": "sentinel",
             "column": column,
@@ -495,8 +526,7 @@ class _Forms:
         for key in ("bridges", "associations"):
             for entry in self.entries(key):
                 expose_id, names = entry["emit"], entry["relationships"]
-                if key == "associations" and entry.get("distinct", True) is not True:
-                    continue
+                distinct = entry.get("distinct", True) is True
                 if not all(self.held(expose_id, n) for n in names):
                     continue
                 tables, columns = [], set()
@@ -505,9 +535,31 @@ class _Forms:
                     tables += walked[0]
                     columns |= walked[1]
                 pair = ",".join(names)
+                if key == "associations":
+                    self._rows_per_parent(expose_id, names, distinct)
+                    if not distinct:
+                        continue
                 line = f"bridge:{pair}" if key == "bridges" else f"association:{pair}.pairs"
                 spec = {"form": "pairs", "relationships": list(names)}
-                self.add(expose_id, line, spec, tables, columns)
+                # The pairs read the emit's own keys alone: a hidden parent leaves them scored.
+                absent = set(tables) & self.hidden.absent
+                own = {c for c in columns if c[0] == expose_id}
+                self.add(expose_id, line, spec, [expose_id, *absent], own)
+
+    def _rows_per_parent(self, expose_id, names, distinct):
+        """The line of each side whose counts entry has a shape (ADR 0039 section 4)."""
+        shaped = {
+            e["relationship"]
+            for e in self.entries("counts")
+            if e["emit"] == expose_id and e.get("children") is not None
+        }
+        for side in (n for n in names if n in shaped):
+            line = f"association:{','.join(names)}.rows:{side}"
+            if not distinct:
+                self.open_lines[(expose_id, line)] = "rows per parent of a table that repeats pairs"
+                continue
+            tables, columns = self.walk(expose_id, [side])
+            self.add(expose_id, line, {"form": "rows", "side": side}, tables, columns)
 
     def as_of_lines(self):
         for entry in self.entries("asOf"):
@@ -529,7 +581,6 @@ def _lines(contract, bundle):
     }
     lines, open_lines, unscored_lines = set(), {}, {}
     hidden = _Hidden(contract, settings, emitted)
-    dark = set()
 
     for expose in contract["exposes"]:
         expose_id = expose["exposeId"]
@@ -546,11 +597,9 @@ def _lines(contract, bundle):
             open_lines.update({(expose_id, r["id"]): "a rule of a hidden expose" for r in rules})
             continue
         if hidden:
-            rules, left_open, unscored, darkened = _judge(contract, expose_id, rules, block, hidden)
+            rules, left_open, unscored = _judge(contract, expose_id, rules, block, hidden)
             open_lines.update({(expose_id, n): why for n, why in left_open.items()})
             unscored_lines.update({(expose_id, n): c for n, c in unscored.items()})
-            if darkened:
-                dark.add(expose_id)
         for rule in rules:
             line = (expose_id, rule["id"])
             if (rule.get("dependency") or {}).get("bothWays"):
@@ -558,65 +607,31 @@ def _lines(contract, bundle):
             else:
                 lines.add(line)
 
-    layout, open_layout = layout_lines(contract, bundle)
-    forms, open_forms = form_lines(contract, bundle)
-    layout |= set(forms)
-    open_layout.update(open_forms)
-    lines |= {line for line in layout if line[0] not in dark}
-    open_lines.update(open_layout)
-    open_lines.update(
-        {n: "beside a rule that reads a hidden table" for n in layout if n[0] in dark}
-    )
+    for found, left_open, unscored in (
+        layout_lines(contract, bundle),
+        form_lines(contract, bundle),
+    ):
+        lines |= set(found)
+        open_lines.update(left_open)
+        unscored_lines.update(unscored)
 
     written = emitted - hidden.tables
     if namespace.get("copies") is True:
-        copies, open_copies = set(), {}
-        _shared_columns(contract, written - dark, written, copies)
-        _shared_attributes(contract, written, copies, open_copies)
-        lines |= {line for line in copies if line[0] not in dark}
-        open_lines.update({n: why for n, why in open_copies.items() if n[0] not in dark})
-        # A copy is a rule too: one from a hidden table may darken its expose.
-        for expose_id in _copying_from(contract, written - dark, hidden.tables):
-            for line in [n for n in lines if n[0] == expose_id]:
-                lines.remove(line)
-                open_lines[line] = "a copy from a hidden table beside it"
-            for line in [n for n in unscored_lines if n[0] == expose_id]:
-                open_lines[line] = "a copy from a hidden table beside it"
-                del unscored_lines[line]
+        _shared_columns(contract, written, emitted, hidden, lines, unscored_lines)
+        _shared_attributes(contract, written, emitted, hidden, lines, open_lines, unscored_lines)
     return lines, open_lines, unscored_lines
 
 
-def _copying_from(contract, exposes, tables):
-    """The exposes whose sharedColumns or sharedAttribute copy from one of the tables."""
-    found = {
-        e
-        for e in exposes
-        for rel in relationships(contract, e)
-        if rel.get("sharedColumns") and rel["to"] in tables
-    }
-    members = {}
-    for expose in contract["exposes"]:
-        for column in expose["contract"]["schema"]:
-            if column.get("sharedAttribute"):
-                members.setdefault(column["sharedAttribute"], set()).add(expose["exposeId"])
-    for by in members.values():
-        for expose_id in by & exposes:
-            for owner in by - {expose_id}:
-                for route in paths(contract, expose_id, owner):
-                    at = expose_id
-                    for name in route:
-                        at = relationship(contract, at, name)["to"]
-                        if at in tables:
-                            found.add(expose_id)
-    return found
-
-
-def _shared_columns(contract, copying, written, lines):
-    for expose_id in copying:
+def _shared_columns(contract, written, emitted, hidden, lines, unscored):
+    for expose_id in written:
         for rel in relationships(contract, expose_id):
-            if rel["to"] in written:
+            if rel["to"] in emitted:
                 for column in rel.get("sharedColumns") or []:
-                    lines.add((expose_id, f"{rel['name']}.{column}"))
+                    line = (expose_id, f"{rel['name']}.{column}")
+                    if rel["to"] in hidden.tables:
+                        unscored[line] = [rel["to"]]
+                    else:
+                        lines.add(line)
 
 
 def paths(contract, start, goal, seen=()):
@@ -632,7 +647,7 @@ def paths(contract, start, goal, seen=()):
     return result
 
 
-def _shared_attributes(contract, written, lines, open_lines):
+def _shared_attributes(contract, written, emitted, hidden, lines, open_lines, unscored):
     members = {}
     for expose in contract["exposes"]:
         for column in expose["contract"]["schema"]:
@@ -661,8 +676,12 @@ def _shared_attributes(contract, written, lines, open_lines):
             for name in route:
                 at = relationship(contract, at, name)["to"]
                 crossed.add(at)
-            if not crossed <= written:
+            if expose_id not in written or not crossed <= emitted:
                 continue
             for column in names:
                 suffix = f".{column}" if len(names) > 1 else ""
-                lines.add((expose_id, attribute + suffix))
+                line = (expose_id, attribute + suffix)
+                if crossed & hidden.tables:
+                    unscored[line] = sorted(crossed & hidden.tables)
+                else:
+                    lines.add(line)

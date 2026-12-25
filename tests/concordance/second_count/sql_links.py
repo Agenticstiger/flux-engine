@@ -6,7 +6,7 @@
 Written from EXPR-SPEC-2 section 9, ADR 0017 section 8 and ADR 0039 section 4.
 ``link_lines`` maps a line name to (at least, at most, total) rows that hold. The two bounds
 differ only by the rows the documents leave open. Which lines there are is in
-``declared.form_lines``.
+``declared.form_lines``; an association's rows per parent are named there and not counted here.
 """
 
 from .declared import declared, form_lines, namespace_of
