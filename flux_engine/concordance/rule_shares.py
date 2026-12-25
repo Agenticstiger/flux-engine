@@ -684,25 +684,6 @@ def _flux_rules(extension: Optional[Mapping[str, Any]]) -> List[Mapping[str, Any
     return [item for item in raw if isinstance(item, Mapping)]
 
 
-def _exposes_read(model: Model, start: str, checked: Checked) -> Set[str]:
-    """The exposes *checked* reads: each read's own, and every one a path crosses on its way to it."""
-    found: Set[str] = set()
-    for read in checked.reads:
-        found.add(read.expose)
-        if read.reach not in ("link", "siblings"):
-            continue
-        current = start
-        # A read inside a window starts with the partition's relationship, which stays on the
-        # row's own expose: the siblings are its rows.
-        for step in read.path[1:] if read.reach == "siblings" else read.path:
-            link = model.exposes[current].links.get(step)
-            if link is None:
-                break
-            found.add(link.target)
-            current = link.target
-    return found
-
-
 def tables_needed(
     contract_document: Mapping[str, Any],
     expose_id: str,
@@ -799,7 +780,7 @@ def _contract_reads(
                 Exception
             ):  # noqa: BLE001 - a text this cannot read is reported as unreadable later
                 continue
-            needed |= _exposes_read(model, nfc(expose_id), checked)
+            needed |= checked.exposes
         for key in ("check", "expr", "when"):
             if isinstance(invariant.get(key), str):
                 try:
@@ -808,7 +789,7 @@ def _contract_reads(
                     Exception
                 ):  # noqa: BLE001 - a text this cannot read is reported as unreadable later
                     continue
-                needed |= _exposes_read(model, nfc(expose_id), checked)
+                needed |= checked.exposes
     return needed
 
 
@@ -824,7 +805,7 @@ def _bundle_rule_reads(
             continue
         for text in (flux_rule.value, flux_rule.when):
             if text is not None:
-                needed |= _exposes_read(model, nfc(expose_id), text)
+                needed |= text.exposes
     return needed
 
 
@@ -838,7 +819,7 @@ def _copy_reads(
             checked_copy = _checked_copy(copy_text, language, column, model, nfc(expose_id))
         except (Expr2Error, FluxError):
             continue  # a copy of columns that do not fit is reported as unreadable when scored
-        needed |= _exposes_read(model, nfc(expose_id), checked_copy)
+        needed |= checked_copy.exposes
     return needed
 
 

@@ -331,6 +331,16 @@ def test_a_path_needs_the_rows_of_every_expose_it_crosses_and_the_bundles_rules_
         "account",
         "customer",
     }
+    # A count reads no column of the invoices, and its rows are needed all the same.
+    count = {"id": "n", "language": "flux-expr/2", "check": "COUNT(CHILDREN.invoice) >= 0"}
+    assert tables_needed(contract, "account", {"rules": [count]}) == {"account", "invoice"}
+    # So are the rows a path inside an aggregate's argument crosses.
+    inside = "COUNT(CHILDREN.invoice, account.customer.cu_segment = 'smb') >= 0"
+    assert tables_needed(contract, "account", {"rules": [{**count, "check": inside}]}) == {
+        "account",
+        "invoice",
+        "customer",
+    }
 
 
 def test_a_string_sentinel_is_compared_in_nfc_with_the_cells_the_writer_wrote() -> None:

@@ -76,6 +76,26 @@ def test_reads_name_every_column_and_how_it_is_reached() -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "expose", "exposes"),
+    [
+        ("name IS NOT NULL", "accounts", {"accounts"}),
+        ("group.segment.name = 'retail'", "accounts", {"accounts", "groups", "segments"}),
+        # A count reads no column of the rows it counts.
+        ("COUNT(CHILDREN.subscriptions) > 0", "accounts", {"accounts", "subscriptions"}),
+        (
+            "COUNT(CHILDREN.subscriptions, account.group.segment.name = 'retail') > 0",
+            "accounts",
+            {"accounts", "subscriptions", "groups", "segments"},
+        ),
+    ],
+)
+def test_the_exposes_of_a_text_are_every_one_whose_rows_an_evaluation_reads(
+    text: str, expose: str, exposes: Any
+) -> None:
+    assert _check(text, expose, position="predicate").exposes == exposes
+
+
+@pytest.mark.parametrize(
     ("text", "position"),
     [
         ("unit_price + NULL", "value"),
