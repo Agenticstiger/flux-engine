@@ -859,9 +859,10 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         ),
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
-            "one tick at a time, and keeps a record any tool can verify: one leaf per tick and a "
-            "Merkle tree head over them. Nothing about the pace or where a run paused is in a "
-            "digest. No row depends on the tick size, but the head does."
+            "one tick at a time, and keeps a record: one leaf per tick and a Merkle tree head over "
+            "them. `fluxsim clone verify` checks it, and so can another tool that implements the "
+            "formats of RFC-11 in the FLUX specification. Nothing about the pace or where a run "
+            "paused is in a digest. No row depends on the tick size, but the head does."
         ),
     )
     clone_sub = clone_p.add_subparsers(dest="clone_command", title="commands", metavar="<command>")

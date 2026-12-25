@@ -12,8 +12,9 @@ pins, so it cannot be relabelled. A plugin's grade is a statement the bundle mak
 and pins, and it is the weaker pattern that counts: the run's grade is the weakest of the profile's
 and every plugin's.
 
-* **No profile pinned: P0.** Every parameter is declared by hand and the engine read no data. It
-  cannot confirm that no data shaped the numbers a person typed.
+* **No profile pinned: P0.** Every parameter is declared by hand and the engine generated the rows
+  without reading any data. It cannot confirm that no data shaped the numbers a person typed. A
+  check against records (``--committed-slice``) reads them after the rows exist, and moves no grade.
 * **A profile pinned: P3** only when the profile states an account of a release under differential
   privacy, declares that its levels, bin edges and ``sampleSize`` bands were chosen without the data
   (``publicStructure``), and **every** statistic the engine can read from it is noisy under that

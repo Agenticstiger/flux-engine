@@ -36,7 +36,19 @@ from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from math import lcm
-from typing import Any, Callable, Dict, Hashable, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    Hashable,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from flux_engine.expr2.ast import (
     DATE_ADD_FUNCTIONS,
@@ -146,6 +158,9 @@ class Checked:
     reads: Tuple[Read, ...]
     canonical: str
     function: Fn = field(repr=False, compare=False)
+    #: Every expose whose rows an evaluation reads: the text's own, each one a relationship leads to on a
+    #: path, and each children collection, also where no column of it is read, as in ``COUNT(CHILDREN.x)``.
+    exposes: FrozenSet[str] = frozenset()
 
     def evaluate(self, row: RowView, session: Optional[Session] = None) -> Any:
         """The text's value on *row*: ``True``/``False`` for a predicate, else a value or ``None``."""
@@ -223,6 +238,7 @@ def check(
         reads=tuple(sorted(checker.reads)),
         canonical=canonical,
         function=typed.fn,
+        exposes=frozenset({scope.name, *checker.exposes}),
     )
 
 
@@ -308,6 +324,7 @@ class _Checker:
         self.parsed = parsed
         self.model = model
         self.reads: Set[Read] = set()
+        self.exposes: Set[str] = set()
 
     # --------------------------------------------------------- dispatch
 
@@ -448,6 +465,7 @@ class _Checker:
                 "column is named (RFC-data-rules.md §2.2)",
                 position=position,
             )
+        self.exposes.add(target.name)
         return target
 
     # ------------------------------------------------------- arithmetic
@@ -839,6 +857,7 @@ class _Checker:
                 f"{node.name} is nested over the same collection, {child.name}.{chosen.name}",
                 position=node.position,
             )
+        self.exposes.add(child.name)
         inner = _Ctx(
             child,
             reach="children",

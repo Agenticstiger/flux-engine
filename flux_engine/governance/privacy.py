@@ -16,9 +16,9 @@ that one grade. A grade for each column is a later refinement.
 
 * ``pii``, ``phi``, ``restricted``, ``pseudonymized`` and ``tokenized`` require ``P3`` or stronger:
   a profile that states a release under differential privacy and holds only noisy statistics, or a
-  model from a plugin (``P4``). ``P0``, a run that pins no profile and so reads no data, meets it
-  too: nothing in the engine read any data, though it cannot confirm that none shaped the numbers a
-  person typed. ``P5``, a learned model with no privacy account, is below every floor.
+  model from a plugin (``P4``). ``P0``, a run that pins no profile and so generates its rows
+  without reading any data, meets it too, though the engine cannot confirm that no data shaped the
+  numbers a person typed. ``P5``, a learned model with no privacy account, is below every floor.
 * ``confidential`` and ``internal`` require ``P1`` or stronger, which every graded run meets.
 * Every other label, ``none``, ``cleartext``, ``treated``, ``anonymized`` and ``encrypted``,
   allows any pattern, and so does a column with no label.
@@ -29,10 +29,11 @@ built-in floor of its label is refused (``FLX-3105``, the namespace's own refusa
 lowered the floor could clear a refusal the engine means to make, and the declaration is read
 by the same people who would be refused.
 
-**Which gate.** Governance refuses a run in this engine today at ``plan``, before any row is drawn
-and before the plan is written: sovereignty (``FLX-4001``, the zone a run executes in) and the
-skill bindings against ``agentPolicy`` are both checked there. This is the same gate, one more
-check beside them, and it raises ``FLX-4005``. A plan that pins a profile records its grade, and
+**Which gate.** Governance refuses a run in this engine at ``plan``, before the plan is written:
+sovereignty (``FLX-4001``, the zone a run executes in) and the skill bindings against
+``agentPolicy`` are checked there. The floor is one more check beside them, and it raises
+``FLX-4005``. It reads the grade off the run's generated result, so it comes after the rows are drawn
+in memory and before anything is written. A plan that pins a profile records its grade, and
 ``apply`` and ``ship`` enforce the minimum again, so a plan from an engine that did not check, an
 ``apply --run-id`` and a ``replay`` meet it too.
 """
@@ -63,8 +64,8 @@ FLX_4005 = register(
     "the run's grade is below the minimum a column's sensitivity sets",
     "A column the contract labels with a sensitivity (exposes[].contract.schema[].sensitivity) "
     "needs a run graded at least as strong as the label sets: pii, phi, restricted, pseudonymized "
-    "and tokenized need P3 or stronger (P0, a run that pins no profile and reads no data, meets it "
-    "too), confidential and internal need P1 or stronger, and every other label allows any "
+    "and tokenized need P3 or stronger (P0, a run that pins no profile and "
+    "generates its rows without reading data, meets it too), confidential and internal need P1 or stronger, and every other label allows any "
     "pattern. A Simulation may raise a floor under "
     "extensions['com.agentics.flux/1'].privacy.minimumGrade and never lower one. The run's grade is "
     "read from the profile it pins and from nothing the bundle says about itself (ADR 0020): P3 only "

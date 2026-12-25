@@ -239,8 +239,8 @@ def test_the_section_states_the_p3_guarantee_as_the_profiles_and_in_nists_terms(
 def test_the_section_for_p0_does_not_call_it_a_guarantee() -> None:
     text = render_privacy_section(RunGrade(grade_profile(None, pinned=False)))
     assert (
-        "Declared hand-written: no profile was pinned, so the engine read no data; it cannot confirm"
-        in text
+        "Declared hand-written: no profile was pinned, so the engine generated the rows without "
+        "reading any data; it cannot confirm" in text
     )
     assert "formal guarantee" not in text.replace("no formal guarantee", "")
 

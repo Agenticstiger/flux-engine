@@ -1749,7 +1749,7 @@ def _scorecard_not_proven(scorecard: "Scorecard") -> str:
     if scorecard.declared:
         return (
             "The scorecard compares this run with what its bundle declares, property by "
-            "property, and with nothing else: no data was read. A property whose statistic no "
+            "property, and with nothing else: it reads no data. A property whose statistic no "
             "declaration fixes is censored: it was not scored. A score says how close the run "
             "is to the assumptions declared, not that they describe any source. The shape "
             "flags were not checked."

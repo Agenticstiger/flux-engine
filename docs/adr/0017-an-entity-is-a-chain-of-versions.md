@@ -1443,3 +1443,24 @@ the bundle `init` wrote, or `init` left out a part of the contract. The generato
   (`FLX-6106`) names the rule, and `init` says what the contract can name instead, for a `derive` as for a `check`.
 - **What moves.** Bundles that plan refused, and a new bundle of a contract whose end marker's column is in a pair: its
   history now ends on the marker. Every other bundle keeps its bytes, and no recorded plan moves.
+
+## Amendment of 2026-12-24: a parent's condition reads what its versions hold alike
+
+Section 2 gives a history's `parent` the `parentWhen` and `minChildren` of a `counts` entry. When the parent is a history
+too and the relationship names the parent's entity, one parent has several rows, one for each version. The layout read
+the condition on each of them, and one that met it was enough, so a parent could hold entities although its latest
+version did not meet the condition. `verify` had no line for either key, on any parent.
+
+- **The refusal.** A new plan refuses (`FLX-3403`) a `parentWhen` that reads a column in which the versions of one parent
+  can differ, unless the relationship references the key of one version. It is the test `parent.lifetime` already has.
+  An entity has no date of its own that would pick a version of its parent, so no `asOf` entry helps, and "the latest
+  version" would be a rule that no bundle asks for and that would move the rows of every such bundle.
+- **The lines.** `fluxsim verify` adds `history:min_children`, the eligible parents with at least `minChildren` entities,
+  and `history:parent_when`, the other parents with none. Both are enforced. They count by the key the relationship
+  references: all versions of a parent together under the entity's key, each version under the key of one version. Where
+  the parent table is hidden the two lines are left out, with a note, and every other rule is scored.
+- **Recorded plans.** They are related without this refusal, as they are without the others of section 8, and keep their
+  rows and digests. `verify` counts a parent of such a run as eligible when any one of its versions meets the condition,
+  as the run was laid out, and the two lines say so.
+- **Not covered.** An expected-count hook of a generator plugin is given the row of each version. The engine cannot know
+  which of its columns the hook reads, so it refuses nothing there.

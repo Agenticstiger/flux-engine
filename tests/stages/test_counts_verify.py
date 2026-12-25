@@ -19,6 +19,7 @@ The bundle is the one ``test_counts_aggregates`` builds: an ``invoice`` that sum
 from __future__ import annotations
 
 import json
+import shutil
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -28,6 +29,7 @@ import pytest
 from flux_engine.stages.apply import apply
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.verify import verify as run_verify
+from tests.bundles import edit_flux
 
 from .test_counts_aggregates import INVOICES, bundle_with
 from .test_counts_run import FIXTURE
@@ -149,6 +151,53 @@ def test_a_changed_count_and_a_summary_made_null_each_fail_their_own_rule(
     assert set(broken) <= {"invoice_line_count", "invoice_discount_total", "invoice_max_qty"}
     assert broken["invoice_line_count"].holds.violating == 1
     assert len(checks.failures()) == len(broken) >= 2
+
+
+def test_a_count_is_checked_where_no_rule_reads_a_column_of_the_rows_it_counts(
+    tmp_path: Path,
+) -> None:
+    """The count is the invoice's one summary, so nothing else loads the lines."""
+    bundle = bundle_with(
+        tmp_path,
+        totals="        - { name: line_count, type: INT, required: true }\n",
+        summaries=(
+            "      invariants:\n"
+            "        - id: invoice_line_count\n"
+            "          derive: line_count\n"
+            "          aggregate: { function: count, from: invoice_line, via: invoice }\n"
+        ),
+    )
+    state = tmp_path / ".flux"
+    layout = _applied(bundle, state)
+    result = _verify(bundle, layout, state)
+    assert result.success, result.stderr
+    entry = _rules(result, "invoice")["invoice_line_count"]
+    assert (entry["satisfied"], entry["total"], entry["met"]) == (INVOICES, INVOICES, True)
+
+    def edit(names: List[str], rows: List[List[Any]]) -> None:
+        rows[3][names.index("line_count")] += 1
+
+    checks, _, _ = _tampered_checks(bundle, layout, edit)
+    broken = {found.rule_id: found.holds.violating for found in checks.rules if found.met is False}
+    assert broken == {"invoice_line_count": 1}
+
+
+def test_a_check_that_only_counts_the_children_is_scored_on_their_rows(tmp_path: Path) -> None:
+    """Every open account has an invoice, and no other rule of the account reads one."""
+    bundle, state = tmp_path / "bundle", tmp_path / ".flux"
+    shutil.copytree(FIXTURE.parent / "counts-invoices", bundle)
+
+    def limit(flux: Dict[str, Any]) -> None:
+        check = "status = 'closed' OR COUNT(CHILDREN.invoice) > 0"
+        rule = {"id": "open_has_one", "language": "flux-expr/2", "check": check}
+        flux["emits"]["account"]["rules"] = [{**rule, "mustBe": 0, "unit": "rows"}]
+
+    edit_flux(bundle, limit)
+    layout = _applied(bundle, state)
+    result = _verify(bundle, layout, state)
+    assert result.success, result.stderr
+    entry = _rules(result, "account")["open_has_one"]
+    assert (entry["satisfied"], entry["total"]) == (300, 300)
 
 
 def test_a_run_whose_invoice_rows_were_edited_is_refused_by_the_digest_before_the_rules(

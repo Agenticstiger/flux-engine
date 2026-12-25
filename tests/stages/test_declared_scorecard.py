@@ -298,6 +298,19 @@ def test_verify_leaves_the_scorecard_that_ship_packs(gym: Gym, tmp_path: Path) -
     assert _packed(Path(shipped.artifacts["archive"]), SCORECARD_FILE) == written
 
 
+def test_the_report_of_a_run_checked_against_records_does_not_say_that_none_were_read(
+    gym: Gym, tmp_path: Path
+) -> None:
+    uri = _committed_slice(gym, tmp_path / "slice.ndjson")
+    shipped = gym.ship(tmp_path / "out", committed_slice={EXPOSE: uri})
+    assert shipped.success, shipped.stderr
+    text = " ".join((gym.run_dir / "EVIDENCE.md").read_text("utf-8").split())
+    assert "Run grade: **P0 (assumed)**" in text
+    assert "generated the rows without reading any data" in text
+    assert "`--committed-slice`" in text.split("## Privacy Grade")[1].split("## ")[0]
+    assert "read no data;" not in text and "no data was read" not in text
+
+
 def test_a_declared_fidelity_block_with_no_committed_slice_still_withholds_the_ship(
     gym: Gym, tmp_path: Path
 ) -> None:

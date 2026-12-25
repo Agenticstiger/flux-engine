@@ -84,7 +84,7 @@ reproducible: not checked | validity: not asserted
   rules vehicle_change: event:matches_transition 60 of 60 (100.00%)
   rules vehicle_current: snapshot:equals_last_version 60 of 60 (100.00%)
   rules vehicle_month: period:within_validity {periods} of {periods} (100.00%); period:matches_valid_version {periods} of {periods} (100.00%)
-  rules vehicle_version: history:no_gaps_no_overlap 60 of 60 (100.00%); history:one_current 60 of 60 (100.00%)
+  rules vehicle_version: history:no_gaps_no_overlap 60 of 60 (100.00%); history:one_current 60 of 60 (100.00%); history:min_children 50 of 50 (100.00%)
   integrity vehicle_version.depot -> depot: found 200 of 200 (100.00%); unique 50 of 50 (100.00%); non-null 200 of 200 (100.00%)
   integrity service_visit.vehicle -> vehicle_version: found 600 of 600 (100.00%); non-null 600 of 600 (100.00%)
   integrity vehicle_change.vehicle -> vehicle_version: found 200 of 200 (100.00%); non-null 200 of 200 (100.00%)

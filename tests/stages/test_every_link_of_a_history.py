@@ -14,7 +14,8 @@ Each history first gains the two shapes the bundles do not have: a foreign key t
 which it carries (``badge``), and a child that dates its link and has no rule (``sighting``).
 
 Left out is a link whose key a projection sets (ADR 0027): its row stores the version's key and not
-the one the relationship picked, and the plan takes no rule of the table itself over it.
+the one the relationship picked, and the plan takes no rule of the table itself over it. Left out too is
+a recorded bundle that a new plan refuses.
 """
 
 from __future__ import annotations
@@ -42,11 +43,17 @@ BADGES = 7
 WIDE = {"range": {"min": "2021-01-01", "max": "2027-12-31"}}
 
 
+#: Held for the plan recorded from it: a new one refuses its parentWhen (test_history_parent_condition.py).
+REFUSED = "parent-when-run-0.21.0"
+
+
 def _histories() -> List[Path]:
     """The bundles that declare a history: every one the tests hold, and those the package ships."""
     found = []
     for base in (ROOT / "tests" / "fixtures", ROOT / "flux_engine"):
         for path in sorted(base.rglob("simulation.flux.yml")):
+            if REFUSED in path.parts:
+                continue
             document = yaml.safe_load(path.read_text("utf-8"))
             if document.get("extensions", {}).get(NAMESPACE, {}).get("history"):
                 found.append(path.parent)

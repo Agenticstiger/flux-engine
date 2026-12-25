@@ -287,3 +287,40 @@ def test_a_copied_column_that_declares_a_null_fraction_is_refused_by_every_stage
     # The same bundle without the declaration is accepted, as it was.
     clean = _bundle(tmp_path, name="clean")
     assert plan(clean, state_dir=tmp_path / ".flux-clean").success
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("band", "exit_code", "met"),
+    [
+        ("mustBe: 0, unit: rows", 1, False),
+        ("mustBeLessThan: 700, unit: rows", 0, True),
+        ("mustBeLessThan: 1, unit: percent", 1, False),
+        ("mustBeLessThan: 100, unit: percent", 0, True),
+        ("", 0, None),
+    ],
+)
+def test_verify_holds_a_check_that_generates_nothing_to_the_limit_it_states(
+    tmp_path: Path, band: str, exit_code: int, met: object
+) -> None:
+    from flux_engine.stages.verify import verify
+
+    from ._fleet import run_bundle
+
+    target = _bundle(tmp_path, rows=700)
+    simulation = target / _SIMULATION
+    head, key, rest = simulation.read_text("utf-8").rpartition("      invoice:\n")
+    limit = f", {band}" if band else ""
+    rule = (
+        "        rules:\n          - { id: low, language: flux-expr/2, "
+        f"check: 'account.customer.cu_age <= 30'{limit} }}\n"
+    )
+    simulation.write_text(head + key + rule + rest, "utf-8")
+    layout = run_bundle(target, tmp_path / "state")
+    result = verify(target, run_id=layout.run_id, state_dir=tmp_path / "state")
+    (line,) = [
+        each for each in result.artifacts["rules"]["emits"]["invoice"] if each["rule"] == "low"
+    ]
+    assert 0 < line["satisfied"] < line["total"]
+    assert (result.exit_code, line["met"], line["enforced"]) == (exit_code, met, False)
+    assert ("rule invoice.low" in result.stdout + result.stderr) is (exit_code == 1)

@@ -482,8 +482,10 @@ _PATTERNS_NOTE = (
 )
 
 _P0 = (
-    "Declared hand-written: no profile was pinned, so the engine read no data; it cannot confirm "
-    "that no data shaped the numbers a person typed. No privacy guarantee is stated."
+    "Declared hand-written: no profile was pinned, so the engine generated the rows without reading "
+    "any data; it cannot confirm that no data shaped the numbers a person typed. A check against "
+    "records or their counts, where one was asked for (`--committed-slice`, `--boundary-state`), "
+    "read them and changed no row. No privacy guarantee is stated."
 )
 _P1 = (
     "No formal guarantee. The profile this run pins is not a wholly noisy release, for the reasons "

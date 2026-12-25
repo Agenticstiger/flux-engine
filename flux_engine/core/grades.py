@@ -10,7 +10,8 @@ report (:mod:`flux_engine.evidence.grades`) states a run's grade, and the govern
 with a floor. It holds the five names, their order and two small functions, and reads nothing.
 
 * ``P0`` **assumed**: no profile was pinned. Every parameter is declared by hand, and the engine
-  read no data. It cannot confirm that no data shaped the numbers a person typed.
+  generated the rows without reading any data. It cannot confirm that no data shaped the numbers a
+  person typed.
 * ``P1`` **checked**: a profile of aggregates under the profiler's output checks, with no formal
   guarantee.
 * ``P3`` **differentially private marginals**: a profile that states one release under a stated

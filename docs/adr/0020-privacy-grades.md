@@ -117,12 +117,13 @@ criteria say what a risk assessment tests. None says what stands behind a number
 
 7. **Sensitivity sets a minimum grade.** A column's FLUID `sensitivity` sets the minimum grade a
    run needs to emit it: `pii`, `phi`, `restricted`, `pseudonymized` and `tokenized` require `P3` or
-   stronger, and `P0` meets it too, since no data was read; `confidential` and `internal` require `P1`
-   or stronger; every other label, and a column with no label, allows any pattern. Each labelled
+   stronger, and `P0` meets it too, since the rows were generated without reading any data;
+   `confidential` and `internal` require `P1` or stronger; every other label, and a column with no label, allows any pattern. Each labelled
    column's minimum is compared with the run's one grade. P0 is not a formal guarantee: it is the
-   engine's statement that it read no data, and the table says so.
-8. **Which gate.** Governance refuses a run in this engine today at `plan`, before a row is drawn and
-   before anything is written: the sovereignty gate refuses a zone outside `allowedZones`
+   engine's statement that it read no data to generate the rows, and the table says so. A check against
+   records (`--committed-slice`) reads them, changes no row and moves no grade.
+8. **Which gate.** Governance refuses a run in this engine today at `plan`, before anything is written:
+   the sovereignty gate refuses a zone outside `allowedZones`
    (`FLX-4001`), and the skill bindings are checked against `agentPolicy` beside it. The minimum grade
    is one more check of that gate, in `flux_engine.governance.privacy`, called from `plan` after the
    parameter register is read against the pinned profile, and it refuses with a new code,
@@ -168,7 +169,7 @@ criteria say what a risk assessment tests. None says what stands behind a number
   profile as assumptions graded the run P0 and cleared a floor it should not have. The grade is
   read from the one input a bundle cannot rewrite, the profile its Simulation pins by digest.
 - **Refuse at `ship` only.** Rejected: a refusal after the run is drawn spends the work and leaves a
-  run directory that was never allowed. `plan` refuses before any row is drawn, and `apply` and
+  run directory that was never allowed. `plan` refuses before anything is written, and `apply` and
   `ship` repeat it.
 - **Let a bundle lower a floor.** Rejected: the declaration is read by the people a refusal would
   stop.

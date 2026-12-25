@@ -296,9 +296,23 @@ def test_a_bundle_rule_that_generates_is_held_to_its_band() -> None:
         assert found(rule).met is False
         assert found({**rule, **band}).met is True
         assert found({**rule, **band, "mustBeLessOrEqualTo": 49}).met is False
-    # A check that names no column promises nothing, whatever its band says.
-    for rule in (check, {**check, **band}):
-        assert not found(rule).enforced and found(rule).met is None
+
+
+def test_a_bundle_check_that_generates_nothing_is_held_to_the_band_it_states() -> None:
+    check = {"id": "mine", "language": "flux-expr/3", "check": "a >= EXTRACT(DAY FROM d)"}
+    rows = [_row(1, 2, d="2026-03-01"), _row(0, 5, d="2025-03-01")]
+
+    def found(**band: Any) -> Any:
+        return _shares([], rows, extension={"rules": [{**check, **band}]})["mine"]
+
+    assert found().holds == Holds(1, 2)
+    assert found().met is None and "band" not in found().to_document()
+    assert found(mustBe=0).met is False
+    assert found(mustBeLessOrEqualTo=1, unit="rows").met is True
+    assert found(mustBeLessOrEqualTo=50, unit="percent").met is True
+    assert found(mustBeLessOrEqualTo=49, unit="percent").met is False
+    # The limit is stated, and still no draw keeps to it.
+    assert not found(mustBe=0).enforced
 
 
 def test_the_rows_a_rule_reads_are_the_exposes_its_text_names() -> None:
@@ -329,6 +343,16 @@ def test_a_path_needs_the_rows_of_every_expose_it_crosses_and_the_bundles_rules_
     assert tables_needed(contract, "invoice", {"rules": [SEGMENT]}) == {
         "invoice",
         "account",
+        "customer",
+    }
+    # A count reads no column of the invoices, and its rows are needed all the same.
+    count = {"id": "n", "language": "flux-expr/2", "check": "COUNT(CHILDREN.invoice) >= 0"}
+    assert tables_needed(contract, "account", {"rules": [count]}) == {"account", "invoice"}
+    # So are the rows a path inside an aggregate's argument crosses.
+    inside = "COUNT(CHILDREN.invoice, account.customer.cu_segment = 'smb') >= 0"
+    assert tables_needed(contract, "account", {"rules": [{**count, "check": inside}]}) == {
+        "account",
+        "invoice",
         "customer",
     }
 

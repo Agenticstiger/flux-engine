@@ -60,7 +60,12 @@ ALL_EXPOSES = (*EXPOSES, "subscription_change", "subscription_month")
 SHORTEST_LENGTH = 200
 AMOUNTS = {"basic": "19.00", "pro": "49.00", "team": "99.00"}
 LINES = {
-    SUBSCRIPTIONS: {"history:no_gaps_no_overlap", "history:one_current", "history:ended_is_last"},
+    SUBSCRIPTIONS: {
+        "history:no_gaps_no_overlap",
+        "history:one_current",
+        "history:ended_is_last",
+        "history:min_children",
+    },
     DEVICES: {"history:no_gaps_no_overlap", "history:one_current", "history:ended_is_last"},
     SNAPSHOT: {"snapshot:equals_last_version"},
 }
@@ -173,7 +178,9 @@ def _check_lines(verified: Dict[str, Any], *, entities: Dict[str, int], invoices
         for rule in rules:
             entry = found[expose_id][rule]
             assert entry["met"] is True and entry["enforced"] is True, (expose_id, rule)
-            assert entry["satisfied"] == entry["total"] == entities[expose_id], (expose_id, rule)
+            # One line counts the parents, the others the entities.
+            counted = "customer" if rule == "history:min_children" else expose_id
+            assert entry["satisfied"] == entry["total"] == entities[counted], (expose_id, rule)
     reader = found[INVOICES]["asOf:subscription.invoice_date"]
     assert reader["enforced"] is False and reader["satisfied"] == reader["total"] == invoices
     rule = found[INVOICES]["amount_of_plan"]
@@ -201,7 +208,9 @@ def test_every_history_and_snapshot_line_passes(whole: Run) -> None:
     sizes = {name: len(_rows(whole.layout, name)) for name in EXPOSES}
     assert sizes == {"customer": 50, SUBSCRIPTIONS: 144, DEVICES: 90, INVOICES: 600, SNAPSHOT: 60}
     _check_lines(
-        _verify(whole), entities={SUBSCRIPTIONS: 60, DEVICES: 30, SNAPSHOT: 60}, invoices=600
+        _verify(whole),
+        entities={"customer": 50, SUBSCRIPTIONS: 60, DEVICES: 30, SNAPSHOT: 60},
+        invoices=600,
     )
 
 
@@ -316,7 +325,9 @@ def test_two_windows_with_one_until_give_the_same_bytes_and_digests_and_two_plan
     assert _digests(wide.layout)["planDigest"] != _digests(whole.layout)["planDigest"]
     assert wide.layout.run_id != whole.layout.run_id
     _check_lines(
-        _verify(wide), entities={SUBSCRIPTIONS: 60, DEVICES: 30, SNAPSHOT: 60}, invoices=600
+        _verify(wide),
+        entities={"customer": 50, SUBSCRIPTIONS: 60, DEVICES: 30, SNAPSHOT: 60},
+        invoices=600,
     )
 
 
@@ -336,7 +347,9 @@ def test_one_job_and_four_jobs_make_the_same_run(tmp_path: Path, whole: Run) -> 
     four = _run(tmp_path, _bundle(tmp_path, "four"), "four-state", jobs=4)
     _assert_same_run(whole, four)
     _check_lines(
-        _verify(four), entities={SUBSCRIPTIONS: 60, DEVICES: 30, SNAPSHOT: 60}, invoices=600
+        _verify(four),
+        entities={"customer": 50, SUBSCRIPTIONS: 60, DEVICES: 30, SNAPSHOT: 60},
+        invoices=600,
     )
 
 
@@ -375,7 +388,9 @@ def test_a_half_scale_run_keeps_every_guarantee(tmp_path: Path) -> None:
     sizes = {name: len(_rows(run.layout, name)) for name in EXPOSES}
     assert sizes == {"customer": 25, SUBSCRIPTIONS: 72, DEVICES: 45, INVOICES: 300, SNAPSHOT: 30}
     _check_lines(
-        _verify(run), entities={SUBSCRIPTIONS: 30, DEVICES: 15, SNAPSHOT: 30}, invoices=300
+        _verify(run),
+        entities={"customer": 25, SUBSCRIPTIONS: 30, DEVICES: 15, SNAPSHOT: 30},
+        invoices=300,
     )
 
 

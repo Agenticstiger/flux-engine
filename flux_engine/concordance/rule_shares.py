@@ -34,13 +34,15 @@ over the parents of the relationship and both enforced: ``counts:<relationship>.
 covers the eligible parents (those ``parentWhen`` makes TRUE, or every parent when there is no
 condition) and holds for those with at least ``minChildren`` children, and
 ``counts:<relationship>.parentWhen`` covers the parents outside the condition and holds for those
-with no child.
+with no child. The ``parent`` of a history has the same two, ``history:min_children`` and
+``history:parent_when``, over its entities.
 
 A rule that has a ``band`` (``mustBe``, ``mustBeLessThan`` and the rest, with ``unit`` of ``rows``
 or ``percent``) states how many violating rows it allows; :func:`within_band` reads the share
-against it. A rule with no band that the engine enforces holds on every row. A rule it does not
-enforce (a ``check`` of either side that no ``generates`` names a column for) is reported
-and never fails a run on its own: it is a fact about the data, not a promise of the generator.
+against it, whichever side states it and whether or not the rule generates. A rule with no band
+that the engine enforces holds on every row. One it does not enforce (a ``check`` of either side
+that no ``generates`` names a column for) is reported and never fails a run on its own: it is a
+fact about the data, not a promise of the generator.
 
 Nothing here quotes a row or a value: the result is counts.
 """
@@ -69,6 +71,8 @@ from typing import (
 )
 
 from flux_engine.concordance.history_checks import (
+    MIN_CHILDREN,
+    PARENT_WHEN,
     WITHIN_PARENT,
     AsOfRows,
     crosses_as_of,
@@ -173,6 +177,8 @@ class RuleShare:
     #: same column takes some of them; ``None`` elsewhere. A profile measures each rule alone, so this
     #: is the count its share is compared with, and never what decides whether the rule is met.
     alone: Optional[Holds] = None
+    #: How the line counted, where its numbers alone would mislead, or ``None``.
+    note: Optional[str] = None
 
     @property
     def name(self) -> str:
@@ -218,6 +224,8 @@ class RuleShare:
             document["allowed"] = render_exact(
                 self.allowed if self.allowed is not None else Fraction(0)
             )
+        if self.note is not None:
+            document["note"] = self.note
         return document
 
 
@@ -684,25 +692,6 @@ def _flux_rules(extension: Optional[Mapping[str, Any]]) -> List[Mapping[str, Any
     return [item for item in raw if isinstance(item, Mapping)]
 
 
-def _exposes_read(model: Model, start: str, checked: Checked) -> Set[str]:
-    """The exposes *checked* reads: each read's own, and every one a path crosses on its way to it."""
-    found: Set[str] = set()
-    for read in checked.reads:
-        found.add(read.expose)
-        if read.reach not in ("link", "siblings"):
-            continue
-        current = start
-        # A read inside a window starts with the partition's relationship, which stays on the
-        # row's own expose: the siblings are its rows.
-        for step in read.path[1:] if read.reach == "siblings" else read.path:
-            link = model.exposes[current].links.get(step)
-            if link is None:
-                break
-            found.add(link.target)
-            current = link.target
-    return found
-
-
 def tables_needed(
     contract_document: Mapping[str, Any],
     expose_id: str,
@@ -772,6 +761,30 @@ def _parent_lifetime_reads(
     return found
 
 
+def _counts_its_parents(entry: HistoryEntry) -> bool:
+    """Whether the history has a line about how many entities its parents hold."""
+    parent = entry.parent
+    return parent is not None and (bool(parent.min_children) or parent.parent_when is not None)
+
+
+def counted_history_parents(
+    contract_document: Mapping[str, Any], expose_id: str, extension: Optional[Mapping[str, Any]]
+) -> Set[str]:
+    """The parents whose rows ``history:min_children`` and ``history:parent_when`` count.
+
+    They are not among :func:`tables_needed`: where the run holds no rows of one, those two lines
+    alone are left out and every other rule of the expose is scored.
+    """
+    held = [
+        entry for entry in history_entries_of(extension, expose_id) if _counts_its_parents(entry)
+    ]
+    if not held or nfc(expose_id) not in declared_exposes(contract_document):
+        return set()
+    links = model_from_contract(contract_document).exposes[nfc(expose_id)].links
+    names = [entry.parent.relationship for entry in held if entry.parent is not None]
+    return {links[name].target for name in names if name in links}
+
+
 def _generated_aggregate(invariant: Mapping[str, Any], counted: FrozenSet[Tuple[str, str]]) -> bool:
     """Whether *invariant* is a ``derive`` with ``aggregate`` over a relationship on the counted layout."""
     aggregate = invariant.get("aggregate")
@@ -799,7 +812,7 @@ def _contract_reads(
                 Exception
             ):  # noqa: BLE001 - a text this cannot read is reported as unreadable later
                 continue
-            needed |= _exposes_read(model, nfc(expose_id), checked)
+            needed |= checked.exposes
         for key in ("check", "expr", "when"):
             if isinstance(invariant.get(key), str):
                 try:
@@ -808,7 +821,7 @@ def _contract_reads(
                     Exception
                 ):  # noqa: BLE001 - a text this cannot read is reported as unreadable later
                     continue
-                needed |= _exposes_read(model, nfc(expose_id), checked)
+                needed |= checked.exposes
     return needed
 
 
@@ -824,7 +837,7 @@ def _bundle_rule_reads(
             continue
         for text in (flux_rule.value, flux_rule.when):
             if text is not None:
-                needed |= _exposes_read(model, nfc(expose_id), text)
+                needed |= text.exposes
     return needed
 
 
@@ -838,7 +851,7 @@ def _copy_reads(
             checked_copy = _checked_copy(copy_text, language, column, model, nfc(expose_id))
         except (Expr2Error, FluxError):
             continue  # a copy of columns that do not fit is reported as unreadable when scored
-        needed |= _exposes_read(model, nfc(expose_id), checked_copy)
+        needed |= checked_copy.exposes
     return needed
 
 
@@ -984,6 +997,7 @@ class _Scoring:
         enforced: bool,
         band: Any = None,
         alone: Optional[Holds] = None,
+        note: Optional[str] = None,
     ) -> None:
         """Record one rule's share; a rule is enforced only when the run generated under it."""
         self.found.append(
@@ -996,6 +1010,7 @@ class _Scoring:
                 enforced=enforced and self.source.generated,
                 band=band,
                 alone=alone,
+                note=note,
             )
         )
 
@@ -1092,19 +1107,12 @@ def _score_bundle_rules(scoring: _Scoring) -> None:
         flux_rule = check_flux_side_rule(flux_entry, model, target)
         band = _declared_band(flux_entry, f"rule {flux_rule.id!r}")
         if flux_rule.derive is None:
-            generated = "generates" in flux_entry
             if scoring.leaves(flux_rule.id, (flux_rule.value, flux_rule.when)):
                 continue
             holds = _check_share(flux_rule.value, flux_rule.when, rows, target)
-            # A check that generates nothing is reported and promises nothing, its band included.
-            scoring.add(
-                flux_rule.id,
-                FORM_CHECK,
-                ORIGIN_BUNDLE,
-                holds,
-                generated,
-                band if generated else None,
-            )
+            # The run answers for a stated limit, whether or not the check generates a column.
+            generated = "generates" in flux_entry
+            scoring.add(flux_rule.id, FORM_CHECK, ORIGIN_BUNDLE, holds, generated, band)
         else:
             column = nfc(flux_rule.derive)
             value, when = flux_rule.value, flux_rule.when
@@ -1283,7 +1291,58 @@ def _score_history(scoring: _Scoring) -> None:
     for entry in history_entries_of(scoring.source.extension, scoring.target):
         for rule_id, holds in history_shares(entry, scoring.rows.tables[scoring.target], versions):
             scoring.add(rule_id, FORM_CHECK, ORIGIN_BUNDLE, holds, True)
+        _score_history_parent(scoring, entry, versions)
         _score_within_parent(scoring, entry, versions)
+
+
+#: Said on the lines of a run whose parents' versions disagree on ``parentWhen``. Plan refuses such a
+#: bundle now, and a plan recorded before it did gave entities to a parent with one version that meets it.
+ANY_VERSION_COUNTS = "a parent counts as eligible when any one of its versions meets parentWhen"
+
+
+def _score_history_parent(scoring: _Scoring, entry: HistoryEntry, versions: Any) -> None:
+    """``history:min_children`` and ``history:parent_when``: how the parents hold the history's entities.
+
+    They are read as the two lines of a ``counts`` entry are, over entities instead of rows: the
+    eligible parents with at least ``minChildren`` entities, and the other parents with none. Of a
+    parent that is itself a history, the versions that share the key the relationship references
+    count as one parent, so a relationship by the key of one version counts each version.
+    """
+    parent = entry.parent
+    if parent is None or not _counts_its_parents(entry):
+        return
+    link = scoring.model.exposes[scoring.target].links.get(parent.relationship)
+    if link is None or not scoring.rows.tables[link.target]:
+        return  # the run holds no rows of the parent (counted_history_parents), and verify says so
+    condition = None
+    if parent.parent_when is not None:
+        condition = _predicate(parent.parent_when, scoring.model, link.target)
+        asked = [MIN_CHILDREN] if parent.min_children else []
+        # Both lines rest on the condition, so a hidden column in it leaves out each that is asked for.
+        if any([scoring.leaves(line, (condition,)) for line in (*asked, PARENT_WHEN)]):
+            return
+    # The entities are found through the link, as a rule finds a row's children: a key with a NULL in it
+    # reaches no parent.
+    keyed = scoring.model.exposes[link.target].columns
+    met: Dict[Tuple[Any, ...], Set[bool]] = {}
+    held: Dict[Tuple[Any, ...], int] = {}
+    for view in scoring.rows.rows(link.target):
+        point = tuple(key_value(keyed[name], view.get(name)) for name in link.to_columns)
+        met.setdefault(point, set()).add(_covers(condition, view))
+        if point not in held:
+            children = view.children(scoring.target, parent.relationship)
+            held[point] = len(
+                {tuple(row.get(name) for name in versions.entity) for row in children}
+            )
+    note = ANY_VERSION_COUNTS if any(len(found) > 1 for found in met.values()) else None
+    if parent.min_children:
+        eligible = [held[point] for point, found in met.items() if True in found]
+        holds = Holds(sum(1 for n in eligible if n >= parent.min_children), len(eligible))
+        scoring.add(MIN_CHILDREN, FORM_CHECK, ORIGIN_BUNDLE, holds, True, note=note)
+    if condition is not None:
+        outside = [held[point] for point, found in met.items() if True not in found]
+        holds = Holds(sum(1 for n in outside if n == 0), len(outside))
+        scoring.add(PARENT_WHEN, FORM_CHECK, ORIGIN_BUNDLE, holds, True, note=note)
 
 
 def _score_within_parent(scoring: _Scoring, entry: HistoryEntry, versions: Any) -> None:

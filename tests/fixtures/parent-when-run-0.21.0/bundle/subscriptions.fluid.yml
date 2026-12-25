@@ -1,0 +1,124 @@
+fluidVersion: 0.7.7
+kind: DataProduct
+id: billing.subscriptions
+name: Subscriptions
+metadata:
+  owner:
+    team: subscriptions
+exposes:
+- exposeId: customer
+  kind: table
+  binding:
+    platform: aws
+    format: glue_table
+    location:
+      database: billing
+      table: customer
+      region: eu-west-1
+  contract:
+    schema:
+    - name: customer_sk
+      type: INT
+      required: true
+    - name: customer_id
+      type: INT
+      required: true
+    - name: valid_from
+      type: DATE
+      required: true
+    - name: valid_to
+      type: DATE
+      required: false
+    - name: region
+      type: STRING
+      required: true
+  semantics:
+    entities:
+    - name: customer_version
+      type: primary
+      expr: customer_sk
+    - name: customer
+      type: natural
+      expr: customer_id
+    dimensions:
+    - name: valid_from
+      type: time
+      typeParams:
+        validityParams:
+          isStart: true
+    - name: valid_to
+      type: time
+      typeParams:
+        validityParams:
+          isEnd: true
+    - name: region
+      type: categorical
+- exposeId: subscription_version
+  kind: table
+  binding:
+    platform: aws
+    format: glue_table
+    location:
+      database: billing
+      table: subscription_version
+      region: eu-west-1
+  contract:
+    schema:
+    - name: subscription_sk
+      type: INT
+      required: true
+    - name: subscription_id
+      type: INT
+      required: true
+    - name: customer_id
+      type: INT
+      required: true
+    - name: valid_from
+      type: DATE
+      required: true
+    - name: valid_to
+      type: DATE
+      required: false
+    - name: plan
+      type: STRING
+      required: true
+    - name: status
+      type: STRING
+      required: true
+    - name: started_on
+      type: DATE
+      required: true
+  semantics:
+    entities:
+    - name: subscription_version
+      type: primary
+      expr: subscription_sk
+    - name: subscription
+      type: natural
+      expr: subscription_id
+    dimensions:
+    - name: valid_from
+      type: time
+      typeParams:
+        validityParams:
+          isStart: true
+    - name: valid_to
+      type: time
+      typeParams:
+        validityParams:
+          isEnd: true
+    - name: plan
+      type: categorical
+    - name: status
+      type: categorical
+    - name: started_on
+      type: time
+    relationships:
+    - name: customer
+      to: customer
+      fromColumns:
+      - customer_id
+      toColumns:
+      - customer_id
+      cardinality: many_to_one
+      joinType: inner

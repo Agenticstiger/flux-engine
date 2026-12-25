@@ -4,7 +4,7 @@ Read each statement here from the installed engine's own text where it prints on
 
 ## The patterns
 
-- P0, assumed: no profile was pinned and every parameter is declared by hand. The engine read no data. It cannot confirm that no data shaped the numbers a person typed, and it states no guarantee.
+- P0, assumed: no profile was pinned and every parameter is declared by hand. The engine generated the rows without reading any data. It cannot confirm that no data shaped the numbers a person typed, and it states no guarantee.
 - P1, checked: a profile of aggregates under the profiler's output checks. The checks carry no formal guarantee.
 - P3, differentially private marginals: a profile that states one release under differential privacy, declares its structure public, and holds only noisy statistics.
 - P4, differentially private model: a learned model from a generator plugin whose bundle declares the account of its training under differential privacy. The engine checks the account's form, not how the model was trained.
