@@ -111,9 +111,8 @@ from flux_engine.stages.plan import (
     DATE_RANGES_CUT,
     DATE_RANGES_PLAN_KEY,
     END_SHARE_PLAN_KEY,
+    LINEAGE_NAME_RULES,
     LINEAGE_NAMES_PLAN_KEY,
-    LINEAGE_NAMES_WITHOUT_CREDENTIALS,
-    LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS,
     LINKED_ROWS_NAMED,
     LINKED_ROWS_PLAN_KEY,
     MAX_ROWS_PLAN_KEY,
@@ -533,7 +532,8 @@ def plan_lineage_names(plan_document: Mapping[str, Any]) -> Optional[str]:
 
     A plan with ``lineageNames`` says ``"withoutCredentials"``: ``column-provenance.json`` names each
     dataset without the user information or credential its binding location carries, or
-    ``"withoutEncodedCredentials"`` when one shows only in the percent-decoded location. A plan
+    ``"withoutEncodedCredentials"`` when one shows only in the percent-decoded location, or
+    ``"withoutCredentials3"`` when one is a token of a service engines before that value did not read. A plan
     without it binds no such location, or was made by an engine that named each dataset as its
     location is written; its record is rebuilt that way, so it keeps its bytes. The run's lineage
     events never carry the credential. Any other value is refused as ``historyEndShare`` is.
@@ -541,7 +541,7 @@ def plan_lineage_names(plan_document: Mapping[str, Any]) -> Optional[str]:
     return _marker_value(
         plan_document,
         LINEAGE_NAMES_PLAN_KEY,
-        (LINEAGE_NAMES_WITHOUT_CREDENTIALS, LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS),
+        tuple(value for value, _ in LINEAGE_NAME_RULES if value is not None),
         "names each dataset as its binding location is written",
     )
 
@@ -1313,8 +1313,7 @@ def _apply(
     names = plan_lineage_names(plan_document)
     provenance_text = column_provenance_text(
         result,
-        with_credentials=names is None,
-        decoded=names == LINEAGE_NAMES_WITHOUT_ENCODED_CREDENTIALS,
+        **dict(LINEAGE_NAME_RULES)[names],
     )
     unnamed = _record_the_plan_does_not_name(layout, plan_document, provenance_text)
     if unnamed is not None:

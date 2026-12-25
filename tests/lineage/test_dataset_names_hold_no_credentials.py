@@ -55,6 +55,7 @@ GITHUB_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 GITLAB_TOKEN = "glpat-" + "AbCdEfGhIjKlMnOpQrSt"
 SLACK_TOKEN = "xoxb-" + "1234567890-abcdef"
 AWS_KEY_ID = "AKIA" + "IOSFODNN7EXAMPLE"
+DATABRICKS_TOKEN = "dapi" + "0123456789abcdef" * 2
 
 
 def _contract(location: Any) -> Dict[str, Any]:
@@ -193,7 +194,9 @@ def test_a_user_with_a_password_on_a_onelake_host_is_still_left_out() -> None:
     assert SECRET not in _event_text(ref)
 
 
-@pytest.mark.parametrize("token", [GITHUB_TOKEN, GITLAB_TOKEN, SLACK_TOKEN, AWS_KEY_ID])
+@pytest.mark.parametrize(
+    "token", [GITHUB_TOKEN, GITLAB_TOKEN, SLACK_TOKEN, AWS_KEY_ID, DATABRICKS_TOKEN]
+)
 @pytest.mark.parametrize(
     "host",
     [

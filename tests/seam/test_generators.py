@@ -325,6 +325,10 @@ def test_a_credential_shaped_key_anywhere_in_options_is_refused_naming_the_key_n
         "-----BEGIN RSA PRIVATE KEY-----\nhunter2\n-----END RSA PRIVATE KEY-----",
         "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
         "glpat-" + "AbCdEfGhIjKlMnOpQrSt",
+        "hf" + "_AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh",
+        "npm" + "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+        "dapi" + "0123456789abcdef" * 2,
+        "sk" + "-AbCdEfGhIjKlMnOpQrSt" + "T3BlbkFJ" + "AbCdEfGhIjKlMnOpQrSt",
         "Bearer hunter2tokenvalue",
         "Authorization: Bearer hunter2.tokenvalue-1_2~3+4/5==",
         "ey" + "J" * 20 + ".ey" + "K" * 20 + "." + "hunter2" * 3,
@@ -361,7 +365,7 @@ def test_a_credential_shaped_value_anywhere_in_options_is_refused_without_repeat
     ):
         (tmp_path / str(number)).mkdir()
         message = _refused(tmp_path / str(number), _entry(options=options))
-        assert "holds a value that is a credential" in message
+        assert "holds a value that has the shape of a credential" in message
         assert "hunter2" not in message and "AKIAIOSFODNN7" not in message
 
 
@@ -372,6 +376,7 @@ def test_a_credential_shaped_value_anywhere_in_options_is_refused_without_repeat
         {"endpoint": "https://example.com/p#sig"},
         {"mail": "user@example.com"},
         {"label": "AKIA is a prefix", "note": "a private key is kept elsewhere"},
+        {"model": "sk-learn-models", "cache": "npm_cache", "hub": "hf_models"},
         {"note": "host=127.0.0.1 dbname=x", "page": "?page=2&sort=asc"},
         {"sort_key": "name", "note": "sort_key=name", "url": "https://h/p?sort_key=name"},
         {"a": "asiapacificsouthern1", "b": "Asiapacificsoutherns", "c": "accaofficialsstatement"},
