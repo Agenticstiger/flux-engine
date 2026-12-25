@@ -61,7 +61,6 @@ from flux_engine.concordance.projection_checks import projection_entry_of
 from flux_engine.concordance.rule_shares import (
     RuleShare,
     RuleSource,
-    counted_history_parents,
     score_rules,
     stored_rows_of,
     tables_needed,
@@ -157,8 +156,14 @@ class _Tables:
         return expose_id in self.emitted and is_regular_file(self.layout.emit_path(expose_id))
 
     def absent(self, names: Iterable[str]) -> List[str]:
-        """Those of *names* the run does not emit, in order."""
-        return sorted(name for name in names if name not in self.emitted)
+        """Those of *names* the run does not emit and does not hide, in order.
+
+        A hidden table is not among them: what reads one is left out by name where it is scored
+        (:data:`flux_engine.concordance.rule_shares.LeftOut`), and the rest is scored.
+        """
+        return sorted(
+            name for name in names if name not in self.emitted and name not in self.hidden
+        )
 
     def report(self, notes: _Notes, expose_id: str, absent: Sequence[str], what: str) -> None:
         """Say that *what* of *expose_id* cannot be checked, since the run emits no rows of *absent*.
@@ -447,6 +452,8 @@ class RuleJob:
     planning_document: Optional[Mapping[str, Any]] = None
     #: The hidden columns of every emit, each ``(exposeId, column)``.
     hidden: FrozenSet[Tuple[str, str]] = frozenset()
+    #: The hidden tables, whose rows the run does not hold.
+    hidden_tables: FrozenSet[str] = frozenset()
 
     def source(self) -> RuleSource:
         """What the rules are scored against besides the contract and the rows."""
@@ -462,6 +469,7 @@ class RuleJob:
             lifetimes=self.lifetimes,
             asof=self.asof,
             hidden=self.hidden,
+            hidden_tables=self.hidden_tables,
         )
 
 
@@ -696,13 +704,6 @@ def _plan_rule_job(
         if absent:
             tables.report(notes, expose_id, absent, f"{expose_id}: its rules read")
             return
-        parents = counted_history_parents(emit.planning_document, expose_id, emit.extension)
-        without = tables.absent(parents)
-        if without:
-            tables.report(
-                notes, expose_id, without, f"{expose_id}: the lines on its history's parents read"
-            )
-        needed |= parents.difference(without)
         made, unmade = (
             _usable_copies(emit, tables, group, needed, notes, [found.emit for found in histories])
             for group in copy_groups
@@ -711,7 +712,7 @@ def _plan_rule_job(
             emit.contract_document,
             emit.extension,
             bool(tables.emitted[expose_id].get("declaresFidelity")),
-            tuple(sorted(needed)),
+            tuple(sorted(needed - tables.hidden)),
             made,
             unmade,
             counted,
@@ -723,6 +724,7 @@ def _plan_rule_job(
             asof,
             emit.rules_document,
             hidden_columns,
+            tables.hidden,
         )
     except FluxError as error:
         notes.fail(expose_id, f"{expose_id}: its rules cannot be read ({_said(error)})", error)
@@ -1168,8 +1170,8 @@ def _rule_pass(
     """The shares of the emit's rules and of its date facts, the facts no row is covered by, and the rules left out.
 
     The rules are read against the contract the plan read them against, which holds the hidden
-    columns the run's rows do not. A rule that reads one is left out with that reason, and every
-    other rule is scored.
+    columns the run's rows do not. A rule that reads one, or a hidden table, is left out with that
+    reason, and every other rule is scored.
     """
 
     def unread(what: str, error: BaseException) -> None:
@@ -1192,8 +1194,14 @@ def _rule_pass(
     try:
         found, hidden = score_rules(document, expose_id, tables, rules.source())
         left_out = tuple(
-            (f"{expose_id}.{rule_id}", _hidden_text([".".join(each) for each in columns]))
-            for rule_id, columns in hidden
+            (
+                f"{expose_id}.{rule_id}",
+                _hidden_text(
+                    [f"{name}.{column}" for name, column in reads if column is not None],
+                    [name for name, column in reads if column is None],
+                ),
+            )
+            for rule_id, reads in hidden
         )
     except (FluxError, *_UNREADABLE) as error:
         unread("rules", error)
