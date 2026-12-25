@@ -8,9 +8,9 @@ The second count (``second_count/``) is written from the specification alone. He
 same random rows, right ones and broken ones, and must name the same lines, the same numbers and,
 where a rule reads one row at a time, the same rows.
 
-A form is compared only where a world here or one of the two bundles of the run test has a rule
-of it. None has a parent with versions, a path over two relationships, ``previous``, or
-timestamps. A run writes no ``DOUBLE`` (KERNEL-SPEC section 9), so no world holds one.
+A form is compared only where a world here or a bundle of the run test has a rule of it. No rule
+in them reads a parent that has versions or a path over two relationships, uses ``previous``, or
+compares timestamps. A run writes no ``DOUBLE`` (KERNEL-SPEC section 9), so no world holds one.
 """
 
 from __future__ import annotations
