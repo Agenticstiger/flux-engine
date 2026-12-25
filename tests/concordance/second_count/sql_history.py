@@ -146,8 +146,9 @@ def _one_current(con, chain):
     none = "n_open = 0"
     mode = chain.end.get("mode")
     if mode == "closeLast" and chain.end.get("column"):
-        # An open last version that carries the end value is ended by its value and open by
-        # its end: which the documents mean is left open.
+        # An entity has ended when its last version carries the value, and that version is then
+        # closed: an open one that carries it breaks the line. ``verify`` passes it today, so the
+        # upper bound holds it until that is repaired (test_second_count_gaps.py).
         either = (
             f"CASE WHEN {none} OR ({one}) IS NOT FALSE THEN CAST(NULL AS BOOLEAN) ELSE FALSE END"
         )
@@ -210,9 +211,8 @@ def _within_parent(con, chain, rel, life):
     closed = _last("closed")
     ended = f"({closed})"
     if chain.end.get("mode") == "finalVersion":
-        # "Is closed, or under finalVersion carries value" reads two ways for a closed last
-        # version without the value.
-        ended = f"(CASE WHEN {_last('marked')} THEN TRUE WHEN {closed} THEN NULL ELSE FALSE END)"
+        # Under finalVersion the value says that an entity has ended, closed or not.
+        ended = f"({_last('marked')})"
     holds = [
         "a.first >= p.ps",
         "(p.pe IS NULL OR (a.latest <= p.pe AND coalesce(a.closed_to <= p.pe, TRUE)))",

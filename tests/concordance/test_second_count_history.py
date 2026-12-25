@@ -5,9 +5,9 @@
 """The ``history:`` and ``counts:`` lines ``verify`` counts, counted a second time in DuckDB.
 
 The second count is written from the documents. Which lines there are is what the declarations
-call for, never what ``verify`` lists. Where the documents read two ways for an entity, such as
-a final version that is closed and does not carry the end value, the second count gives a low and
-a high number and ``verify`` must lie between them.
+call for, never what ``verify`` lists. Where an entity is left open, by a tie between versions or
+by the known gap of ``history:one_current`` (test_second_count_gaps.py), the second count gives a
+low and a high number and ``verify`` must lie between them.
 
 No world here holds a parent that is itself a history.
 """
