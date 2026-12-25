@@ -12,6 +12,8 @@ where a rule reads one row at a time, the same rows.
 from __future__ import annotations
 
 import copy
+import os
+import random
 from typing import Any, Dict, List, Set
 
 import pytest
@@ -43,7 +45,11 @@ duckdb = pytest.importorskip("duckdb")
 
 pytestmark = pytest.mark.unit
 
-SEEDS = range(4)
+#: A pull request reads a few fixed seeds. The nightly tier sets ``FLUX_SECOND_COUNT=full`` and
+#: reads a hundred, starting from the night's own seed.
+_FULL = os.environ.get("FLUX_SECOND_COUNT") == "full"
+_FIRST = int(os.environ.get("FLUX_ACCURACY_SEED", "0")) % 1_000_000 if _FULL else 0
+SEEDS = range(_FIRST, _FIRST + (100 if _FULL else 4))
 BREAKS = (0, 1, 3, 12)
 
 
@@ -158,6 +164,29 @@ def test_every_rule_is_broken_somewhere() -> None:
     assert violated == every
 
 
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_window_is_counted_alike(seed: int) -> None:
+    """Over keys that reach a member only: what a window makes of other keys is not settled."""
+    rng = random.Random(seed)
+    tables = worlds.right_rows(seed)
+    columns = list(worlds.TYPES["loan"])
+    for row in rng.sample(tables["loan"], 8):
+        row[columns.index("turn")] = rng.randrange(8)
+    for row in rng.sample(tables["loan"], 4):
+        row[columns.index("member_id")] = rng.randrange(6)
+    model = model_from_contract(worlds.CONTRACT)
+    stored = {
+        name: stored_rows(model, name, list(worlds.TYPES[name]), rows)
+        for name, rows in tables.items()
+    }
+    source = RuleSource(extension={"rules": [worlds.WINDOW_RULE]})
+    found = rule_shares(worlds.CONTRACT, "loan", stored, source)
+    (held,) = [share.holds for share in found if share.rule_id == worlds.WINDOW_RULE["id"]]
+    covered, violating = derive_rows(_load(tables), "loan", worlds.WINDOW_RULE, worlds.CONTRACT)
+    assert violating
+    assert (held.satisfied, held.total) == (len(covered) - len(violating), len(covered))
+
+
 def _relationship(tables: Dict[str, List[List[Any]]], child: str) -> Set[str]:
     """Compare *child*'s relationships over *tables*, and give the checks that do not hold.
 
@@ -199,7 +228,7 @@ def test_relationships_are_counted_alike(seed: int, breaks: int, child: str) -> 
 
 
 def test_every_relationship_check_is_broken_somewhere() -> None:
-    """A repeated parent key is left out: the specification does not say what it counts."""
+    """A repeated parent key has its own test below."""
     failed: Set[str] = set()
     for seed in range(16):
         tables = worlds.broken(seed, worlds.right_rows(seed), 12)
@@ -207,6 +236,36 @@ def test_every_relationship_check_is_broken_somewhere() -> None:
     assert failed == {"found", "nulls", "oneToOne"}
 
 
+@pytest.mark.parametrize("child", ["card", "loan"])
+def test_a_repeated_parent_key_is_not_whole(child: str) -> None:
+    """How many rows a repeated parent key counts is not settled; that it is not whole is."""
+    for link in compile_keys(worlds.CONTRACT).expose(child).relationships:
+        tables = worlds.right_rows(0)
+        columns = list(worlds.TYPES[link.target])
+        first, second = tables[link.target][0], tables[link.target][1]
+        for column in link.to_columns:
+            second[columns.index(column)] = first[columns.index(column)]
+        _, undecided = relationship_checks(_load(tables), worlds.CONTRACT, child, link.name)
+        assert "unique" in undecided, link.name
+        sides = [
+            key_columns(DecodedRows(list(worlds.TYPES[n]), tables[n]), keys, worlds.spelled(n))
+            for n, keys in ((child, link.from_columns), (link.target, link.to_columns))
+        ]
+        by_rows = link_integrity(
+            link,
+            list(worlds.TYPES[child]),
+            tables[child],
+            columns,
+            tables[link.target],
+        )
+        for found in (link_integrity_columns(link, *sides), by_rows):
+            held = dict(found.checks)["unique"]
+            total = len(tables[link.target])
+            # Rows whose key is their own, or keys over rows: either reading.
+            assert held.total == total and total - 2 <= held.satisfied < total, link.name
+
+
+@pytest.mark.parametrize("repeated", [False, True])
 @pytest.mark.parametrize(
     "name, key",
     [
@@ -216,16 +275,24 @@ def test_every_relationship_check_is_broken_somewhere() -> None:
         ("shelf", ("number", "room")),
     ],
 )
-def test_a_key_is_unique_in_both_counts_or_in_neither(name: str, key: Any) -> None:
+def test_a_key_is_unique_in_both_counts_or_in_neither(name: str, key: Any, repeated: bool) -> None:
     columns = list(worlds.TYPES[name])
     tables = worlds.right_rows(0)
-    for repeated in (False, True):
-        if repeated:
-            for column in key:
-                tables[name][1][columns.index(column)] = tables[name][0][columns.index(column)]
-        holds = unique_key(DecodedRows(columns, tables[name]), list(key), worlds.spelled(name))
-        second = second_unique_key(_load(tables), name, key)
-        assert (holds.satisfied == holds.total) == (second == (1, 1)) == (not repeated)
+    rows = tables[name]
+    if repeated:
+        for column in key:
+            rows[1][columns.index(column)] = rows[0][columns.index(column)]
+    # Two rows without the whole key: neither is counted, and they do not repeat each other.
+    for row in rows[2:4]:
+        row[columns.index(key[0])] = None
+    total = len(rows) - 2
+    holds = unique_key(DecodedRows(columns, rows), list(key), worlds.spelled(name))
+    second = second_unique_key(_load(tables), name, key)
+    assert holds.total == total
+    if repeated:
+        assert second == (0, 1) and total - 2 <= holds.satisfied < total
+    else:
+        assert second == (1, 1) and holds.satisfied == total
 
 
 #: Rules that read ``wear``, a column the contract does not declare and the bundle hides.
@@ -286,10 +353,11 @@ def test_the_rules_beside_a_hidden_column_are_counted_alike(seed: int) -> None:
         assert (shares[name].satisfied, shares[name].total) == expected, name
 
     left = {rule: [column for _, column in columns] for rule, columns in found.left_out}
-    assert set(left) == {rule["id"] for rule in _HIDDEN_RULES} | {
-        "term_in_the_north",
-        "term_of_loan",
-    }
+    # A ``derive`` of ``term`` after ``worn_term`` reads no hidden column of its own, and is left
+    # out because that rule's condition reads one. The second count does not say which columns
+    # such a line lists, so they are stated here.
+    after = {"term_after_worn", "term_in_the_north", "term_of_loan"}
+    assert set(left) == {rule["id"] for rule in _HIDDEN_RULES} | after
+    assert {rule: left[rule] for rule in after} == {rule: ["wear"] for rule in after}
     listed = {rule: list(columns) for (_, rule), columns in not_scored(contract, bundle).items()}
-    assert listed
-    assert listed == {rule: left[rule] for rule in listed}
+    assert listed == {rule: columns for rule, columns in left.items() if rule not in after}

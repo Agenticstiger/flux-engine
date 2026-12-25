@@ -31,6 +31,7 @@ TYPES = {
         "fees": "DECIMAL(9,2)",
         "longest": "INTEGER",
         "north": "INTEGER",
+        "grade": "VARCHAR",
     },
     "card": {"card_id": "INTEGER", "member_id": "INTEGER"},
     "shelf": {"shelf_id": "INTEGER", "room": "INTEGER", "number": "INTEGER", "wing": "VARCHAR"},
@@ -48,6 +49,7 @@ TYPES = {
         "late_fee": "DECIMAL(7,2)",
         "term": "VARCHAR",
         "joined": "DATE",
+        "turn": "INTEGER",
     },
 }
 _KEYS = {"member": "id", "card": "card_id", "shelf": "shelf_id", "loan": "loan_id"}
@@ -121,10 +123,38 @@ COUNTED = frozenset({("loan", "member")})
 #: The copy the shared column of the relationship makes, as a run records it.
 COPIES = (("member.joined", "joined", "member.joined", None),)
 
-#: A count of a member's loans inside an expression is more than the contract language writes.
+#: A count or a mean of a member's loans inside an expression is more than the contract language
+#: writes.
 BUNDLE_RULES = [
-    {"id": "few_loans", "language": "flux-expr/2", "check": f"COUNT(CHILDREN.loan) <= {MOST_LOANS}"}
+    {
+        "id": "few_loans",
+        "language": "flux-expr/2",
+        "check": f"COUNT(CHILDREN.loan) <= {MOST_LOANS}",
+    },
+    {
+        "id": "mean_within_longest",
+        "language": "flux-expr/2",
+        "check": "COALESCE(AVG(CHILDREN.loan, days), 0) <= COALESCE(longest, 0)",
+    },
 ]
+#: The bundle's own derive: over a member's loans, with a condition.
+MEMBER_BUNDLE_DERIVES = [
+    {
+        "id": "grade_of_member",
+        "language": "flux-expr/2",
+        "derive": "grade",
+        "expr": "CASE WHEN COUNT(CHILDREN.loan) > 3 THEN 'high' ELSE 'low' END",
+        "when": "id < 5",
+    },
+]
+#: A derive over a window: each loan's place among its member's loans.
+WINDOW_RULE = {
+    "id": "turn_of_member",
+    "language": "flux-expr/2",
+    "derive": "turn",
+    "expr": "ROW_NUMBER() OVER (PARTITION BY member ORDER BY loan_id)",
+    "when": "member_id IS NOT NULL",
+}
 
 _SPELLED = {
     "INTEGER": "INT",
@@ -205,7 +235,10 @@ BUNDLE = {
         "com.agentics.flux/1": {
             "copies": True,
             "counts": [{"emit": "loan", "relationship": "member"}],
-            "emits": {"loan": {"fidelity": {}}, "member": {"rules": BUNDLE_RULES}},
+            "emits": {
+                "loan": {"fidelity": {}},
+                "member": {"rules": [*BUNDLE_RULES, *MEMBER_BUNDLE_DERIVES]},
+            },
         }
     },
 }
@@ -259,6 +292,7 @@ def right_rows(seed, loans=40, members=8):
                 _money(late),
                 term,
                 None if borrower is None else since.isoformat(),
+                None if borrower is None else sum(1 for row in loan if row[1] == borrower) + 1,
             ]
         )
     member = []
@@ -272,6 +306,7 @@ def right_rows(seed, loans=40, members=8):
                 _money(sum((Decimal(row[5]) for row in held), Decimal(0))),
                 max((row[4] for row in held), default=None),
                 sum(1 for row in held if row[6] == "north"),
+                ("high" if len(held) > 3 else "low") if number < 5 else None,
             ]
         )
     card = [[number, number] for number in range(members // 2)]
