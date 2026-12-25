@@ -205,6 +205,32 @@ class _ScrubLog(logging.Filter):
 
 
 _SCRUBBER = _ScrubLog()
+#: How librdkafka begins the log line of a transaction that failed, and the thread it names after.
+_TXN_FAILED = "TXNERR"
+_THREAD = re.compile(r"^\[thrd:[^\]]*\]:\s*")
+
+
+class _TxnLog(logging.LoggerAdapter):
+    """The logger of one producer, which keeps why its open transaction failed.
+
+    An error that requires abort is reported by the call that meets it, but adding a partition is
+    no call of ours: the client does it while records are queued, writes the failure to its log
+    and gives it to no callback. Each line goes on to :data:`LOGGER` as before.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(LOGGER, {})
+        #: The client's words, not scrubbed yet; ``None`` while it has not said that it failed.
+        self.failure: Optional[str] = None
+
+    def log(self, level: int, msg: object, *args: object, **kwargs: Any) -> None:
+        # The client calls this, so an exception here would come out of one of its own calls.
+        try:
+            if len(args) == 3 and args[0] == _TXN_FAILED:
+                self.failure = _THREAD.sub("", str(args[2]))
+        except Exception:  # noqa: BLE001
+            LOGGER.debug("reading a client log line failed", exc_info=False)
+        super().log(level, msg, *args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -381,6 +407,11 @@ def error_class_of(error: Any) -> Optional[str]:
         if callable(test) and test():
             return label
     return None
+
+
+def _purged(text: str) -> bool:
+    """Whether a record's failure says only that the client dropped it with its transaction."""
+    return "_PURGE_QUEUE" in text or "_PURGE_INFLIGHT" in text
 
 
 def _first_line(text: str) -> str:
@@ -863,12 +894,14 @@ class ConfluentBroker:
         timeout = self._client.timeout
         producer: Any = None
         consumer: Any = None
+        log = _TxnLog()
         # The counts of an earlier producer are not this one's.
         self._stats = {}
         try:
             producer = Producer(
                 {
                     **self._conf(),
+                    "logger": log,
                     "enable.idempotence": True,
                     "transactional.id": transactional_id,
                     "partitioner": PARTITIONER,
@@ -886,7 +919,7 @@ class ConfluentBroker:
                 self._check_brokers(producer.list_topics(timeout=timeout))
             producer.init_transactions(timeout)
             consumer = Consumer({**self._conf(), "group.id": group, "enable.auto.commit": False})
-            return _ConfluentTxn(producer, consumer, self)
+            return _ConfluentTxn(producer, consumer, self, log)
         except FluxError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -968,12 +1001,12 @@ def _queue_chunk(
                 except BufferError:
                     txn._send_when_room(topic, key, value, stamp, header)
                 except Exception as exc:  # noqa: BLE001
-                    raise txn._classed(exc, "could not queue a record", error_class(exc)) from None
+                    raise txn._refused(exc) from None
                 queued += 1
         finally:
             txn._queued += queued
         if txn._queued % POLL_EVERY == 0:
-            txn._producer.poll(0)
+            txn._poll(0)
         at = stop
 
 
@@ -986,15 +1019,28 @@ class _ConfluentTxn:
     and the stream resumable from its last commit; a fatal one, or any other error of the
     transactional calls (librdkafka's advice), by dropping the producer, which is never called
     again (not even to abort), since only a new delivery's producer can settle the transaction.
+
+    A transaction can also fail between two calls, while records are queued. The client then refuses
+    the next record for its state, or reports the records it held as dropped, with no class and
+    without the cause (:meth:`_failed_meanwhile`).
     """
 
-    def __init__(self, producer: Any, consumer: Any, owner: ConfluentBroker) -> None:
+    def __init__(
+        self,
+        producer: Any,
+        consumer: Any,
+        owner: ConfluentBroker,
+        log: Optional[_TxnLog] = None,
+    ) -> None:
         self._producer = producer
+        self._log = log if log is not None else _TxnLog()
         self._consumer = consumer
         self._owner = owner
         self._timeout = owner._client.timeout
         self._failures: List[Tuple[str, Optional[str]]] = []
         self._queued = 0
+        #: When to stop trying to abort the open transaction, set by the first try.
+        self._give_up: Optional[float] = None
         #: ``open``: a transaction is begun; ``idle``: it was committed; ``aborted``: it was aborted;
         #: ``fatal``: the producer is gone.
         self._state = "open"
@@ -1009,6 +1055,15 @@ class _ConfluentTxn:
     def _raise_failures(self) -> None:
         if self._failures:
             text, kind = self._failures[0]
+            if kind is None and self._state == "open" and (self._log.failure or _purged(text)):
+                # The client drops the records it still holds once the transaction has failed; a
+                # record that failed for a reason of its own is what made it fail.
+                doing = (
+                    "a record was not acknowledged, because its transaction had already failed"
+                    if _purged(text)
+                    else "a record was not acknowledged, and its transaction failed"
+                )
+                raise self._failed_meanwhile(RuntimeError(text), doing) from None
             raise self._classed(RuntimeError(text), "a record was not acknowledged", kind) from None
 
     def _classed(
@@ -1037,13 +1092,7 @@ class _ConfluentTxn:
                 "committed progress and sends only what is missing",
             )
         if kind == "abortable":
-            self._abort_now()
-            return self._owner._fail(
-                exc,
-                doing,
-                "the transaction was aborted, so none of its records is visible, and a new "
-                "delivery resumes after the last commit",
-            )
+            return self._owner._fail(exc, doing, self._given_up())
         if kind == "retriable":
             return self._owner._fail(
                 exc,
@@ -1056,6 +1105,77 @@ class _ConfluentTxn:
             )
         return self._owner._fail(exc, doing)
 
+    def _given_up(self) -> str:
+        """Abort the open transaction, and what that leaves, for the message."""
+        self._abort_now()
+        how = (
+            "the transaction was aborted"
+            if self._state == "aborted"
+            else "the transaction failed and could not be aborted, which the next delivery does"
+        )
+        return (
+            f"{how}, so none of its records is visible, and a new delivery resumes after the last "
+            "commit"
+        )
+
+    def _refused(self, exc: BaseException) -> FluxError:
+        """The error to show for a record the client did not take.
+
+        ``_STATE`` without a class, while our transaction is open, means that it has failed since
+        the last call. A fatal error comes from here without its class and its reason, too, and is
+        known by its code.
+        """
+        from confluent_kafka import KafkaError
+
+        kind = error_class(exc)
+        read = getattr(exc.args[0] if exc.args else None, "code", None)
+        code = read() if kind is None and callable(read) else None
+        if self._state != "open" or code not in (KafkaError._STATE, KafkaError._FATAL):
+            return self._classed(exc, "could not queue a record", kind)
+        try:
+            self._producer.poll(0)  # what the client has to say waits for a poll
+        except Exception as raised:  # noqa: BLE001
+            return self._poll_failed(raised)
+        if code == KafkaError._STATE:
+            return self._failed_meanwhile(
+                exc, "could not queue a record, because its transaction had already failed"
+            )
+        said = self._log.failure
+        return self._classed(
+            RuntimeError(said) if said else exc, "could not queue a record", "fatal"
+        )
+
+    def _failed_meanwhile(self, exc: BaseException, doing: str) -> FluxError:
+        """Give the open transaction up, which failed between two calls, and say why it failed.
+
+        The reason is what the client said about it, in its log or about a record it could not
+        deliver. The client is never asked by a commit or by sending offsets: were the transaction
+        healthy after all, that would commit half a stream.
+        """
+        undelivered = next((text for text, _ in self._failures if not _purged(text)), None)
+        left = self._given_up()  # its log line may come out only here
+        cause = self._log.failure or undelivered
+        return self._owner._fail(RuntimeError(cause) if cause else exc, doing, left)
+
+    def _flush_failed(self, exc: BaseException) -> FluxError:
+        kind = error_class(exc)
+        if kind is None and self._state == "open" and self._log.failure:
+            # The records on their way to a silent broker held the flush up, not the failure.
+            return self._failed_meanwhile(
+                exc, "could not commit the transaction, which had already failed"
+            )
+        return self._classed(exc, "could not commit the transaction", kind)
+
+    def _poll(self, seconds: float) -> None:
+        try:
+            self._producer.poll(seconds)
+        except Exception as exc:  # noqa: BLE001
+            raise self._poll_failed(exc) from None
+
+    def _poll_failed(self, exc: BaseException) -> FluxError:
+        """The client gives a fatal error to whichever call polls next, with its class."""
+        return self._classed(exc, "could not queue a record", error_class(exc))
+
     def _abort_now(self, *, raising: bool = False) -> None:
         """Abort the open transaction, trying again while the error is retriable.
 
@@ -1063,17 +1183,24 @@ class _ConfluentTxn:
         delivery's producer's to abort, and the error that led here is the one shown."""
         if self._state != "open":
             return
-        # One timeout in all, so a stream that ends against unreachable brokers is not held for
-        # a timeout per try.
-        give_up = time.monotonic() + self._timeout
+        # One timeout in all, the clean-up of the stream included, so a stream that ends against
+        # unreachable brokers is not held for a timeout per try.
+        if self._give_up is None:
+            self._give_up = time.monotonic() + self._timeout
+        elif time.monotonic() >= self._give_up:
+            return
         for tries in range(1, TXN_ATTEMPTS + 1):
             try:
-                self._producer.abort_transaction(self._timeout)
+                self._producer.abort_transaction(max(self._give_up - time.monotonic(), 0.001))
                 self._state = "aborted"
                 return
             except Exception as exc:  # noqa: BLE001
                 kind = error_class(exc)
-                if kind == "retriable" and tries < TXN_ATTEMPTS and time.monotonic() < give_up:
+                if (
+                    kind == "retriable"
+                    and tries < TXN_ATTEMPTS
+                    and time.monotonic() < self._give_up
+                ):
                     continue
                 if kind == "fatal":
                     self._state = "fatal"
@@ -1114,6 +1241,8 @@ class _ConfluentTxn:
 
     def begin(self) -> None:
         self._require_usable()
+        self._log.failure = None
+        self._give_up = None
         self._call("could not begin a transaction", self._producer.begin_transaction)
         self._state = "open"
 
@@ -1155,7 +1284,7 @@ class _ConfluentTxn:
         """
         deadline = 0.0
         while True:
-            self._producer.poll(FULL_QUEUE_WAIT)
+            self._poll(FULL_QUEUE_WAIT)
             now = time.monotonic()
             if deadline == 0.0:
                 deadline = now + self._timeout
@@ -1178,7 +1307,7 @@ class _ConfluentTxn:
             except BufferError:
                 continue
             except Exception as exc:  # noqa: BLE001
-                raise self._classed(exc, "could not queue a record", error_class(exc)) from None
+                raise self._refused(exc) from None
 
     def _flush(self) -> None:
         """Flush until nothing is unacknowledged; a whole timeout with no progress is a failure."""
@@ -1195,7 +1324,7 @@ class _ConfluentTxn:
         try:
             self._flush()
         except Exception as exc:  # noqa: BLE001
-            raise self._classed(exc, "could not commit the transaction", error_class(exc)) from None
+            raise self._flush_failed(exc) from None
         self._raise_failures()
         try:
             group = self._consumer.consumer_group_metadata()
@@ -1218,7 +1347,7 @@ class _ConfluentTxn:
         try:
             self._flush()
         except Exception as exc:  # noqa: BLE001
-            raise self._classed(exc, "could not commit the transaction", error_class(exc)) from None
+            raise self._flush_failed(exc) from None
         self._raise_failures()
         self._call(
             "could not commit the transaction", self._producer.commit_transaction, self._timeout
