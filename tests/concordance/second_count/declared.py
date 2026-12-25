@@ -227,7 +227,7 @@ def _counts_entry(contract, entry, emitted, hidden, lines, open_lines):
         return
     parent = relationship(contract, expose_id, entry["relationship"])["to"]
     asked = {
-        "minChildren": entry.get("minChildren", 0) > 0,
+        "minChildren": int(entry.get("minChildren") or 0) > 0,
         "parentWhen": entry.get("parentWhen") is not None,
     }
     names = [
@@ -259,10 +259,11 @@ def _history_entry(contract, namespace, entry, hidden, lines, open_lines):
     if not parent:
         return
     to = relationship(contract, expose_id, parent["relationship"])["to"]
-    lifetime = parent.get("lifetime") is True or _within_is_lifetime(contract, namespace, entry)
+    lifetime = parent.get("lifetime") is True or within_is_lifetime(contract, namespace, entry)
+    minimum = int(parent.get("minChildren") or 0) > 0
     if to in hidden.absent:
         asked = (
-            ("min_children", "minChildren" in parent),
+            ("min_children", minimum),
             ("parent_when", "parentWhen" in parent),
             ("within_parent", lifetime),
         )
@@ -279,13 +280,13 @@ def _history_entry(contract, namespace, entry, hidden, lines, open_lines):
     # A hidden parent leaves both lines out, and so does a condition on a hidden column.
     if to in hidden.tables or _reads_hidden(contract, to, parent.get("parentWhen"), hidden):
         return
-    if "minChildren" in parent:
+    if minimum:
         add("min_children")
     if "parentWhen" in parent:
         add("parent_when")
 
 
-def _within_is_lifetime(contract, namespace, entry):
+def within_is_lifetime(contract, namespace, entry):
     """A `within` entry that is read as `parent.lifetime` (amendment of 2026-11-26)."""
     expose = next(e for e in contract["exposes"] if e["exposeId"] == entry["emit"])
     starts = {

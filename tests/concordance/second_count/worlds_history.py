@@ -27,7 +27,7 @@ TYPES = {
     "bay": {"bay_id": "INTEGER", "depot_id": "INTEGER"},
 }
 _KEYS = {"depot": "depot_id", "vehicle_version": "version_id", "bay": "bay_id"}
-_SPELLED = {"INTEGER": "INT", "DATE": "DATE", "VARCHAR": "STRING"}
+_SPELLED = {"INTEGER": "INT", "DATE": "DATE", "TIMESTAMP": "TIMESTAMP", "VARCHAR": "STRING"}
 
 OPEN = "9999-12-31"
 UNTIL = date(2025, 12, 31)
@@ -38,7 +38,47 @@ VARIANTS = {
     "next start, last version closed": {"chain": "nextStart", "mode": "closeLast", "open": None},
     "day before, final version": {"chain": "dayBefore", "mode": "finalVersion", "open": None},
     "next start, open end written": {"chain": "nextStart", "mode": "finalVersion", "open": OPEN},
+    #: No ``end``: a vehicle ends only because its depot closes (``parent.lifetime``).
+    "closed only with the parent": {"chain": "nextStart", "mode": None, "open": None},
+    #: The history's own columns are TIMESTAMP: its instants are the days above, at midnight.
+    "timestamps": {"chain": "nextStart", "mode": "closeLast", "open": OPEN, "unit": "TIMESTAMP"},
 }
+_WINDOW = ("valid_from", "valid_to")
+
+
+def types(variant):
+    """The DuckDB column types of each table under *variant*."""
+    unit = VARIANTS[variant].get("unit", "DATE")
+    held = {name: dict(columns) for name, columns in TYPES.items()}
+    held["vehicle_version"].update(dict.fromkeys(_WINDOW, unit))
+    return held
+
+
+def contract(variant):
+    """``CONTRACT`` with the history's own columns typed as *variant* has them."""
+    out = copy.deepcopy(CONTRACT)
+    for expose in out["exposes"]:
+        for column in expose["contract"]["schema"]:
+            column["type"] = _SPELLED[types(variant)[expose["exposeId"]][column["name"]]]
+    return out
+
+
+def _instant(day, last=False):
+    """A day as a run writes a TIMESTAMP (KERNEL-SPEC section 9): midnight, or its last instant."""
+    return None if day is None else f"{day}T{'23:59:59.999' if last else '00:00:00.000'}Z"
+
+
+def written(tables, variant):
+    """*tables* as *variant* stores them: a day in the history's own columns becomes an instant."""
+    if VARIANTS[variant].get("unit") != "TIMESTAMP":
+        return tables
+    out = copy.deepcopy(tables)
+    start, end = (list(TYPES["vehicle_version"]).index(column) for column in _WINDOW)
+    for row in out["vehicle_version"]:
+        row[start] = _instant(row[start])
+        # A closed end on the depot's last day is that day's last instant.
+        row[end] = _instant(row[end], last=row[end] == LAST_DAY.isoformat())
+    return out
 
 
 def spelled(name):
@@ -112,6 +152,7 @@ COUNTS = [
 def history(variant):
     """The history entry of ``vehicle_version`` written as *variant* says."""
     held = VARIANTS[variant]
+    stamped = held.get("unit") == "TIMESTAMP"
     entry = {
         "emit": "vehicle_version",
         "entities": 8,
@@ -124,7 +165,7 @@ def history(variant):
         "versions": {"levels": ["1", "2", "4"], "levelWeights": ["0.3", "0.4", "0.3"]},
         "start": {"bins": ["2023-02-01", "2024-01-01"], "binWeights": ["1"]},
         "length": {"bins": ["30", "200"], "binWeights": ["1"], "closed": "lower"},
-        "until": UNTIL.isoformat(),
+        "until": _instant(UNTIL.isoformat(), last=True) if stamped else UNTIL.isoformat(),
         "chain": held["chain"],
         "tracked": [
             {
@@ -132,10 +173,16 @@ def history(variant):
                 "transitions": {"idle": {"active": "1"}, "active": {"idle": "1"}},
             }
         ],
-        "end": {"mode": held["mode"], "share": "0.25", "column": "status", "value": "retired"},
     }
+    if held["mode"] is not None:
+        entry["end"] = {
+            "mode": held["mode"],
+            "share": "0.25",
+            "column": "status",
+            "value": "retired",
+        }
     if held["open"] is not None:
-        entry["openEnd"] = held["open"]
+        entry["openEnd"] = _instant(held["open"]) if stamped else held["open"]
     return entry
 
 
@@ -172,7 +219,8 @@ def right_rows(seed, variant):
     for vehicle in range(8):
         home = vehicle % 2
         last_day = LAST_DAY if home == CLOSING else UNTIL
-        ends = home == CLOSING or vehicle == 0
+        # Without an ``end``, only the depot's closing ends a vehicle.
+        ends = home == CLOSING or (vehicle == 0 and held["mode"] is not None)
         start = date(2023, 2, 1) + timedelta(days=rng.randrange(60))
         starts = [start]
         for _ in range(rng.randrange(4)):
@@ -187,9 +235,13 @@ def right_rows(seed, variant):
                     meets -= timedelta(days=1)
                 stop = meets.isoformat()
             elif ends:
-                status = "retired"
-                if held["mode"] == "closeLast":
-                    stop = min(begins + timedelta(days=20), last_day).isoformat()
+                if held["mode"] is not None:
+                    status = "retired"
+                if held["mode"] != "finalVersion":
+                    # One vehicle of the closing depot stays to the depot's last day.
+                    stays = vehicle == CLOSING
+                    stop = last_day if stays else min(begins + timedelta(days=20), last_day)
+                    stop = stop.isoformat()
             versions.append([len(versions), vehicle, home, begins.isoformat(), stop, status])
     bay = [[number, number % 2] for number in range(6)]
     return {"depot": depot, "vehicle_version": versions, "bay": bay}

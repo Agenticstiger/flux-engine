@@ -31,6 +31,7 @@ from .second_count import (
     declared,
     dependency_rows,
     derive_rows,
+    ended_but_open,
     history_lines,
     not_scored,
     relationship_checks,
@@ -321,6 +322,9 @@ def _rules_alike(
     assert set(grouped) == {key for key in lines if key[1].startswith(GROUPED)}
     for key, (low, high, total) in grouped.items():
         satisfied = lines[key]["satisfied"]
+        if key[1] == "history:one_current":
+            # The known excess of ``verify``: see ``ended_but_open``.
+            satisfied -= ended_but_open(con, contract, bundle, key[0])
         assert lines[key]["total"] == total and low <= satisfied <= high, (key, lines[key])
     counted = dict(_counts(con, contract, bundle))
     assert set(counted) | set(grouped) <= set(lines)
@@ -456,7 +460,7 @@ def _only_counted(target: Path, case: str) -> str:
 
 @pytest.mark.parametrize("case", ["bundle check", "contract aggregate"])
 def test_a_rule_that_only_counts_a_child_s_rows_is_counted_alike(
-    case: str, tmp_path: Path, capsys: Any
+    case: str, tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = tmp_path / "bundle"
     name = _only_counted(folder, case)
@@ -468,3 +472,16 @@ def test_a_rule_that_only_counts_a_child_s_rows_is_counted_alike(
     assert _rules_alike(_load(run, contract), contract, bundle, found) == set()
     (line,) = [x for x in found["rules"]["emits"]["account"] if x["rule"] == name]
     assert (code, line["satisfied"], line["total"]) == (0, 300, 300)
+
+    # Give one account's invoices to another: the first then counts none.
+    written = _written(run, "invoice")
+    place = written.index("account_id")
+    rows = _lines_of(run, "invoice")
+    one, other = sorted({row[place] for row in rows})[:2]
+    for row in rows:
+        row[place] = other if row[place] == one else row[place]
+    _write_lines(run, "invoice", rows)
+    monkeypatch.setattr(verify_stage, "component_mismatches", lambda *_: ())
+    code, found = _verify(common, capsys)
+    assert code != 0
+    assert ("account", name) in _rules_alike(_load(run, contract), contract, bundle, found)

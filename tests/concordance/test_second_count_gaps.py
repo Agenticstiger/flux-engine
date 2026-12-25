@@ -73,7 +73,9 @@ def test_an_open_version_that_carries_the_end_value_breaks_one_current() -> None
     columns = list(worlds.TYPES["vehicle_version"])
     # The first vehicle has ended: its last version carries the value and is closed. Open it.
     last = [row for row in tables["vehicle_version"] if row[columns.index("vehicle_id")] == 0][-1]
-    assert last[columns.index("status")] == "retired" and last[columns.index("valid_to")]
+    if last[columns.index("status")] != "retired" or not last[columns.index("valid_to")]:
+        # Not an assertion: the expected failure below waits for one.
+        pytest.fail("the world's first vehicle has not ended")
     last[columns.index("valid_to")] = None
     model = model_from_contract(worlds.CONTRACT)
     stored = {

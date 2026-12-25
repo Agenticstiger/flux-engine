@@ -10,7 +10,7 @@ for is in ``declared.layout_lines``. Where a whole line is left open for the row
 functions raise NotImplementedError.
 """
 
-from .declared import layout_lines, namespace_of
+from .declared import layout_lines, namespace_of, within_is_lifetime
 from .sql_rows import (
     Compiler,
     _predicate,
@@ -147,14 +147,14 @@ def _one_current(con, chain):
     mode = chain.end.get("mode")
     if mode == "closeLast" and chain.end.get("column"):
         # An entity has ended when its last version carries the value, and that version is then
-        # closed: an open one that carries it breaks the line. ``verify`` passes it today, so the
-        # upper bound holds it until that is repaired (test_second_count_gaps.py).
+        # closed: an open one that carries it breaks the line (``ended_but_open``).
         either = (
             f"CASE WHEN {none} OR ({one}) IS NOT FALSE THEN CAST(NULL AS BOOLEAN) ELSE FALSE END"
         )
+        open_and_ended = f"CASE WHEN ({one}) IS NULL THEN CAST(NULL AS BOOLEAN) ELSE FALSE END"
         flag = (
-            f"CASE {_last('marked')} WHEN TRUE THEN CASE WHEN {none} THEN TRUE ELSE {either} END "
-            f"WHEN FALSE THEN {one} ELSE {either} END"
+            f"CASE {_last('marked')} WHEN TRUE THEN CASE WHEN {none} THEN TRUE "
+            f"ELSE {open_and_ended} END WHEN FALSE THEN {one} ELSE {either} END"
         )
     elif mode == "closeLast" or (not chain.end and chain.lifetime):
         flag = f"({none}) OR ({one})"
@@ -286,6 +286,33 @@ def _called(contract, bundle, expose_id, prefix):
     return {name for expose, name in lines if expose == expose_id and name.startswith(prefix)}
 
 
+def _chain(con, contract, namespace, entry):
+    """The entry's rows. Whether it keeps to its parent's lifetime is what the entry says, also
+    where the line that reads the lifetime is left out for a hidden column."""
+    parent = entry.get("parent") or {}
+    lifetime = bool(parent) and (
+        parent.get("lifetime") is True or within_is_lifetime(contract, namespace, entry)
+    )
+    return _Chain(con, contract, entry, lifetime)
+
+
+def ended_but_open(con, contract, bundle, expose_id):
+    """The entities ``verify`` passes on ``history:one_current`` and should not (known fault).
+
+    Under ``closeLast``: one open version, the latest, and it carries the end value. The tests add
+    this number to the second count's, so the comparison fails once ``verify`` is repaired, and
+    this function goes with the fault (test_second_count_gaps.py).
+    """
+    namespace = namespace_of(bundle)
+    entries = [e for e in namespace.get("history") or [] if e["emit"] == expose_id]
+    end = (entries[0].get("end") or {}) if entries else {}
+    if end.get("mode") != "closeLast" or not end.get("column"):
+        return 0
+    chain = _chain(con, contract, namespace, entries[0])
+    flag = f"{_last('marked')} AND n_open = 1 AND max_open = 1 AND n_max = 1"
+    return chain.entities(con, f"coalesce({flag}, FALSE)")[0]
+
+
 @_under_both_readings
 def history_lines(con, contract, bundle, expose_id):
     """The `history:` lines of an emit with a history (ADR 0017 section 14 and amendments)."""
@@ -296,7 +323,7 @@ def history_lines(con, contract, bundle, expose_id):
         return {}
     entry = entries[0]
     parent = entry.get("parent") or {}
-    chain = _Chain(con, contract, entry, "history:within_parent" in called)
+    chain = _chain(con, contract, namespace, entry)
     result = {
         "history:no_gaps_no_overlap": _no_gaps(con, chain),
         "history:one_current": _one_current(con, chain),
