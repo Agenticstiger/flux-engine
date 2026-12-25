@@ -222,7 +222,8 @@ def _reads_hidden(contract, parent, condition, hidden):
 def _counts_entry(contract, entry, emitted, hidden, lines, open_lines):
     """The lines of an entry (ADR 0016 section 8), each there when its key asks for something."""
     expose_id = entry["emit"]
-    if expose_id not in emitted:
+    held = {item["name"] for item in relationships(contract, expose_id)}
+    if expose_id not in emitted or entry["relationship"] not in held:
         return
     parent = relationship(contract, expose_id, entry["relationship"])["to"]
     asked = {
