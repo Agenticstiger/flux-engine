@@ -158,6 +158,39 @@ def test_an_error_that_requires_abort_on_the_offsets_is_treated_the_same() -> No
     assert "commit" not in producer.calls and producer.calls.count("abort") == 1
 
 
+@pytest.mark.parametrize(
+    ("call", "kind", "said"),
+    [
+        ("offsets", "abortable", "resumes after the last commit"),
+        ("commit", "abortable", "resumes after the last commit"),
+        ("offsets", "fatal", "sends only what is missing"),
+    ],
+)
+def test_an_id_the_brokers_do_not_know_is_acted_on_by_the_class_the_client_gives_it(
+    call: str, kind: str, said: str
+) -> None:
+    """``INVALID_PRODUCER_ID_MAPPING``: librdkafka asks for an abort when the brokers answer it to
+    the group being added to the transaction or to the transaction's end, and calls it fatal for the
+    offsets themselves. Adding the group and sending its offsets are one call of the client, so
+    ``offsets`` has both classes. A broker does not forget an id while its transaction is open, so
+    these come from a stand-in; ``test_kafka_failures.py`` has the case a real broker gives.
+    """
+    error = _error(
+        KafkaError.INVALID_PRODUCER_ID_MAPPING,
+        abortable=kind == "abortable",
+        fatal=kind == "fatal",
+    )
+    producer = _Producer(**{call: [error]})
+    txn = _txn(producer)
+    with pytest.raises(FluxError) as caught:
+        _commit(txn)
+    text = str(caught.value)
+    assert caught.value.code.code == "FLX-3505" and said in text, text
+    assert "INVALID_PRODUCER_ID_MAPPING" in text
+    assert producer.calls.count("abort") == (1 if kind == "abortable" else 0)
+    assert producer.calls.count(call) == 1, "neither class is answered by calling again"
+
+
 def test_an_error_that_requires_abort_on_a_record_aborts_the_transaction() -> None:
     producer = _Producer(produce=[_error(KafkaError._STATE, abortable=True)])
     txn = _txn(producer)

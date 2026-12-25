@@ -1172,14 +1172,18 @@ def test_on_three_brokers_a_replication_factor_below_three_is_refused_before_cre
 def _txn_pair(
     cluster: Cluster, *, transaction_timeout: str = "60"
 ) -> Tuple[ConfluentBroker, str, str]:
-    """A broker adapter, a one-partition topic it created, and a transactional id for it."""
+    """A broker adapter, a one-partition topic it created, and a transactional id for it.
+
+    The records :func:`_send` sends are years old, so the topic keeps them for ever: the brokers
+    would delete them at their next look, every five seconds here.
+    """
     settings = KafkaSettings.parse(
         cluster.bootstrap,
         {"audience": "internal", "timeout": "30", "transaction-timeout": transaction_timeout},
     )
     broker = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
     topic = f"fault.{uuid.uuid4().hex[:8]}"
-    broker.create(topic, partitions=1, replication_factor=None, configs={})
+    broker.create(topic, partitions=1, replication_factor=None, configs={"retention.ms": "-1"})
     return broker, topic, f"flux-sink-fault-{uuid.uuid4().hex[:8]}"
 
 
