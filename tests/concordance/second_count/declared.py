@@ -21,6 +21,7 @@ OTHER_PREFIXES = (
     "period:",
     "asOf:",
     "event:",
+    "snapshot:",
 )
 _NAMESPACE = "com.agentics.flux/1"
 
