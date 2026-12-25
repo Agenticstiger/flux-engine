@@ -299,6 +299,21 @@ _SECRET_SHAPES = re.compile(
     # section 2.1 ``b64token``: letters, digits and ``-._~+/`` then ``=`` padding.
     r"|\b(?:Bearer|BEARER)[ \t]+[A-Za-z0-9._~+/-]{8,}=*"
 )
+#: The tokens of further services, after the same gitleaks rules. They stand apart because a plan recorded before
+#: them named its datasets without them (``lineageNames``, :mod:`flux_engine.stages.plan`).
+_SERVICE_TOKENS = re.compile(
+    # gitleaks `huggingface-access-token` and `huggingface-organization-api-token`: 34 letters.
+    r"\b(?:hf|api_org)_[A-Za-z]{34}\b"
+    # gitleaks `openai-api-key`: every form has ``T3BlbkFJ`` (base64 of ``OpenAI``) in its middle.
+    r"|\bsk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}\b"
+    r"|\bsk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ"
+    r"(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})(?![A-Za-z0-9_-])"
+    # gitleaks `npm-access-token`.
+    r"|\bnpm_[A-Za-z0-9]{36}\b"
+    # gitleaks `databricks-api-token`: 32 hex digits, and a digit after a hyphen for a second token.
+    r"|\bdapi[a-f0-9]{32}(?:-[0-9])?\b",
+    re.ASCII,  # as gitleaks reads ``\b``: a letter with an accent before a token does not hide it
+)
 #: ``scheme://`` followed by the rest of a URL, up to white space or a quote. A scheme is a letter, then
 #: letters, digits, ``+``, ``.`` and ``-``. The match starts where a run of those characters starts, and
 #: takes the digits and signs the run holds before its first letter along, so that a run is scanned once:
@@ -307,16 +322,20 @@ _SECRET_SHAPES = re.compile(
 _URL_AT = re.compile(r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 
 
-def credential_value(text: str) -> bool:
+def credential_value(text: str, *, service_tokens: bool = True) -> bool:
     """Whether the string *text* holds a credential.
 
     True for a URL with user information (``https://user:secret@host``, ``//user:secret@host``) or a
     credential-named query parameter (``?sig=...``, ``?X-Amz-Signature=...``); a credential-named
     ``KEY=VALUE`` pair of a connection string (``password=...``, ``#access_token=...``); an
     ``Authorization``-style ``Bearer <token>``; a JWT; and a pasted key: an AWS access key id, a PEM
-    or PGP private key block, a GitHub, Slack or Google API key.
+    or PGP private key block, a GitHub, GitLab, Slack or Google API key, and a Hugging Face, OpenAI, npm or
+    Databricks token. *service_tokens* of ``False`` leaves the last four out, only to name the datasets of a
+    plan made before they were read.
     """
     if _SECRET_SHAPES.search(text) or _PASSWORD_AT.search(text):
+        return True
+    if service_tokens and _SERVICE_TOKENS.search(text):
         return True
     if any(
         _secret_pair_key(m.group("key"), False) and _unquoted(m.group("value"))

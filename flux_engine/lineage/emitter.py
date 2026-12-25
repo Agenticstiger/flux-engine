@@ -129,7 +129,7 @@ _AZURE_HOST = re.compile(
 )
 
 
-def _names_a_container(name: str, host: str) -> bool:
+def _names_a_container(name: str, host: str, service_tokens: bool) -> bool:
     """Whether ``name@host`` is the container of an Azure storage account.
 
     Not when *name* has the shape of a pasted key or token: a name of that shape is no container.
@@ -137,11 +137,11 @@ def _names_a_container(name: str, host: str) -> bool:
     return bool(
         _AZURE_CONTAINER.fullmatch(name)
         and _AZURE_HOST.fullmatch(host)
-        and not credential_value(name)
+        and not credential_value(name, service_tokens=service_tokens)
     )
 
 
-def _authority_without_user_information(scheme: str, authority: str) -> str:
+def _authority_without_user_information(scheme: str, authority: str, service_tokens: bool) -> str:
     """*authority* with the user information before its last ``@`` left out.
 
     An Azure storage URL's container keeps its place, as OpenLineage's naming keeps it.
@@ -149,7 +149,7 @@ def _authority_without_user_information(scheme: str, authority: str) -> str:
     user, at, host = authority.rpartition("@")
     if not at:
         return authority
-    if scheme.lower() in _AZURE_SCHEMES and _names_a_container(user, host.lower()):
+    if scheme.lower() in _AZURE_SCHEMES and _names_a_container(user, host.lower(), service_tokens):
         return authority
     return host
 
@@ -169,17 +169,23 @@ def _decoded(text: str) -> Optional[str]:
     return text if unquote(text) == text else None
 
 
-def _decodes_to_a_credential(text: str) -> bool:
+def _decodes_to_a_credential(text: str, service_tokens: bool = True) -> bool:
     """Whether *text* is percent-encoded and, decoded, holds an ``@`` or a credential, or cannot be decoded.
 
     The rules are those for a text as it is written, so an encoded ``@`` counts as a written one does.
     """
     read = _decoded(text)
-    return read is None or (read != text and ("@" in read or _holds_credential(read)))
+    return read is None or (
+        read != text and ("@" in read or _holds_credential(read, service_tokens))
+    )
 
 
 def dataset_ref_for_binding(
-    binding_location: str, *, with_credentials: bool = False, decoded: bool = True
+    binding_location: str,
+    *,
+    with_credentials: bool = False,
+    decoded: bool = True,
+    service_tokens: bool = True,
 ) -> Optional[DatasetRef]:
     """Split a FLUID binding-location URI into an OpenLineage-shaped :class:`DatasetRef`.
 
@@ -213,18 +219,20 @@ def dataset_ref_for_binding(
     location as it is written: only to rebuild the record of a plan made then
     (:func:`flux_engine.stages.apply.plan_lineage_names`). A *decoded* of
     ``False`` is for a plan made by the engines that decoded only the host
-    and the path of a URL, and those once, to look for a credential in them.
+    and the path of a URL, and those once, to look for a credential in them,
+    and a *service_tokens* of ``False`` for one made by the engines that did
+    not read a Hugging Face, OpenAI, npm or Databricks token as a credential.
     """
     parsed = urlsplit(binding_location)
     if parsed.scheme and parsed.netloc:
         if with_credentials:
             return _url_dataset(parsed.scheme, parsed.netloc, parsed.path)
-        return _url_dataset_without_credentials(parsed, decoded)
+        return _url_dataset_without_credentials(parsed, decoded, service_tokens)
     if with_credentials:
         return DatasetRef(namespace="flux", name=binding_location)
-    if "@" in binding_location or _holds_credential(binding_location):
+    if "@" in binding_location or _holds_credential(binding_location, service_tokens):
         return None
-    if decoded and _decodes_to_a_credential(binding_location):
+    if decoded and _decodes_to_a_credential(binding_location, service_tokens):
         return None
     return DatasetRef(namespace="flux", name=binding_location)
 
@@ -234,19 +242,23 @@ def _url_dataset(scheme: str, authority: str, path: str) -> DatasetRef:
     return DatasetRef(namespace=f"{scheme}://{authority}", name=path.lstrip("/") or authority)
 
 
-def _url_dataset_without_credentials(parsed: SplitResult, decoded: bool) -> Optional[DatasetRef]:
+def _url_dataset_without_credentials(
+    parsed: SplitResult, decoded: bool, service_tokens: bool
+) -> Optional[DatasetRef]:
     """The dataset of a ``scheme://authority`` location without its credentials, or ``None``."""
     # An ``@`` past the authority: a password holding ``/``, ``?`` or ``#`` ended the
     # authority before its ``@``, so the authority may hold part of the user information.
     if "@" in parsed.path or "@" in parsed.query or "@" in parsed.fragment:
         return None
-    authority = _authority_without_user_information(parsed.scheme, parsed.netloc)
+    authority = _authority_without_user_information(parsed.scheme, parsed.netloc, service_tokens)
     # The host and port, without a container kept before an ``@``, and the path, as written and
     # percent-decoded.
     kept = (authority.rpartition("@")[2], parsed.path)
-    if any(_holds_credential(part) or _holds_credential(unquote(part)) for part in kept):
+    if any(
+        _holds_credential(text, service_tokens) for part in kept for text in (part, unquote(part))
+    ):
         return None
-    if decoded and any(_decodes_to_a_credential(part) for part in kept):
+    if decoded and any(_decodes_to_a_credential(part, service_tokens) for part in kept):
         return None
     return _url_dataset(parsed.scheme, authority, parsed.path)
 
@@ -268,13 +280,15 @@ _PARTITION_FOLDER = re.compile(
 )
 
 
-def _holds_credential(text: str) -> bool:
+def _holds_credential(text: str, service_tokens: bool = True) -> bool:
     """Whether *text* holds a credential either of the engine's checks reads in it.
 
     A partition folder named for a time or a partition (``date_key=20260101``) is left out of the
     connection-string reading only: a pasted key is looked for in all of *text*.
     """
-    return credential_value(text) or credential_dsn(_PARTITION_FOLDER.sub("x", text))
+    return credential_value(text, service_tokens=service_tokens) or credential_dsn(
+        _PARTITION_FOLDER.sub("x", text)
+    )
 
 
 def holds_credential(text: str) -> bool:
@@ -292,6 +306,7 @@ def dataset_for_expose(
     *,
     with_credentials: bool = False,
     decoded: bool = True,
+    service_tokens: bool = True,
 ) -> DatasetRef:
     """The OpenLineage dataset the expose *expose_id* of a FLUID contract is written to.
 
@@ -302,8 +317,8 @@ def dataset_for_expose(
     id, so a run can still report *that* it produced something. So is one whose
     first location is a mapping or a list, whose text could hold anything, or
     is keyed by a credential's name (``password``, ``token``), which no FLUID
-    binding location declares. *with_credentials* and *decoded* are
-    :func:`dataset_ref_for_binding`'s, for the record of an earlier plan.
+    binding location declares. *with_credentials*, *decoded* and *service_tokens*
+    are :func:`dataset_ref_for_binding`'s, for the record of an earlier plan.
     """
     for expose in contract_document.get("exposes", []):
         if expose.get("exposeId") == expose_id:
@@ -315,7 +330,10 @@ def dataset_for_expose(
                 ):
                     return DatasetRef(namespace="flux", name=expose_id)
                 ref = dataset_ref_for_binding(
-                    str(first), with_credentials=with_credentials, decoded=decoded
+                    str(first),
+                    with_credentials=with_credentials,
+                    decoded=decoded,
+                    service_tokens=service_tokens,
                 )
                 return ref if ref is not None else DatasetRef(namespace="flux", name=expose_id)
     return DatasetRef(namespace="flux", name=expose_id)

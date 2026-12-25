@@ -498,7 +498,7 @@ def _plain(value: Any, where: str, code: ErrorCode, *, depth: int, path: Tuple[s
                 raise FluxError(
                     code,
                     f"{here} has the key {_shown(key)!r}, which names a credential: a bundle "
-                    "never holds one, so a plugin reads it from its own environment",
+                    "never holds one, and a plugin gets none, so take it out",
                 )
         for key in sorted(keys):
             found[key] = _plain(
@@ -514,10 +514,9 @@ def _plain(value: Any, where: str, code: ErrorCode, *, depth: int, path: Tuple[s
         if credential_value(value):
             raise FluxError(
                 code,
-                f"{here} holds a value that is a credential (a URL with user information or a "
-                "signature in its query, a password pair, a bearer token, a JWT, an access key, or a private "
-                "key): a bundle never holds "
-                "one, so a plugin reads it from its own environment",
+                f"{here} holds a value that has the shape of a credential (a URL with user information or a "
+                "signature in its query, a password pair, a bearer token, a JWT, an access key, a service's "
+                "token, or a private key): a bundle never holds one, and a plugin gets none, so take it out",
             )
         return value
     _refuse_unsafe_integer(value, here)
