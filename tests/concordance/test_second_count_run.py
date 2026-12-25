@@ -13,8 +13,11 @@ Of the date and link lines, these runs hold ``lifetime:``, ``within:`` on a date
 ``sentinel:`` and ``asOf:``. Periods, outer levels of a chain, ``bridge:`` and the ``pairs``
 line of an association are compared in ``test_second_count_dates.py``.
 
-One more run hides a table (EXPR-SPEC-2 section 9): the lines that read it are listed as not
-scored, with the reason, and every other line is counted as usual.
+More runs hide a table (EXPR-SPEC-2 section 9): the lines that read it are listed as not scored,
+with the reason, and every other line is counted as usual.
+
+``verify`` holds a period whose start is after its parent's end, which the second count breaks, so
+those rows are added to the second count's numbers wherever a period line is compared.
 
 Uncompared: ``calendar:``, ``exposure:`` and the ``rows:<side>`` lines of an association (their
 numbers are distances from a shape of a profile); the lines of a projected history
@@ -48,6 +51,7 @@ from .second_count import (
     history_lines,
     link_lines,
     not_scored,
+    period_start_past_end,
     relationship_checks,
     undecided,
     unique_key,
@@ -300,6 +304,36 @@ def _set(run: Path, expose: str, column: str, value: Any, where: Any = None) -> 
     _write_lines(run, expose, rows)
 
 
+def _end_on_trial(run: Path) -> None:
+    """Close one subscription's last version, and date invoices on its start, its end and the day
+    before the end.
+
+    Every invoice the run writes is dated after the history, so without this no version's end
+    decides what an as-of link finds.
+    """
+    written = _written(run, "subscription_version")
+    natural, start, end = (
+        written.index(column) for column in ("subscription_id", "valid_from", "valid_to")
+    )
+    versions = _lines_of(run, "subscription_version")
+    by_entity: Dict[Any, List[List[Any]]] = {}
+    for row in sorted(versions, key=lambda row: row[start]):
+        by_entity.setdefault(row[natural], []).append(row)
+    last = next(
+        group[-1]
+        for group in by_entity.values()
+        if group[-1][end] is None and [row[end] for row in group].count(None) == 1
+    )
+    last[end] = "2026-06-30"
+    _write_lines(run, "subscription_version", versions)
+    invoices = _written(run, "invoice")
+    rows = _lines_of(run, "invoice")
+    for row, date in zip(rows[3:6], (last[start], "2026-06-30", "2026-06-29"), strict=True):
+        row[invoices.index("subscription_id")] = last[natural]
+        row[invoices.index("invoice_date")] = date
+    _write_lines(run, "invoice", rows)
+
+
 def _break_dates(run: Path, name: str) -> None:
     """Put a row against each date and link line of the bundle."""
     before = "2020-01-01"
@@ -403,6 +437,10 @@ def _grouped(
         for count in (history_lines, counts_lines, date_lines, link_lines):
             held = count(con, contract, bundle, expose)
             out.update({(expose, name): line for name, line in held.items()})
+        # ``verify``'s known excess on a period line.
+        for name, past in period_start_past_end(con, contract, bundle, expose).items():
+            low, high, total = out[(expose, name)]
+            out[(expose, name)] = (low + past, high + past, total)
     return out
 
 
@@ -432,6 +470,8 @@ def _rules_alike(
     for key, (covered, violating) in counted.items():
         expected = (len(covered) - len(violating), len(covered))
         assert (lines[key]["satisfied"], lines[key]["total"]) == expected, key
+    # A rule left out of the count is one ``verify`` prints all the same.
+    assert uncounted <= set(lines), uncounted - set(lines)
     # What is left are lines of the forms this count does not cover.
     for expose, rule in set(lines) - set(counted) - set(grouped) - uncounted:
         assert rule.startswith(OTHER_PREFIXES), (expose, rule)
@@ -528,6 +568,7 @@ def test_a_run_s_rule_lines_are_counted_alike(
     _break_dates(run, name)
     if name == "history-asof":
         _part_from_two_open(run)
+        _end_on_trial(run)
     monkeypatch.setattr(verify_stage, "component_mismatches", lambda *_: ())
     code, found = _verify(common, capsys)
     assert code != 0
@@ -711,3 +752,80 @@ def test_the_lines_beside_a_hidden_table_are_counted_alike(
     assert code != 0
     held(found)
     assert _rules_alike(_load(run, contract), contract, bundle, found) == scored
+
+
+#: For each hidden table of ``library-dependencies``: the date and link lines still scored, the
+#: lines listed as not scored, and the hidden table's own lines that are listed with them.
+_HIDDEN = {
+    "desk": (
+        {("branch", "lifetime:opened_on.closed_on"), ("loan", "within:branch.loaned_on")},
+        {
+            "loan.label_of_desk",
+            "member_version.member_desk_label",
+            "visit.visit_desk_label",
+            "visit.link:desk",
+            "visit.sentinel:desk.desk_label",
+        },
+        set(),
+    ),
+    "branch": (
+        {("visit", "link:desk"), ("visit", "sentinel:desk.desk_label")},
+        {
+            "loan.within:branch.loaned_on",
+            "book.code_of_branch",
+            "book.branch.quarter",
+            "loan.loan_branch_code",
+        },
+        {"branch.lifetime:opened_on.closed_on"},
+    ),
+}
+
+
+@pytest.mark.parametrize("table", sorted(_HIDDEN))
+def test_date_and_link_lines_beside_a_hidden_table_are_counted_alike(
+    table: str, tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "bundle"
+    shutil.copytree(FIXTURES / "library-dependencies", folder)
+
+    def hide(document: Dict[str, Any]) -> None:
+        document["extensions"][_NAMESPACE]["emits"][table]["hidden"] = True
+
+    edit_simulation(folder, hide)
+    contract = yaml.safe_load((folder / BUNDLES["library-dependencies"]).read_text("utf-8"))
+    bundle = yaml.safe_load((folder / "simulation.flux.yml").read_text("utf-8"))
+    run, common = _apply(folder, tmp_path / "state", capsys)
+    scored, left_out, own = _HIDDEN[table]
+    listed = not_scored(contract, bundle)
+    assert {f"{expose}.{rule}" for expose, rule in listed} == left_out
+    assert {x for x in _compared(contract, bundle) if x[1].startswith(FORMS)} == scored
+
+    def held(found: Dict[str, Any]) -> None:
+        """``verify`` prints the scored date and link lines and lists the others."""
+        emits = found["rules"]["emits"]
+        printed = {(e, x["rule"]) for e, lines in emits.items() for x in lines}
+        assert {x for x in printed if x[1].startswith(FORMS)} == scored
+        # A date line is listed under ``fact``, every other under ``rule``.
+        reasons = {
+            x.get("rule") or x["fact"]: x["reason"].partition(";")[0]
+            for x in found["rules"]["notScored"]
+        }
+        assert reasons == dict.fromkeys(left_out | own, f"it reads the hidden table {table}")
+
+    code, found = _verify(common, capsys)
+    assert code == 0
+    held(found)
+    allowed = ALLOWED["library-dependencies"]
+    assert _rules_alike(_load(run, contract), contract, bundle, found) == allowed
+
+    if table != "branch":
+        _set(run, "branch", "closed_on", "2020-01-01")
+    _set(run, "loan", "loaned_on", "2020-01-01")
+    _set(run, "visit", "age", 1, lambda row: row["desk_id"] is not None)
+    _set(run, "visit", "desk_label", 5, lambda row: row["desk_id"] is None)
+    monkeypatch.setattr(verify_stage, "component_mismatches", lambda *_: ())
+    code, found = _verify(common, capsys)
+    assert code != 0
+    held(found)
+    violated = _rules_alike(_load(run, contract), contract, bundle, found)
+    assert {x for x in violated if x[1].startswith(FORMS)} == scored

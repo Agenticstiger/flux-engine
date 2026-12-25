@@ -416,7 +416,8 @@ class _Forms:
             if entry.get("lifetime") is True:
                 periods.setdefault(entry["emit"], []).append(entry["relationship"].split("."))
         for entry in ties:
-            date = None if entry.get("lifetime") is True else entry.get("date")
+            # An entry without `lifetime: true` names a date.
+            date = None if entry.get("lifetime") is True else entry["date"]
             waiting, seen = [entry["relationship"].split(".")], set()
             while waiting:
                 names = waiting.pop()

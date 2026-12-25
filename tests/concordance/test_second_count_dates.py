@@ -10,6 +10,10 @@ lines there are is what the declarations call for, never what ``verify`` lists. 
 documents leave a row open the second count gives a low and a high number and ``verify`` must lie
 between them.
 
+``verify`` holds a period whose start is after its parent's end, which the second count breaks, so
+those rows are added to the second count's numbers. The known fault is held in
+``test_second_count_gaps.py``.
+
 Uncompared: ``calendar:``, ``exposure:`` and the ``rows:<side>`` lines of an association (their
 numbers are distances from a shape of a profile); the lines of a projected history
 (``snapshot:``, ``event:``, ``period:``); history lines under a parent that is itself a history;
@@ -20,6 +24,7 @@ arithmetic.
 from __future__ import annotations
 
 import importlib
+from datetime import timedelta
 from typing import Any, Dict, List, Set, Tuple
 
 import pytest
@@ -33,7 +38,7 @@ from flux_engine.seam.date_lines import contract_step
 from flux_engine.seam.date_lines import date_lines as planned_lines
 from flux_engine.seam.dates import read_lifetimes_block, read_within_block
 
-from .second_count import date_lines, declared, link_lines
+from .second_count import date_lines, declared, link_lines, period_start_past_end
 from .second_count import worlds_dates as worlds
 from .test_second_count_rows import BREAKS, SEEDS, _load
 
@@ -97,12 +102,19 @@ def _second(tables: Tables, variant: str) -> Dict[Tuple[str, str], Tuple[int, in
         for count in (date_lines, link_lines):
             held = count(con, contract, bundle, expose)
             out.update({(expose, name): line for name, line in held.items()})
+        for name, past in period_start_past_end(con, contract, bundle, expose).items():
+            low, high, total = out[(expose, name)]
+            out[(expose, name)] = (low + past, high + past, total)
     return out
 
 
 def _compare(tables: Tables, variant: str) -> Set[Tuple[str, str]]:
     """Compare every line over *tables*, and give the lines that some row breaks."""
-    stored = worlds.written(tables, variant)
+    return _compare_written(worlds.written(tables, variant), variant)
+
+
+def _compare_written(stored: Tables, variant: str) -> Set[Tuple[str, str]]:
+    """:func:`_compare` over rows as a run writes them."""
     counted, lines = _second(stored, variant), _engine(stored, variant)
     assert sorted(counted) == sorted(lines)
     for key, (low, high, total) in counted.items():
@@ -160,3 +172,19 @@ def test_a_visit_without_a_day_is_not_covered() -> None:
     tables["visit"][0][list(worlds.TYPES["visit"]).index("visited_on")] = None
     covered, second = _both(tables, ("visit", "within:membership.visited_on"))
     assert covered == second == len(tables["visit"]) - 1
+
+
+def test_the_midnight_after_a_date_end_is_outside_the_period() -> None:
+    """A DATE end holds its whole day: the next midnight is the first instant after it."""
+    tables = worlds.right_rows(0)
+    member = list(worlds.TYPES["membership"])
+    ended = next(row for row in tables["membership"] if row[member.index("ended_on")])
+    stored = worlds.written(tables, "timestamps")
+    visit = list(worlds.TYPES["visit"])
+    row = next(row for row in stored["visit"] if row[visit.index("membership_id")] == ended[0])
+    day = ended[member.index("ended_on")] + timedelta(days=1)
+    row[visit.index("visited_on")] = f"{day.isoformat()}T00:00:00.000Z"
+    key = ("visit", "within:membership.visited_on")
+    assert key in _compare_written(stored, "timestamps")
+    total = len(stored["visit"])
+    assert _engine(stored, "timestamps")[key] == (total - 1, total)

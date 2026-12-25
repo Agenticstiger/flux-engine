@@ -4,7 +4,7 @@
 """A second count of data rules in DuckDB SQL, written from the specification documents."""
 
 from .declared import declared, not_scored, undecided
-from .sql_dates import date_lines
+from .sql_dates import date_lines, period_start_past_end
 from .sql_history import counts_lines, history_lines
 from .sql_integrity import (
     found,
@@ -41,6 +41,7 @@ __all__ = [
     "not_scored",
     "nulls",
     "one_to_one",
+    "period_start_past_end",
     "relationship_checks",
     "undecided",
     "unique",

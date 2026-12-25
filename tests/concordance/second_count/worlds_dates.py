@@ -213,7 +213,8 @@ def written(tables, variant):
     return out
 
 
-#: The ends that may be NULL; no start and no visit's day ever is.
+#: Right rows hold NULL only as the end of an open period. A broken cell may be NULL anywhere,
+#: a start and a visit's day too, and such a row is then not covered.
 
 
 def _another(rng, column):

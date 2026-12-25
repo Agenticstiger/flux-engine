@@ -56,6 +56,7 @@ def _version_on(con, contract, namespace, target, row, date, date_type):
     if len(histories) != 1:
         raise NotImplementedError("an asOf link into a table without one history entry")
     chain = histories[0].get("chain", "nextStart")
+    open_end = histories[0].get("openEnd")
     _, start, end = _window(contract, target)
     types = columns(con, target)
     s, u = f"{row}.{quote(start)}", f"{row}.{quote(end)}"
@@ -69,7 +70,11 @@ def _version_on(con, contract, namespace, target, row, date, date_type):
         inside = f"{moment} < {stops} + INTERVAL 1 DAY"
     else:
         raise NotImplementedError(f"chain {chain} over {types[end]}")
-    return f"{moment} >= {begins} AND ({u} IS NULL OR {inside})"
+    # An open version's end is NULL or the entry's openEnd, read as the column's type.
+    is_open = f"{u} IS NULL"
+    if open_end is not None:
+        is_open += f" OR {u} = CAST({literal(open_end)} AS {types[end]})"
+    return f"{moment} >= {begins} AND ({is_open} OR {inside})"
 
 
 def follow(con, contract, namespace, expose_id, names, dated=True):
@@ -134,7 +139,7 @@ def _link(con, contract, namespace, expose_id, spec):
 
 
 def _sentinel(con, contract, namespace, expose_id, spec):
-    text, alias, _, as_of = follow(con, contract, namespace, expose_id, spec["path"])
+    text, alias, _, _ = follow(con, contract, namespace, expose_id, spec["path"])
     types = columns(con, expose_id)
     column = spec["column"]
     covered = f"{alias}._row IS NULL"
@@ -148,10 +153,7 @@ def _sentinel(con, contract, namespace, expose_id, spec):
     value = f"CAST({literal(spec['text'])} AS {types[column]})"
     holds = f"e.{quote(column)} IS NOT DISTINCT FROM {value}"
     sql = f"SELECT DISTINCT e._row, {holds} FROM {text} WHERE {covered}"
-    rows = one_per_row(con, sql)
-    if as_of and not rows and has_rows(con, expose_id):
-        return None
-    return _bounds([row[1] for row in rows])
+    return _bounds([row[1] for row in one_per_row(con, sql)])
 
 
 def _pairs(con, contract, expose_id, spec):
@@ -198,11 +200,11 @@ def link_lines(con, contract, bundle, expose_id):
         if spec["form"] == "link":
             result[name] = _link(con, contract, namespace, expose_id, spec)
         elif spec["form"] == "sentinel":
-            counted = _sentinel(con, contract, namespace, expose_id, spec)
-            if counted is not None:
-                result[name] = counted
+            result[name] = _sentinel(con, contract, namespace, expose_id, spec)
         elif spec["form"] == "pairs":
             result[name] = _pairs(con, contract, expose_id, spec)
         elif spec["form"] == "asOf":
             result[name] = _as_of(con, contract, namespace, expose_id, spec)
+        elif spec["form"] not in ("lifetime", "within", "rows"):
+            raise NotImplementedError(f"the form {spec['form']}")
     return result
