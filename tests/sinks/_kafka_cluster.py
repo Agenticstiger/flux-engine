@@ -124,6 +124,21 @@ def group_coordinator_answers(conf: Mapping[str, Any]) -> bool:
     return bool(found) and found[0].error is None
 
 
+def coordinators(container: str, internal: str) -> Dict[str, int]:
+    """The node that coordinates each transactional id the brokers know, by id.
+
+    Asked with Kafka's own command in *container*, whose brokers answer at *internal*. An id the
+    brokers have forgotten is not in it.
+    """
+    listing = docker(
+        "exec", container, "/opt/kafka/bin/kafka-transactions.sh",
+        "--bootstrap-server", internal, "list", timeout=60,
+    )  # fmt: skip
+    lines = [line.split() for line in listing.splitlines() if line.strip()]
+    assert lines and lines[0][:2] == ["TransactionalId", "Coordinator"], listing
+    return {line[0]: int(line[1]) for line in lines[1:]}
+
+
 # -- Toxiproxy -------------------------------------------------------------------------------
 
 
@@ -319,6 +334,11 @@ class BrokerCluster:
         """The node that leads each partition of *topic*, by partition."""
         found = self.metadata(topic)
         return {number: partition.leader for number, partition in found.partitions.items()}
+
+    def coordinator(self, transactional_id: str, *, asking: int) -> Optional[int]:
+        """The node that coordinates *transactional_id*, as the node *asking* sees it."""
+        name = self.names[asking]
+        return coordinators(name, f"{name}:{INTERNAL_PORT}").get(transactional_id)
 
     def kill(self, node: int) -> None:
         """SIGKILL the node: its connections drop at once and it says nothing to the others."""

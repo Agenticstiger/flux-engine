@@ -11,7 +11,8 @@ with a read-committed consumer, and the stream must be there exactly once, in ea
 whether the delivery rode the fault out or stopped on it and a second run sent the rest:
 
 * a node killed outright (the one that leads partitions, the one that holds the transaction state,
-  each in turn);
+  each in turn), and the one that coordinates the open transaction, which another node takes over;
+* a producer that was idle for so long that the brokers forgot its transactional id;
 * latency on every client connection, the connections reset for a few seconds, the cluster
   unreachable for a while, and its connections held open without a byte moving;
 * one node with a TLS listener and SCRAM-SHA-512: a delivery over it reads back whole, and a wrong
@@ -48,8 +49,15 @@ from flux_engine.sinks.receipts import SinkReceipt  # noqa: E402
 from flux_engine.stages.deliver import deliver_run  # noqa: E402
 from flux_engine.stages.layout import RunLayout  # noqa: E402
 from flux_engine.stages.run import run  # noqa: E402
+from tests.clone.test_kafka_target_live import one_broker  # noqa: E402
 
-from ._kafka_cluster import BrokerCluster, SecureBroker, docker_works  # noqa: E402
+from ._kafka_cluster import (  # noqa: E402
+    BrokerCluster,
+    SecureBroker,
+    coordinators,
+    docker_works,
+    wait_for,
+)
 from .test_kafka_integration import (  # noqa: E402
     EXPOSES,
     FIXTURES,
@@ -59,6 +67,8 @@ from .test_kafka_integration import (  # noqa: E402
     Kept,
     Message,
     _check_topic,
+    _send,
+    _txn_pair,
     read_back,
 )
 
@@ -97,7 +107,9 @@ def brokers() -> Iterator[BrokerCluster]:
 class _Fuse:
     """Fires *fault* once, when the run has queued *after* records, and slows each record.
 
-    With *redirect*, the record that fires it goes to that topic instead of its own.
+    With *redirect*, the record that fires it goes to that topic instead of its own. With
+    *between*, it waits for the first record after a commit, when no transaction is open on the
+    brokers.
     """
 
     def __init__(
@@ -106,8 +118,13 @@ class _Fuse:
         fault: Callable[[], None],
         pause: float,
         redirect: Optional[str] = None,
+        between: bool = False,
     ) -> None:
         self.after, self.fault, self.pause, self.redirect = after, fault, pause, redirect
+        self.between = between
+        #: Whether nothing was sent since the last commit, and the id of the newest producer.
+        self.just_committed = False
+        self.transactional_id = ""
         self.sent = 0
         self.fired = False
 
@@ -131,7 +148,9 @@ class _Fused:
     ) -> None:
         fuse = self.fuse
         fuse.sent += 1
-        if not fuse.fired and fuse.sent >= fuse.after:
+        due = fuse.sent >= fuse.after and (fuse.just_committed or not fuse.between)
+        fuse.just_committed = False
+        if due and not fuse.fired:
             fuse.fired = True
             fuse.fault()
             topic = fuse.redirect or topic
@@ -151,6 +170,7 @@ class _Fused:
 
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         self.inner.commit(topic=topic, records=records, metadata=metadata)
+        self.fuse.just_committed = True
 
     def abort(self) -> None:
         self.inner.abort()
@@ -180,6 +200,8 @@ class _FusedBroker:
         producer = self.inner.transactional_producer(
             transactional_id, group, compression=compression, paced=paced
         )
+        self.fuse.transactional_id = transactional_id
+        self.fuse.just_committed = False
         return _Fused(producer, self.fuse)
 
     def versions(self) -> Mapping[str, str]:
@@ -273,6 +295,107 @@ def test_a_node_killed_in_the_middle_of_a_stream_leaves_each_record_once(
         assert {r.table: r.writer["skipped"] + r.writer["records"] for r in receipts} == counts
     finally:
         brokers.heal([topic for topic in counts if _exists(brokers, topic)])
+
+
+def test_the_coordinator_of_an_open_transaction_dies_and_another_node_takes_over(
+    brokers: BrokerCluster, kept: Kept
+) -> None:
+    """The node that coordinates the stream's own transaction goes down while it is open, and stays
+    down until every record was read back."""
+    prefix = "moved."
+    records, counts = _expected(kept, prefix)
+    was: Dict[str, int] = {}
+
+    def fault() -> None:
+        node = brokers.coordinator(fuse.transactional_id, asking=1)
+        assert node is not None, "the brokers know the open transaction's id"
+        was[fuse.transactional_id] = node
+        brokers.kill(node)
+
+    fuse = _fuse(counts, fault)
+    try:
+        stopped, receipts = _deliver_until_done(
+            kept, _target(brokers.bootstrap, _options(prefix), fuse)
+        )
+        assert len(stopped) <= 1, _said(stopped)
+        assert all(error.code.code.startswith("FLX-35") for error in stopped), _said(stopped)
+        # The stream has finished with the node still down, so another one settled its transaction.
+        ((moved, dead),) = was.items()
+        alive = next(number for number in brokers.names if number != dead)
+        now = brokers.coordinator(moved, asking=alive)
+        assert now is not None and now != dead
+        _every_record_once(brokers, records, counts)
+        assert {r.table: r.writer["skipped"] + r.writer["records"] for r in receipts} == counts
+    finally:
+        brokers.heal([topic for topic in counts if _exists(brokers, topic)])
+
+
+@pytest.fixture(scope="module")
+def forgetful() -> Iterator[Any]:
+    """A broker that forgets a transactional id idle for four seconds, a week by default
+    (``transactional.id.expiration.ms``). It keeps the id while its transaction is open, so only
+    the first call of the next transaction can meet it."""
+    with one_broker(
+        KAFKA_TRANSACTIONAL_ID_EXPIRATION_MS="4000",
+        KAFKA_TRANSACTION_REMOVE_EXPIRED_TRANSACTION_CLEANUP_INTERVAL_MS="1000",
+    ) as cluster:
+        yield cluster
+
+
+def _until_forgotten(cluster: Any, transactional_id: str) -> None:
+    wait_for(
+        "the brokers to forget the id",
+        lambda: transactional_id not in coordinators(cluster.container, cluster.internal),
+        60,
+    )
+
+
+def _says_why_and_what_is_left(text: str) -> None:
+    # INVALID_PRODUCER_ID_MAPPING, in the client's words.
+    assert "not currently assigned to its transactional id" in text, text
+    assert "had already failed" in text, text
+    assert "the transaction was aborted" in text, text
+    assert "a new delivery resumes after the last commit" in text, text
+
+
+def test_a_producer_whose_id_the_brokers_forgot_aborts_and_a_new_run_sends_the_rest_once(
+    forgetful: Any, kept: Kept
+) -> None:
+    """The client meets it while the sink still queues records."""
+    prefix = "idle."
+    records, counts = _expected(kept, prefix)
+    fuse = _fuse(counts, lambda: _until_forgotten(forgetful, fuse.transactional_id))
+    fuse.between = True
+    options = _options(prefix, **{"replication-factor": "1", "commit-every": "0.5"})
+    stopped, receipts = _deliver_until_done(kept, _target(forgetful.bootstrap, options, fuse))
+    assert fuse.fired and len(stopped) == 1, _said(stopped)
+    assert stopped[0].code.code == "FLX-3505"
+    _says_why_and_what_is_left(str(stopped[0]))
+    found = read_back(Cluster(forgetful.bootstrap, ""), counts)
+    for topic, expected in records.items():
+        _check_topic(found[topic], expected)
+    assert {r.table: r.writer["skipped"] + r.writer["records"] for r in receipts} == counts
+
+
+def test_a_short_transaction_that_meets_a_forgotten_id_says_the_same_and_leaves_nothing(
+    forgetful: Any,
+) -> None:
+    """All its records are queued before the brokers answer, as in a tick of a clone, whose commit
+    this is: the client drops them, and the flush reports it."""
+    cluster = Cluster(forgetful.bootstrap, "")
+    broker, topic, transactional_id = _txn_pair(cluster)
+    txn = broker.transactional_producer(transactional_id, transactional_id)
+    try:
+        _send(txn, topic, 5)
+        txn.commit_records()
+        _until_forgotten(forgetful, transactional_id)
+        with pytest.raises(FluxError) as caught:
+            _send(txn, topic, 20)
+            txn.commit_records()
+        _says_why_and_what_is_left(str(caught.value))
+    finally:
+        txn.close()
+    assert len(read_back(cluster, {topic: 5})[topic]) == 5, "only the first transaction's records"
 
 
 def _exists(brokers: BrokerCluster, topic: str) -> bool:
