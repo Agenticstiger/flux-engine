@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import shutil
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
@@ -21,6 +22,7 @@ import pytest
 import yaml
 
 from flux_engine.cli import main
+from tests.bundles import edit_simulation, repin_contract
 
 from .second_count import (
     check_rows,
@@ -414,3 +416,55 @@ def test_a_run_s_rule_lines_are_counted_alike(
     assert _rules_alike(con, contract, bundle, found) == set(declared(contract, bundle))
     broken = {(repeated[0], (repeated[1],))} if repeated else set()
     assert _integrity_alike(con, contract, bundle, found) == (FAILING.get(name, set()), broken)
+
+
+def _only_counted(target: Path, case: str) -> str:
+    """Copy ``counts-invoices`` with one more rule on ``account``, and give the rule's id.
+
+    The rule only counts an account's invoices: no other rule of ``account`` reads a column of
+    ``invoice``.
+    """
+    shutil.copytree(FIXTURES / "counts-invoices", target)
+    path = target / BUNDLES["counts-invoices"]
+    if case == "contract aggregate":
+        contract = yaml.safe_load(path.read_text("utf-8"))
+        (account,) = [x for x in contract["exposes"] if x["exposeId"] == "account"]
+        account["contract"]["schema"].append(
+            {"name": "invoice_count", "type": "INT", "required": True}
+        )
+        count = {"function": "count", "from": "invoice", "via": "account"}
+        account["contract"]["invariants"] = [
+            {"id": "account_invoice_count", "derive": "invoice_count", "aggregate": count}
+        ]
+        path.write_text(yaml.safe_dump(contract, sort_keys=False), "utf-8")
+        repin_contract(path, target / "simulation.flux.yml", "retail.invoice_book")
+        return "account_invoice_count"
+    rule = {
+        "id": "open_has_one",
+        "language": "flux-expr/2",
+        "check": "status = 'closed' OR COUNT(CHILDREN.invoice) > 0",
+        "mustBe": 0,
+        "unit": "rows",
+    }
+
+    def add(document: Dict[str, Any]) -> None:
+        document["extensions"][_NAMESPACE]["emits"]["account"]["rules"] = [rule]
+
+    edit_simulation(target, add)
+    return "open_has_one"
+
+
+@pytest.mark.parametrize("case", ["bundle check", "contract aggregate"])
+def test_a_rule_that_only_counts_a_child_s_rows_is_counted_alike(
+    case: str, tmp_path: Path, capsys: Any
+) -> None:
+    folder = tmp_path / "bundle"
+    name = _only_counted(folder, case)
+    contract = yaml.safe_load((folder / BUNDLES["counts-invoices"]).read_text("utf-8"))
+    bundle = yaml.safe_load((folder / "simulation.flux.yml").read_text("utf-8"))
+    run, common = _apply(folder, tmp_path / "state", capsys)
+
+    code, found = _verify(common, capsys)
+    assert _rules_alike(_load(run, contract), contract, bundle, found) == set()
+    (line,) = [x for x in found["rules"]["emits"]["account"] if x["rule"] == name]
+    assert (code, line["satisfied"], line["total"]) == (0, 300, 300)
