@@ -43,6 +43,7 @@ from tests.clone.test_kafka_target_live import (  # noqa: E402
     run_clone,
     target_of,
 )
+from tests.docker_leftovers import labels  # noqa: E402
 from tests.sinks.test_kafka_integration import _docker_works  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
@@ -72,7 +73,7 @@ def _reaches(container_ip: str, port: int, *network: str) -> bool:
     name = f"{PREFIX}probe-{uuid.uuid4().hex[:8]}"
     try:
         answer = _docker(
-            "run", "--rm", "--name", name, *network, "--entrypoint", "sh", lb.IMAGE, "-c",
+            "run", "--rm", *labels(), "--name", name, *network, "--entrypoint", "sh", lb.IMAGE, "-c",
             f"nc -w 3 {container_ip} {port} < /dev/null; echo rc=$?",
             timeout=60,
         )  # fmt: skip
@@ -141,7 +142,7 @@ def test_the_broker_answers_on_the_loopback_takes_a_clones_ticks_and_is_gone_aft
         assert _reaches(ip, 9093, "--network", f"{PREFIX}{run_id}"), "the check can see the broker"
         assert not _reaches(ip, 9093), "a container on the default network cannot reach it"
         other = f"{PREFIX}other-{run_id}"
-        _docker("network", "create", other)
+        _docker("network", "create", *labels(), other)
         try:
             assert not _reaches(ip, 9093, "--network", other), "nor can one on another network"
         finally:

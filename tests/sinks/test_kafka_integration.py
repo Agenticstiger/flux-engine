@@ -80,6 +80,7 @@ from flux_engine.sinks.receipts import SinkReceipt  # noqa: E402
 from flux_engine.stages.deliver import deliver_run, write_progress, write_receipts  # noqa: E402
 from flux_engine.stages.layout import RunLayout  # noqa: E402
 from flux_engine.stages.run import run  # noqa: E402
+from tests.docker_leftovers import labels  # noqa: E402
 
 from ._kafka_fakes import java_partition, plain_broker  # noqa: E402
 
@@ -146,9 +147,9 @@ def cluster() -> Iterator[Cluster]:
     network, broker, registry = (f"flux-sink-{kind}-{tag}" for kind in ("net", "kafka", "registry"))
     port, registry_port = _free_port(), _free_port()
     try:
-        _docker("network", "create", network)
+        _docker("network", "create", *labels(), network)
         _docker(
-            "run", "-d", "--name", broker, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
+            "run", "-d", *labels(), "--name", broker, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
             "-e", "KAFKA_NODE_ID=1",
             "-e", "KAFKA_PROCESS_ROLES=broker,controller",
             "-e", f"KAFKA_LISTENERS=INTERNAL://:19092,EXTERNAL://:{port},CONTROLLER://:9093",
@@ -167,7 +168,7 @@ def cluster() -> Iterator[Cluster]:
             KAFKA_IMAGE,
         )  # fmt: skip
         _docker(
-            "run", "-d", "--name", registry, "--network", network,
+            "run", "-d", *labels(), "--name", registry, "--network", network,
             "-p", f"127.0.0.1:{registry_port}:8081",
             "-e", f"KARAPACE_BOOTSTRAP_URI={broker}:19092",
             "-e", "KARAPACE_HOST=0.0.0.0",
@@ -1054,10 +1055,10 @@ def three_brokers() -> Iterator[str]:
     cluster_id = base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("=")
     voters = ",".join(f"{node}@{name}:9093" for node, name in enumerate(names, 1))
     try:
-        _docker("network", "create", network)
+        _docker("network", "create", *labels(), network)
         for node, (name, port) in enumerate(zip(names, ports, strict=True), 1):
             _docker(
-                "run", "-d", "--name", name, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
+                "run", "-d", *labels(), "--name", name, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
                 "-e", f"KAFKA_NODE_ID={node}",
                 "-e", "KAFKA_PROCESS_ROLES=broker,controller",
                 "-e", f"CLUSTER_ID={cluster_id}",
@@ -1307,9 +1308,9 @@ def fresh_broker() -> Iterator[str]:
     network, name = f"flux-sink-netf-{tag}", f"flux-sink-kafkaf-{tag}"
     port = _free_port()
     try:
-        _docker("network", "create", network)
+        _docker("network", "create", *labels(), network)
         _docker(
-            "run", "-d", "--name", name, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
+            "run", "-d", *labels(), "--name", name, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
             "-e", "KAFKA_NODE_ID=1",
             "-e", "KAFKA_PROCESS_ROLES=broker,controller",
             "-e", f"KAFKA_LISTENERS=INTERNAL://:19092,EXTERNAL://:{port},CONTROLLER://:9093",

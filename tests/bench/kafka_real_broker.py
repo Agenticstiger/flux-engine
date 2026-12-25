@@ -70,6 +70,7 @@ from flux_engine.sinks._kafka_broker import (
 from flux_engine.sinks._kafka_serdes import ConfluentSerdes
 from flux_engine.sinks.kafka import KafkaSettings, KafkaTarget
 from flux_engine.stages.deliver import deliver_run
+from tests.docker_leftovers import labels
 
 from ._kafka_streams import Prepared, generate
 
@@ -114,9 +115,9 @@ class Cluster:
         self.bootstrap = f"127.0.0.1:{port}"
         self.url = f"http://127.0.0.1:{registry_port}"
         try:
-            _docker("network", "create", self.network)
+            _docker("network", "create", *labels(), self.network)
             _docker(
-                "run", "-d", "--name", self.broker, "--network", self.network,
+                "run", "-d", *labels(), "--name", self.broker, "--network", self.network,
                 "-p", f"127.0.0.1:{port}:{port}",
                 "-e", "KAFKA_NODE_ID=1",
                 "-e", "KAFKA_PROCESS_ROLES=broker,controller",
@@ -138,7 +139,7 @@ class Cluster:
                 KAFKA_IMAGE,
             )  # fmt: skip
             _docker(
-                "run", "-d", "--name", self.registry, "--network", self.network,
+                "run", "-d", *labels(), "--name", self.registry, "--network", self.network,
                 "-p", f"127.0.0.1:{registry_port}:8081",
                 "-e", f"KARAPACE_BOOTSTRAP_URI={self.broker}:19092",
                 "-e", "KARAPACE_HOST=0.0.0.0",

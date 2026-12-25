@@ -32,6 +32,7 @@ from flux_engine.api.emit import EmitHeader
 from flux_engine.core.canonical import sha256_hex
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks.receipts import SinkReceipt, StreamContext
+from tests.docker_leftovers import labels
 
 from .conftest import compiled, expected_ref, header_of, pyarrow_or_skip, rendered
 
@@ -642,7 +643,7 @@ def postgres_uri() -> Iterator[str]:
     password = uuid.uuid4().hex
     subprocess.run(
         [
-            "docker", "run", "-d", "--rm", "--name", name,
+            "docker", "run", "-d", "--rm", *labels(), "--name", name,
             "-e", f"POSTGRES_PASSWORD={password}", "-e", "POSTGRES_DB=sim",
             "-p", f"127.0.0.1:{port}:5432", "postgres:17-alpine",
         ],

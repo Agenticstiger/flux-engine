@@ -22,7 +22,9 @@ fork; read `origin` wherever this page says `upstream`.
 `make test-fast` runs every test except the ones marked `slow`. It takes
 about a minute on a 16-core workstation and a few minutes on a laptop.
 `uv run pytest` runs the whole suite, slow tests included, and takes tens of
-minutes, so leave that to CI unless you are chasing a slow-test failure.
+minutes, so leave that to CI unless you are chasing a slow-test failure. Among
+the slow tests are those that start Kafka and other services in Docker when it is
+running; `-m "not slow"` leaves them out, for one folder too.
 
 The FLUX specification repository is optional. Only the tests that read its
 example bundles need it: clone it next to this repository

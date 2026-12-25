@@ -17,6 +17,8 @@ removed with it when the ``with`` block ends or fails:
   certificate authority and server certificate it presents.
 
 Images are pinned by digest. Nothing here touches a container, volume or network it did not start.
+A run that is stopped before its ``with`` block ends is cleaned up after by
+:mod:`tests.docker_leftovers`.
 """
 
 from __future__ import annotations
@@ -38,6 +40,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from confluent_kafka import Consumer, TopicPartition
 from confluent_kafka.admin import AdminClient
+
+from tests.docker_leftovers import labels
 
 KAFKA_IMAGE = (
     "apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f"
@@ -213,7 +217,7 @@ class BrokerCluster:
 
     def __enter__(self) -> "BrokerCluster":
         try:
-            docker("network", "create", self.network)
+            docker("network", "create", *labels(), self.network)
             self._start_toxiproxy()
             for number in self.names:
                 self._start_node(number)
@@ -258,7 +262,7 @@ class BrokerCluster:
         for port in self.ports.values():
             publish += ["-p", f"127.0.0.1:{port}:{port}"]
         docker(
-            "run", "-d", "--name", self.toxiproxy_name, "--network", self.network,
+            "run", "-d", *labels(), "--name", self.toxiproxy_name, "--network", self.network,
             "-p", f"127.0.0.1:{self.api_port}:8474", *publish, TOXIPROXY_IMAGE,
         )  # fmt: skip
 
@@ -296,7 +300,9 @@ class BrokerCluster:
         flags: List[str] = []
         for key, value in settings.items():
             flags += ["-e", f"{key}={value}"]
-        docker("run", "-d", "--name", name, "--network", self.network, *flags, KAFKA_IMAGE)
+        docker(
+            "run", "-d", *labels(), "--name", name, "--network", self.network, *flags, KAFKA_IMAGE
+        )
 
     def _all_brokers_known(self) -> bool:
         assert self._admin is not None
@@ -498,10 +504,10 @@ class SingleNode:
             flags += ["-e", f"{key}={value}"]
         for port in ports:
             flags += ["-p", f"127.0.0.1:{port}:{port}"]
-        docker("network", "create", self.network)
+        docker("network", "create", *labels(), self.network)
         docker(
-            "run", "-d", "--name", self.name, "--network", self.network,
-            "--label", "flux-sink-test=1", "-v", f"{mount}:/certs:ro", *flags, KAFKA_IMAGE,
+            "run", "-d", *labels(), "--name", self.name, "--network", self.network,
+            "-v", f"{mount}:/certs:ro", *flags, KAFKA_IMAGE,
         )  # fmt: skip
         wait_for("the broker", self._ready, 180)
 
