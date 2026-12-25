@@ -31,7 +31,6 @@ from .second_count import (
     declared,
     dependency_rows,
     derive_rows,
-    ended_but_open,
     history_lines,
     not_scored,
     relationship_checks,
@@ -322,9 +321,6 @@ def _rules_alike(
     assert set(grouped) == {key for key in lines if key[1].startswith(GROUPED)}
     for key, (low, high, total) in grouped.items():
         satisfied = lines[key]["satisfied"]
-        if key[1] == "history:one_current":
-            # The known excess of ``verify``: see ``ended_but_open``.
-            satisfied -= ended_but_open(con, contract, bundle, key[0])
         assert lines[key]["total"] == total and low <= satisfied <= high, (key, lines[key])
     counted = dict(_counts(con, contract, bundle))
     assert set(counted) | set(grouped) <= set(lines)

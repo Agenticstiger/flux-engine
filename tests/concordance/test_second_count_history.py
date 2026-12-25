@@ -25,7 +25,7 @@ from flux_engine.generator.rules import model_from_contract
 from flux_engine.seam.counts import read_counts_block
 from flux_engine.seam.history import history_entries_of
 
-from .second_count import counts_lines, declared, ended_but_open, history_lines
+from .second_count import counts_lines, declared, history_lines
 from .second_count import worlds_history as worlds
 from .test_second_count_rows import BREAKS, SEEDS, _load
 
@@ -78,19 +78,12 @@ def _cut(row: List[Any], columns: Dict[str, str], kept: List[str]) -> List[Any]:
 def _second(
     tables: Tables, variant: str, bundle: Dict[str, Any], hidden: FrozenSet[Tuple[str, str]]
 ) -> Dict[Tuple[str, str], Tuple[int, int, int]]:
-    """The same lines from DuckDB, as (at least, at most, total) satisfied.
-
-    ``history:one_current`` holds ``ended_but_open`` more entities than the documents give it: the
-    known fault of ``verify``, so that its repair fails the comparison.
-    """
+    """The same lines from DuckDB, as (at least, at most, total) satisfied."""
     contract, types = worlds.contract(variant), worlds.types(variant)
     kept = {n: {c: t for c, t in types[n].items() if (n, c) not in hidden} for n in types}
     rows = {n: [_cut(r, types[n], list(kept[n])) for r in tables[n]] for n in tables}
     con = _load(rows, kept)
     found = history_lines(con, contract, bundle, "vehicle_version")
-    excess = ended_but_open(con, contract, bundle, "vehicle_version")
-    low, high, total = found["history:one_current"]
-    found["history:one_current"] = (low + excess, high + excess, total)
     out = {("vehicle_version", name): held for name, held in found.items()}
     counted = counts_lines(con, contract, bundle, "bay")
     out.update({("bay", name): held for name, held in counted.items()})
@@ -182,3 +175,27 @@ def test_every_history_line_is_broken_somewhere() -> None:
         "counts:depot.minChildren",
         "counts:depot.parentWhen",
     }
+
+
+def test_an_open_version_that_carries_the_end_value_breaks_one_current() -> None:
+    variant = "next start, last version closed"
+    tables = worlds.right_rows(0, variant)
+    columns = list(worlds.TYPES["vehicle_version"])
+    # The first vehicle has ended: its last version carries the value and is closed. Open it.
+    last = [row for row in tables["vehicle_version"] if row[columns.index("vehicle_id")] == 0][-1]
+    if last[columns.index("status")] != "retired" or not last[columns.index("valid_to")]:
+        pytest.fail("the world's first vehicle has not ended")
+    last[columns.index("valid_to")] = None
+    model = model_from_contract(worlds.CONTRACT)
+    stored = {
+        name: stored_rows(model, name, list(worlds.TYPES[name]), rows)
+        for name, rows in tables.items()
+    }
+    entry = worlds.history(variant)
+    extension = {"history": {key: value for key, value in entry.items() if key != "emit"}}
+    source = RuleSource(
+        extension=extension, histories=history_entries_of(extension, "vehicle_version")
+    )
+    found = score_rules(worlds.CONTRACT, "vehicle_version", stored, source)
+    (held,) = [s.holds for s in found.shares if s.rule_id == "history:one_current"]
+    assert (held.satisfied, held.total) == (7, 8)

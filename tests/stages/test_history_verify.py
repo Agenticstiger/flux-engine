@@ -204,6 +204,23 @@ def test_close_last_closed_without_the_value_on_its_last_version_fails() -> None
     assert fails(lines(rows, entry(end=CLOSE)), ONE_CURRENT)
 
 
+def test_close_last_left_open_with_the_value_on_its_last_version_fails() -> None:
+    rows = [
+        row("a", day(0), day(5)),
+        row("a", day(5), None, "ended"),
+        row("b", day(0), None),
+    ]
+    found = lines(rows, entry(end=CLOSE))
+    assert found[ONE_CURRENT] == Holds(1, 2)
+    # The value is on the last version alone, so no other line says it.
+    assert found[ENDED_IS_LAST] == found[NO_GAPS_NO_OVERLAP] == Holds(2, 2)
+
+
+def test_close_last_with_an_open_end_sentinel_and_the_value_fails() -> None:
+    rows = [row("a", day(0), day(5)), row("a", day(5), OPEN, "ended")]
+    assert fails(lines(rows, entry(end=CLOSE, open_end="9999-12-31")), ONE_CURRENT)
+
+
 def test_close_last_with_two_open_versions_fails() -> None:
     rows = [row("a", day(0), None), row("a", day(5), None, "ended")]
     assert fails(lines(rows, entry(end=CLOSE)), ONE_CURRENT)

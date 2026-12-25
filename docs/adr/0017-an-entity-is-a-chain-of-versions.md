@@ -1464,3 +1464,18 @@ version did not meet the condition. `verify` had no line for either key, on any 
   as the run was laid out, and the two lines say so.
 - **Not covered.** An expected-count hook of a generator plugin is given the row of each version. The engine cannot know
   which of its columns the hook reads, so it refuses nothing there.
+
+## Amendment of 2026-12-25: under `closeLast` the end value and a closed end go together
+
+Section 5 closes the last version of an entity that ended under `closeLast`, writes `value` on it, and lets `value` appear
+nowhere else. `verify` failed an entity whose last version was closed without the value, and passed one whose last version
+carried the value and was open. No other line caught that row.
+
+- **`history:one_current`.** With `end.column` and `end.value`, an entity has ended when its last version carries `value`,
+  and under `closeLast` that version is then closed. Under `closeLast`, `history:one_current` fails an entity whose last
+  version carries `value` and is open, and one whose last version is closed and does not carry it.
+- **`history:within_parent`.** An entity whose parent ended by `until` has ended: under `closeLast` its last version is
+  closed, and under `finalVersion` its last version carries `value`, whether that version is closed or not. This says what
+  the line checks already.
+- **What moves.** No row, plan or digest. The engine always writes both, so a right run passes as before, and rows changed
+  after `apply` are refused by the run's digest before a line is read. The line guards the layout itself.
