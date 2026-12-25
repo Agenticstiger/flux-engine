@@ -172,7 +172,7 @@ def _history(emit, chain, **more):
     return {
         "emit": emit,
         "entities": 2,
-        "versions": {"levels": ["1", "2", "3"], "levelWeights": ["0.5", "0.5"]},
+        "versions": {"levels": ["1", "2", "3"], "levelWeights": ["0.4", "0.3", "0.3"]},
         "start": {"bins": ["2024-01-01", "2024-02-01"], "binWeights": ["1"]},
         "length": {"bins": ["30", "200"], "binWeights": ["1"], "closed": "lower"},
         "until": "2025-12-31",
