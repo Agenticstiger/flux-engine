@@ -153,6 +153,19 @@ def test_the_head_is_the_same_for_one_run_single_steps_and_any_split(
     assert clone_status(tmp_path / "split").head == whole.head
 
 
+@pytest.mark.slow
+def test_the_head_after_a_thousand_ticks_is_the_same_for_one_run_and_for_parts(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    whole = _start(recorded, tmp_path, "whole", tick_ms=HOUR_MS, ticks=1000)
+    assert whole.tick == 1000 and sum(whole.rows.values()) > 0
+    _start(recorded, tmp_path, "parts", tick_ms=HOUR_MS, ticks=1)
+    for ticks in (6, 93, 400):
+        step_clone(tmp_path / "parts", ticks=ticks)
+    parts = resume_clone(tmp_path / "parts", ticks=500)
+    assert (parts.tick, parts.head, parts.rows) == (1000, whole.head, whole.rows)
+
+
 def test_the_rows_are_the_same_at_any_tick_size(recorded: Recorded, tmp_path: Path) -> None:
     days = _start(recorded, tmp_path, "days", tick_ms=DAY_MS, ticks=40)
     hours = _start(recorded, tmp_path, "hours", tick_ms=HOUR_MS, ticks=40 * 24)

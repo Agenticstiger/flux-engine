@@ -164,6 +164,7 @@ def test_a_third_party_sink_receives_the_digests_own_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rows: List[Any] = []
+    ahead: List[Any] = []
 
     class Recording:
         name = "recording"
@@ -176,6 +177,8 @@ def test_a_third_party_sink_receives_the_digests_own_rows(
 
                 def open(self, header: Any) -> None:
                     target.header = header
+                    assert context.read_again is not None
+                    ahead.extend(context.read_again())
 
                 def write(self, row: Any) -> None:
                     rows.append(row)
@@ -198,6 +201,7 @@ def test_a_third_party_sink_receives_the_digests_own_rows(
     run_dir = Path(result.artifacts["apply"]["run_dir"])
     on_disk = (run_dir / "emits" / "payment_recovery_moment.ndjson").read_text().splitlines()
     assert rows == [json.loads(line) for line in on_disk]
+    assert ahead == rows, "read ahead of the stream, the rows are the ones the sink is then given"
 
 
 # ---------------------------------------------------------------------------

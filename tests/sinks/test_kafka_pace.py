@@ -197,3 +197,14 @@ def test_negative_event_times_are_waited_for_from_the_first() -> None:
     pacer = make("realtime", clock)
     pacer.start(-86_400_000)
     assert pacer.delay(-86_399_000) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("pace", "event_ms", "wall_ms"),
+    [("max", 1_000, 0), ("realtime", 1_001, 1_001), ("x0.5", 1_001, 2_002), ("x3", 1_000, 334)],
+)
+def test_the_wall_time_an_event_time_takes_is_rounded_up(
+    pace: str, event_ms: int, wall_ms: int
+) -> None:
+    assert parse_pace(pace).wait_ms(event_ms) == wall_ms
+    assert parse_pace(pace).wait_ms(0) == 0

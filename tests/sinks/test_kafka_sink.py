@@ -19,7 +19,7 @@ import sys
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import pytest
 
@@ -28,7 +28,7 @@ from flux_engine.core.digest import DigestRef, build_plan_digest, digest_of_docu
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks import kafka, registry
 from flux_engine.sinks._kafka_broker import ClientSettings, ConfluentBroker, Credentials, TopicInfo
-from flux_engine.sinks._kafka_records import BATCH_ROWS, KafkaRecord
+from flux_engine.sinks._kafka_records import BATCH_ROWS, KafkaRecord, epoch_ms
 from flux_engine.sinks.kafka import Clock, KafkaSettings, KafkaSink, KafkaTarget
 from flux_engine.sinks.receipts import RecordedGrade, SinkReceipt, StreamContext
 from flux_engine.sinks.registry import known_of, open_target
@@ -986,41 +986,290 @@ def test_check_time_refuses_a_record_with_less_than_an_hour_of_the_topics_retent
     sink._times.check([1, 2], [6, 7])
 
 
-@pytest.mark.parametrize("batch", [1, 7, 4096])
-def test_an_old_record_late_in_an_unpaced_stream_is_never_sent_and_stops_the_stream_there(
-    kept: Kept, monkeypatch: pytest.MonkeyPatch, batch: int
-) -> None:
-    """Rows are not in event-time order, so the first record past a limit can come late, in
-    whichever batch of rows it falls."""
-    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
-    batches_of(monkeypatch, batch)
+def _late_old_record(kept: Kept) -> Tuple[int, int, str]:
+    """Where ``device_change`` holds its oldest record, the oldest time before that one, and a
+    ``retention.ms`` that keeps every record before it and not that one."""
     clean = FakeBroker()
     deliver(kept, clean)
     stamps = [stored.timestamp for stored in clean.logs["sim.device_change"]]
     late = stamps.index(min(stamps))
     assert late > 0 and stamps[0] > min(stamps), "the stream's oldest record is not its first"
     inside = min(stamps[:late])
-    retention = str(WALL_2026 - inside + kafka.RETENTION_MARGIN_MS)
+    return late, inside, str(WALL_2026 - inside + kafka.RETENTION_MARGIN_MS)
 
-    def limited() -> FakeBroker:
-        broker = FakeBroker()
-        broker.add_topic("sim.device_change", retention_ms=retention, retention_bytes="-1")
-        return broker
 
-    one = limited()
+def _keeps(retention: str, topic: str = "sim.device_change") -> FakeBroker:
+    broker = FakeBroker()
+    broker.add_topic(topic, retention_ms=retention, retention_bytes="-1")
+    return broker
+
+
+@pytest.mark.parametrize("options", [{}, {"commit-every": "1"}, {"commit-every": "never"}])
+def test_an_old_record_late_in_an_unpaced_stream_refuses_it_before_the_first_record(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch, options: Mapping[str, str]
+) -> None:
+    """Rows are not in event-time order, so the first record past a limit can come late: the
+    times are read ahead of the stream, before a part of it can be committed."""
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    late, _inside, retention = _late_old_record(kept)
+    broker = _keeps(retention)
     with pytest.raises(FluxError) as caught:
-        deliver(kept, one)
-    assert caught.value.code.code == "FLX-3514" and f"retention.ms={retention}" in str(caught.value)
-    assert one.read("sim.device_change") == [], "one transaction: nothing of it is committed"
+        deliver(kept, broker, options, clock=_TickingClock(0.05))
+    assert broker.read("sim.device_change") == [] and broker.committed == {}
+    text = str(caught.value)
+    assert caught.value.code.code == "FLX-3514" and f"retention.ms={retention}" in text
+    assert "; nothing of this stream was sent" in text and "retention.ms=-1" in text
+    assert not [call for call in broker.calls if call[0] in ("begin", "commit")]
+    assert [producer.produced for producer in broker.producers] == [0]
+    assert broker.producers[0].closed
 
-    rolling = limited()
+
+@pytest.mark.parametrize("batch", [1, 7, 4096])
+def test_rows_that_cannot_be_read_again_are_checked_as_they_are_sent(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch, batch: int
+) -> None:
+    """A caller that gives no ``read_again``: the stream stops at the first record past the
+    limit, in whichever batch of rows it falls, and never sends it."""
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    late, inside, retention = _late_old_record(kept)
+    batches_of(monkeypatch, batch)
+
+    def sent(options: Mapping[str, str], clock: FakeClock) -> List[Stored]:
+        broker = _keeps(retention)
+        sink = _sink(kept, target_of(broker, options, clock=clock), "device_change")
+        assert sink.context.read_again is None
+        sink.open(_header(sink))
+        with pytest.raises(FluxError) as caught:
+            for row in kept_rows(kept, "device_change"):
+                sink.write(row)
+            sink.close()
+        sink.close()
+        assert caught.value.code.code == "FLX-3514"
+        assert "nothing of this stream was sent" not in str(caught.value)
+        return broker.read("sim.device_change")
+
+    assert sent({}, FakeClock(WALL_2026)) == [], "one transaction: nothing of it is committed"
+    parts = sent({"commit-every": "1"}, _TickingClock(0.25))
+    assert 0 < len(parts) < late, "the parts committed before the old record are all it sent"
+    assert min(stored.timestamp for stored in parts) >= inside
+
+
+class _AgingClock(FakeClock):
+    """A clock whose wall jumps ahead by *jump* milliseconds after *reads* reads of it, and
+    whose monotonic time reads a quarter of a second later each time."""
+
+    def __init__(self, reads: int, jump: int) -> None:
+        super().__init__(WALL_2026)
+        self.reads, self.jump = reads, jump
+
+    def monotonic(self) -> float:
+        self.now += 0.25
+        return self.now
+
+    def wall_ms(self) -> int:
+        self.reads -= 1
+        return self.wall if self.reads >= 0 else self.wall + self.jump
+
+
+def test_a_record_that_grows_too_old_while_the_stream_is_sent_is_still_not_sent(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The look ahead holds for the moment it is made. A send that takes too long after it is
+    stopped by the check before each batch, and the parts committed by then stay."""
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    batches_of(monkeypatch, 7)
+    late, _inside, _ = _late_old_record(kept)
+    whole = clean_delivery(kept)["sim.device_change"]
+    stamps = [stored.timestamp for stored in whole]
+    fits = str(WALL_2026 - min(stamps) + kafka.RETENTION_MARGIN_MS)
+    broker = _keeps(fits)
+    # One read for the look ahead (the stream is one batch of times), then one for each batch of
+    # seven rows: the clock jumps just before the batch that holds the oldest record.
+    row = int(dict(whole[late].headers)["flux.row"])
+    reads = 1 + row // 7
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {"commit-every": "1"}, clock=_AgingClock(reads, 1))
+    assert caught.value.code.code == "FLX-3514" and f"row {row} " in str(caught.value)
+    assert "nothing of this stream was sent" not in str(caught.value)
+    sent = broker.read("sim.device_change")
+    assert 0 < len(sent) <= late and min(stamps) not in [stored.timestamp for stored in sent]
+
+
+def test_a_resumed_stream_is_refused_for_a_record_still_to_send_and_says_what_the_topic_holds(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    late, _inside, retention = _late_old_record(kept)
+    broker = FakeBroker()
+    broker.failures = [Failure("raise", after=late // 2)]
     with pytest.raises(FluxError):
-        deliver(kept, rolling, {"commit-every": "1"}, clock=_TickingClock(0.25))
-    sent = rolling.read("sim.device_change")
-    assert 0 < len(sent) < late, "the parts committed before the old record are all it sent"
-    assert min(stored.timestamp for stored in sent) >= inside
-    group = rolling.producers[0].group
-    assert json.loads(rolling.committed[(group, "sim.device_change")])["records"] == len(sent)
+        deliver(kept, broker, {"commit-every": "1"}, clock=_TickingClock(0.25))
+    before = broker.read("sim.device_change")
+    assert 0 < len(before) <= late // 2
+    broker.add_topic("sim.device_change", retention_ms=retention, retention_bytes="-1")
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {"commit-every": "1"}, clock=_TickingClock(0.25))
+    assert caught.value.code.code == "FLX-3514"
+    assert (
+        f"nothing more of this stream was sent, and the topic holds {len(before)} of its "
+        in str(caught.value)
+    )
+    assert broker.read("sim.device_change") == before
+
+
+def test_a_resumed_stream_is_not_refused_for_a_record_the_topic_already_holds(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    batches_of(monkeypatch, 16)
+    broker = FakeBroker()
+    options = {"commit-every": "1"}
+
+    def sink_over(rows: List[List[Any]]) -> KafkaSink:
+        target = target_of(broker, options, clock=_TickingClock(0.25))
+        sink = _sink(kept, target, "reading", read_again=lambda: iter(rows))
+        sink.open(_header(sink))
+        return sink
+
+    rows = kept_rows(kept, "reading")
+    broker.failures = [Failure("raise", after=len(rows) // 2)]
+    first = sink_over(rows)
+    assert first.shape.timestamp_column is not None
+    # The oldest rows come first, so the first delivery commits them before it fails.
+    at = first.shape.columns.index(first.shape.timestamp_column)
+    rows.sort(key=lambda row: str(row[at]))
+    with pytest.raises(FluxError):
+        for row in rows:
+            first.write(row)
+    first.close()
+    stamps = [stored.timestamp for stored in broker.read("sim.reading")]
+    done = len(stamps)
+    rest = epoch_ms(rows[done][at], first.shape.types[at], column="t", row=done)
+    assert 0 < done < len(rows) and stamps[0] < rest
+    keep = str(WALL_2026 - rest + kafka.RETENTION_MARGIN_MS)
+    broker.add_topic("sim.reading", retention_ms=keep, retention_bytes="-1")
+
+    second = sink_over(rows)
+    for row in rows:
+        second.write(row)
+    second.close()
+    assert second.receipt is not None and second.receipt.writer["skipped"] == done
+    assert len(broker.read("sim.reading")) == len(rows)
+
+
+def test_a_stream_that_fits_is_the_same_on_a_topic_with_a_limit(
+    kept: Kept, reference: Mapping[str, List[Stored]]
+) -> None:
+    broker = FakeBroker()
+    oldest = min(stored.timestamp for records in reference.values() for stored in records)
+    for topic in TOPICS:
+        held = {"cleanup_policy": "compact"} if topic == "sim.device_current" else {}
+        fits = str(WALL_2026 - oldest + kafka.RETENTION_MARGIN_MS)
+        broker.add_topic(topic, retention_ms=fits, retention_bytes="-1", **held)
+    receipts = deliver(kept, broker)
+    assert {t: _fingerprint(r) for t, r in visible(broker).items()} == {
+        t: _fingerprint(r) for t, r in reference.items()
+    }
+    assert receipts == deliver(kept, FakeBroker())
+
+
+def test_a_future_record_late_in_a_stream_refuses_it_before_the_first_record(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``message.timestamp.after.max.ms`` is an hour by default from Kafka 4.0."""
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    stamps = [r.timestamp for r in clean_delivery(kept)["sim.device_change"]]
+    late = stamps.index(max(stamps))
+    assert late > 0
+    clock = _TickingClock(0.25)
+    clock.wall = max(stamps[:late]) - 3_600_000
+    broker = FakeBroker()
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {"commit-every": "1"}, clock=clock)
+    assert "message.timestamp.after.max.ms=3600000" in str(caught.value)
+    assert str(caught.value).count("nothing of this stream was sent") == 1
+    assert broker.read("sim.device_change") == []
+
+
+def test_the_rows_are_read_ahead_once_and_only_for_a_topic_with_a_limit(kept: Kept) -> None:
+    rows = kept_rows(kept, "reading")
+    no_limit = "9223372036854775807"
+
+    def reads(**configs: str) -> int:
+        asked: List[int] = []
+
+        def again() -> Iterator[List[Any]]:
+            asked.append(1)
+            return iter(rows)
+
+        broker = FakeBroker()
+        broker.add_topic(
+            "sim.reading",
+            **{
+                "retention_ms": "-1",
+                "retention_bytes": "-1",
+                "message_timestamp_before_max_ms": no_limit,
+                "message_timestamp_after_max_ms": no_limit,
+                **configs,
+            },
+        )
+        sink = _sink(kept, target_of(broker), "reading", read_again=again)
+        sink.open(_header(sink))
+        for row in rows:
+            sink.write(row)
+        sink.close()
+        assert len(broker.read("sim.reading")) == len(rows)
+        return len(asked)
+
+    assert reads() == 0
+    assert reads(retention_ms=str(WALL_2026)) == 1
+    assert reads(message_timestamp_before_max_ms=str(WALL_2026)) == 1
+    assert reads(message_timestamp_after_max_ms="3600000") == 1
+
+
+def _paced_records(kept: Kept, broker: FakeBroker, pace: str, clock: FakeClock) -> KafkaSink:
+    """A paced ``reading`` sink that holds two records, 3,000 s and 2,300 s old."""
+    sink = _sink(kept, target_of(broker, {"pace": pace}, clock=clock), "reading")
+    sink.open(_header(sink))
+    sink._buffer = [
+        (KafkaRecord(b"k", {"a": 1}, WALL_2026 - age * 1000, (), row, b"k"), b"{}")
+        for row, age in enumerate((3000, 2300))
+    ]
+    return sink
+
+
+def test_a_slow_paced_stream_that_would_cross_the_limit_is_refused_before_its_first_wait(
+    kept: Kept,
+) -> None:
+    """Both records are inside two hours now. At half the pace the second is sent 1,400 s from
+    now, when it is 3,700 s old and has less than an hour left."""
+    broker, clock = _keeps("7200000", "sim.reading"), FakeClock(WALL_2026)
+    with pytest.raises(FluxError) as caught:
+        _paced_records(kept, broker, "x0.5", clock)._send_paced()
+    text = str(caught.value)
+    assert (
+        caught.value.code.code == "FLX-3514"
+        and "row 1 " in text
+        and "; nothing of this stream was sent" in text
+    )
+    assert "(as it will be when pace=x0.5 sends it)" in text
+    assert clock.sleeps == [] and broker.producers[0].produced == 0
+
+    broker, clock = _keeps("7200000", "sim.reading"), FakeClock(WALL_2026)
+    _paced_records(kept, broker, "x1", clock)._send_paced()
+    assert clock.sleeps == [700.0] and broker.producers[0].produced == 2
+
+
+def test_a_paced_record_is_held_to_the_time_it_is_sent_at_and_not_to_now(kept: Kept) -> None:
+    """A record two hours ahead of the clock is inside the hour a topic allows once it is due."""
+    broker, clock = FakeBroker(), FakeClock(WALL_2026)
+    sink = _paced_records(kept, broker, "realtime", clock)
+    sink._buffer = [
+        (KafkaRecord(b"k", {"a": 1}, WALL_2026 + ahead, (), row, b"k"), b"{}")
+        for row, ahead in enumerate((0, 7_200_000))
+    ]
+    sink._send_paced()
+    assert clock.sleeps == [7200.0] and broker.producers[0].produced == 2
 
 
 # -- durability: a cluster of three brokers or more --------------------------------

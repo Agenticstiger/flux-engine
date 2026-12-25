@@ -20,8 +20,8 @@ created (``partitions``, ``replication-factor``; a snapshot's topic is compacted
 holds without limit (``retention.ms`` and ``retention.bytes`` of -1), unless ``retention`` gives
 the seconds it keeps a record; an existing one must keep event time (not ``LogAppendTime``), for a
 snapshot be compacted, and not delete the stream: a topic with a ``retention.bytes`` limit is
-refused before anything is sent, and one with a ``retention.ms`` limit stops the stream before the
-first record with less than an hour of it left (``FLX-3514``). On a cluster of three brokers or
+refused before anything is sent, and so is a stream that holds a record with less than an hour of
+the topic's ``retention.ms`` left (``FLX-3514``). On a cluster of three brokers or
 more, a topic must keep three replicas of each partition and need two in sync for a commit
 (``min.insync.replicas``), and a topic the sink creates there is made so. Only the
 bootstrap servers and the ``registry`` named here are contacted: a topic, host or registry the
@@ -34,8 +34,9 @@ and ``key-format=json`` writes them as a compact JSON object, in the order named
 
 **Time.** The record timestamp is the event's time in milliseconds (``timestamp.EXPOSE=COLUMN``
 chooses it where the declarations do not). Each timestamp is checked against zero and the topic's
-``message.timestamp.before.max.ms`` and ``after.max.ms`` before it is sent; the sink never moves
-a timestamp to fit.
+``message.timestamp.before.max.ms`` and ``after.max.ms`` before its record is sent. On a topic with
+a limit on time all of them are checked before the first record too, when the caller can read the
+rows again (``StreamContext.read_again``). The sink never moves a timestamp to fit.
 
 **Values.** A history's events and a snapshot are written in Debezium's envelope, each delete
 followed by a tombstone; every other stream is written as its rows. With ``registry`` the values
@@ -90,7 +91,17 @@ import time
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    ClassVar,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flux_engine.api.emit import EmitHeader
 from flux_engine.core.canonical import canonical_bytes, sha256_hex
@@ -244,6 +255,8 @@ _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", re.ASCII)
 _SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?", re.ASCII)
 #: A topic configuration value that is a Java long: at most 19 digits, maybe negative.
 _LONG = re.compile(r"-?[0-9]{1,19}", re.ASCII)
+#: The timestamp limit of a topic that has none: the largest Java long, as brokers report it.
+_NO_TIME_LIMIT = 9_223_372_036_854_775_807
 
 
 # -- the clock ---------------------------------------------------------------------
@@ -706,11 +719,29 @@ class TimeGuard:
                 found.append((name, int(limit), late))
         return tuple(found)
 
+    @property
+    def limited(self) -> bool:
+        """Whether the topic refuses any time after 1970: its retention, or a limit that is one."""
+        return self.retention is not None or any(
+            limit < _NO_TIME_LIMIT for _, limit, _ in self.limits
+        )
+
     def wall_ms(self) -> int:
         """The wall clock when a time limit or the topic's retention needs it, else 0."""
         if self.limits or self.retention is not None:
             return self._clock.wall_ms()
         return 0
+
+    def fits(self, low: int, high: int) -> bool:
+        """Whether the topic takes every record from the time *low* to *high* as it is now."""
+        return self._within(low, high, self.wall_ms())
+
+    def _within(self, low: int, high: int, now: int) -> bool:
+        if low <= 0 or any(
+            (now - low > limit) if late else (high - now > limit) for _, limit, late in self.limits
+        ):
+            return False
+        return self.retention is None or now - low <= self.retention - RETENTION_MARGIN_MS
 
     def check(self, stamps: Sequence[int], rows: Sequence[int]) -> None:
         """``FLX-3514`` for the first of a batch's records the topic would refuse.
@@ -723,13 +754,9 @@ class TimeGuard:
             return
         if not self.limits and self.retention is None and min(stamps) > 0:
             return
-        low, high = min(stamps), max(stamps)
         now = self.wall_ms()
-        if low > 0 and not any(
-            (now - low > limit) if late else (high - now > limit) for _, limit, late in self.limits
-        ):
-            if self.retention is None or now - low <= self.retention - RETENTION_MARGIN_MS:
-                return
+        if self._within(min(stamps), max(stamps), now):
+            return
         for stamp, row in zip(stamps, rows, strict=True):
             self.check_one(stamp, row, now)
 
@@ -1335,6 +1362,39 @@ class KafkaSink:
         if self._complete:
             producer, self._producer = self._producer, None
             producer.close()
+        elif not self._paced:
+            self._look_ahead()
+
+    def _look_ahead(self) -> None:
+        """``FLX-3514`` before the first record when the topic would refuse any record still to send.
+
+        Rows are not in event-time order, so a record that is too old can come after parts of
+        the stream were committed. The event times are read once ahead of the stream when the
+        topic has a limit and the caller can read the rows again. Each batch is checked again
+        when it is sent, since time goes on meanwhile. A paced stream is held whole before it is
+        sent, so :meth:`_send_paced` checks it there.
+        """
+        read = self.context.read_again
+        if read is None or not self._times.limited:
+            return
+        assert self._builder is not None
+        try:
+            times = self._times
+            for stamps, rows in self._builder.event_times(read(), self._done, fits=times.fits):
+                times.check(stamps, rows)
+        except FluxError as error:
+            raise self._unsent(error) from None
+
+    def _unsent(self, error: FluxError, when: str = "") -> FluxError:
+        """*error*, met before the first record is sent, with what the topic holds of the stream:
+        nothing, or what an earlier delivery committed. *when* says at what time it will be so."""
+        held = (
+            f"nothing more of this stream was sent, and the topic holds {self._done} of its "
+            "records from an earlier delivery"
+            if self._done
+            else "nothing of this stream was sent"
+        )
+        return FluxError(error.code, f"{error.detail}{when}; {held}")
 
     def _refuse_lost_progress(self, broker: Broker) -> None:
         """``FLX-3514`` when the run's record says this stream reached this topic, whole or in
@@ -1673,11 +1733,19 @@ class KafkaSink:
         self._skipped += min(self._done, len(order))
         if not remaining:
             return
-        # Every record is held already: refuse the oldest one before the first wait, not after it.
-        oldest = min((records[index] for index in remaining), key=lambda r: r.timestamp_ms)
-        self._times.check_one(oldest.timestamp_ms, oldest.row, self._times.wall_ms())
-        pacer = Pacer(self._settings.pace, monotonic=clock.monotonic, sleep=clock.sleep)
-        pacer.start(scheduled[remaining[0]])
+        # Every record is held already: check each at the time it will be sent, before the first wait.
+        pace, start = self._settings.pace, scheduled[remaining[0]]
+        now = self._times.wall_ms()
+        for index in remaining:
+            record, wait = records[index], pace.wait_ms(scheduled[index] - start)
+            try:
+                self._times.check_one(record.timestamp_ms, record.row, now + wait)
+            except FluxError as error:
+                late = wait > 0 and record.timestamp_ms > 0
+                when = f" (as it will be when pace={pace.text} sends it)" if late else ""
+                raise self._unsent(error, when) from None
+        pacer = Pacer(pace, monotonic=clock.monotonic, sleep=clock.sleep)
+        pacer.start(start)
         every = self._settings.commit_interval
         position = min(self._done, len(order))
         for index in remaining:

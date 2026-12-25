@@ -19,7 +19,8 @@ the devices bundle and read every topic back with a read-committed consumer:
   same cluster without the topics takes the run again;
 * a delivered history keeps every record past the brokers' retention check (every 5 s here) that
   empties a topic with the default retention of the same old records, and an existing topic whose
-  retention would delete the stream is refused before a record of it is sent;
+  retention would delete the stream, or one record late in it, is refused before a record of it is
+  sent;
 * on a cluster of three brokers, a topic the sink creates keeps three replicas and needs two in
   sync, and a topic that keeps fewer or acknowledges with one is refused before anything is sent.
 
@@ -48,7 +49,14 @@ import pytest
 confluent_kafka = pytest.importorskip("confluent_kafka")
 
 from confluent_kafka import Consumer, KafkaError, Producer, TopicPartition  # noqa: E402
-from confluent_kafka.admin import AdminClient, ConfigResource, ConfigSource, NewTopic  # noqa: E402
+from confluent_kafka.admin import (  # noqa: E402
+    AdminClient,
+    AlterConfigOpType,
+    ConfigEntry,
+    ConfigResource,
+    ConfigSource,
+    NewTopic,
+)
 from confluent_kafka.schema_registry import SchemaRegistryClient  # noqa: E402
 from confluent_kafka.schema_registry.avro import AvroDeserializer  # noqa: E402
 from confluent_kafka.schema_registry.json_schema import JSONDeserializer  # noqa: E402
@@ -789,6 +797,46 @@ def test_an_existing_topic_whose_retention_would_delete_the_stream_is_refused_be
     assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
     assert limit in result.stderr and f"{prefix}reading" in result.stderr
     assert _offsets(cluster, f"{prefix}reading") == (0, 0)
+
+
+def test_a_retention_too_short_for_one_late_record_refuses_the_stream_before_its_first_part(
+    cluster: Cluster, kept: Kept, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.sinks import kafka
+
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 1)
+    prefix = f"late{uuid.uuid4().hex[:6]}."
+    topic = f"{prefix}device_change"
+    records = kept.expected("device_change")
+    stamps = [record.timestamp_ms for record in records]
+    late = stamps.index(min(stamps))
+    # At a hundredth of a second for each record and a commit each tenth, the records before the
+    # oldest would be committed in parts by the time it comes.
+    assert late > 20
+    assert min(stamps[:late]) - min(stamps) > 3_600_000, "time enough for the test itself"
+    between = (min(stamps[:late]) + min(stamps)) // 2
+    keep = int(time.time() * 1000) - between + kafka.RETENTION_MARGIN_MS
+    _create_topic(cluster, topic, **{"retention.ms": str(keep), "retention.bytes": "-1"})
+    layout = _copy_of(kept, tmp_path)
+    target, broker = _target(cluster, **{"topic-prefix": prefix, "commit-every": "0.1"})
+    broker.pause = 0.01
+    with pytest.raises(FluxError) as caught:
+        _keeping(layout, kept, target)
+    assert _offsets(cluster, topic) == (0, 0), "no record of the stream reached the topic"
+    text = str(caught.value)
+    assert caught.value.code.code == "FLX-3514" and f"retention.ms={keep}" in text
+    assert f"row {records[late].row} " in text and "nothing of this stream was sent" in text
+    assert not layout.sink_receipts_path.exists()
+
+    # The remedy the message names, on the same topic: the whole stream arrives.
+    entry = ConfigEntry("retention.ms", "-1", incremental_operation=AlterConfigOpType.SET)
+    resource = ConfigResource(ConfigResource.Type.TOPIC, topic, incremental_configs=[entry])
+    admin = AdminClient({"bootstrap.servers": cluster.bootstrap})
+    admin.incremental_alter_configs([resource])[resource].result(30)
+    _wait("the setting", lambda: _topic_configs(cluster, topic)["retention.ms"] == "-1", 30)
+    broker.pause = 0.0
+    _keeping(layout, kept, target)
+    _check_topic(read_back(cluster, {topic: len(records)})[topic], records, partitions=1)
 
 
 def test_a_topic_the_sink_created_with_a_finite_retention_holds_the_stream_to_it(
