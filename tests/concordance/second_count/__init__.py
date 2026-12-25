@@ -4,6 +4,7 @@
 """A second count of data rules in DuckDB SQL, written from the specification documents."""
 
 from .declared import declared, not_scored, undecided
+from .sql_dates import date_lines
 from .sql_history import counts_lines, history_lines
 from .sql_integrity import (
     found,
@@ -14,6 +15,7 @@ from .sql_integrity import (
     unique_key,
     unique_key_sets,
 )
+from .sql_links import link_lines
 from .sql_rows import (
     aggregate_rows,
     check_rows,
@@ -28,12 +30,14 @@ __all__ = [
     "check_rows",
     "copy_rows",
     "counts_lines",
+    "date_lines",
     "declared",
     "dependency_reverse_rows",
     "dependency_rows",
     "derive_rows",
     "found",
     "history_lines",
+    "link_lines",
     "not_scored",
     "nulls",
     "one_to_one",

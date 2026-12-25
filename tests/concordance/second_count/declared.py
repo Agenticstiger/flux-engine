@@ -1,7 +1,10 @@
 # Copyright 2026 Agentics Transformation Limited
 #
 # SPDX-License-Identifier: Apache-2.0
-"""The rule lines verify prints for check, derive, dependency, copy, counts and history.
+"""The names of the rule lines verify prints, as the declarations call for them.
+
+Covered: check, derive, dependency, copy, counts, history, lifetime, within, link, sentinel,
+bridge, asOf and the ``pairs`` line of an association.
 
 Lines of other forms (names starting with one of OTHER_PREFIXES, among others) are
 outside this count. ``undecided`` lists lines whose presence or name the documents leave open.
@@ -13,13 +16,7 @@ a hidden table at ``emits[<exposeId>].hidden`` (SEAM-FIDELITY-SPEC section 2).
 from .sql_rows import parse, relationship, relationships
 
 OTHER_PREFIXES = (
-    "link:",
-    "sentinel:",
-    "bridge:",
-    "lifetime:",
-    "within:",
     "period:",
-    "asOf:",
     "event:",
     "snapshot:",
 )
@@ -303,6 +300,226 @@ def within_is_lifetime(contract, namespace, entry):
     )
 
 
+def form_lines(contract, bundle):
+    """The date and link lines: ``(expose id, name)`` to what it compares, and those left open."""
+    namespace = namespace_of(bundle)
+    emitted = {
+        e["exposeId"]
+        for e in _simulation(bundle)["spec"]["emits"]
+        if e.get("productRef") == contract["id"]
+    }
+    forms = _Forms(contract, namespace, emitted)
+    forms.lifetimes_lines()
+    forms.within_lines()
+    forms.link_entries()
+    forms.pair_lines()
+    forms.as_of_lines()
+    return forms.lines, forms.open_lines
+
+
+class _Forms:
+    """Gathers the lines of the date and link declarations."""
+
+    def __init__(self, contract, namespace, emitted):
+        self.contract, self.namespace, self.emitted = contract, namespace, emitted
+        self.hidden = _Hidden(contract, namespace.get("emits") or {}, emitted)
+        self.lines, self.open_lines = {}, {}
+
+    def entries(self, key):
+        """The entries of a namespace list whose emit the contract holds and the bundle emits."""
+        return [e for e in self.namespace.get(key) or [] if e["emit"] in self.emitted]
+
+    def held(self, expose_id, name):
+        return name in {r["name"] for r in relationships(self.contract, expose_id)}
+
+    def walk(self, expose_id, names):
+        """The exposes a path crosses and the key columns it reads, or None for no path."""
+        tables, columns = [expose_id], set()
+        for name in names:
+            if not self.held(expose_id, name):
+                return None
+            rel = relationship(self.contract, expose_id, name)
+            columns |= {(expose_id, c) for c in rel["fromColumns"]}
+            expose_id = rel["to"]
+            columns |= {(expose_id, c) for c in rel["toColumns"]}
+            tables.append(expose_id)
+        return tables, columns
+
+    def add(self, expose_id, name, spec, tables, columns):
+        line = (expose_id, name)
+        if set(tables) & (self.hidden.tables | self.hidden.absent) or columns & self.hidden.columns:
+            self.open_lines[line] = "a hidden or absent table or column"
+        else:
+            self.lines[line] = spec
+
+    def life(self, expose_id):
+        """The one lifetimes entry of an expose, or None."""
+        found = [e for e in self.namespace.get("lifetimes") or [] if e["emit"] == expose_id]
+        return found[0] if len(found) == 1 else None
+
+    def lifetimes_lines(self):
+        for entry in self.entries("lifetimes"):
+            expose_id, start, end = entry["emit"], entry["start"], entry.get("end")
+            if end is None:
+                self.open_lines[(expose_id, f"lifetime:{start}")] = (
+                    "a lifetime without an end: whether it has a line, and its name"
+                )
+                continue
+            spec = {"form": "lifetime", "start": start, "end": end}
+            columns = {(expose_id, start), (expose_id, end)}
+            self.add(expose_id, f"lifetime:{start}.{end}", spec, [expose_id], columns)
+
+    def ties(self):
+        """The within entries, less those a history reads as ``parent.lifetime``."""
+        histories = [h for h in self.namespace.get("history") or [] if h.get("parent")]
+        return [
+            w
+            for w in self.entries("within")
+            if not any(
+                h["emit"] == w["emit"] and _within_is_lifetime(self.contract, {"within": [w]}, h)
+                for h in histories
+            )
+        ]
+
+    def within_lines(self):
+        ties = self.ties()
+        periods = {}
+        for entry in ties:
+            if entry.get("lifetime") is True:
+                periods.setdefault(entry["emit"], []).append(entry["relationship"].split("."))
+        for entry in ties:
+            date = None if entry.get("lifetime") is True else entry.get("date")
+            waiting, seen = [entry["relationship"].split(".")], set()
+            while waiting:
+                names = waiting.pop()
+                if tuple(names) in seen:
+                    continue
+                seen.add(tuple(names))
+                target = self._within(entry["emit"], names, date)
+                if target is not None and len(names) <= len(self.contract["exposes"]):
+                    waiting += [names + further for further in periods.get(target, [])]
+
+    def _within(self, expose_id, names, date):
+        """Add the line of one level and give the expose it reaches."""
+        line = f"within:{'.'.join(names)}.{date if date is not None else 'lifetime'}"
+        walked = self.walk(expose_id, names)
+        if walked is None:
+            self.open_lines[(expose_id, line)] = "a relationship the expose does not declare"
+            return None
+        tables, columns = walked
+        parent, own = self.life(tables[-1]), self.life(expose_id)
+        if parent is None or (date is None and (own is None or own.get("end") is None)):
+            self.open_lines[(expose_id, line)] = "a lifetime the fact needs is not declared"
+            return None
+        columns |= {(tables[-1], parent[k]) for k in ("start", "end") if parent.get(k)}
+        mine = [date] if date is not None else [own["start"], own["end"]]
+        columns |= {(expose_id, c) for c in mine}
+        spec = {"form": "within", "names": names, "date": date}
+        self.add(expose_id, line, spec, tables, columns)
+        return tables[-1]
+
+    def link_entries(self):
+        for entry in self.entries("links"):
+            expose_id, name = entry["emit"], entry["relationship"]
+            if not self.held(expose_id, name):
+                continue
+            tables, columns = self.walk(expose_id, [name])
+            if entry.get("when") is not None:
+                reads = _reads(self.contract, expose_id, {"when": entry["when"]}, ("when",))[0]
+                spec = {"form": "link", "relationship": name, "when": entry["when"]}
+                self.add(expose_id, f"link:{name}", spec, tables, columns | reads)
+            for column, text in (entry.get("sentinels") or {}).items():
+                self._sentinel(expose_id, name, column, text)
+
+    def _sentinel(self, expose_id, name, column, text):
+        line = f"sentinel:{name}.{column}"
+        found = self._copy_of(expose_id, name, column)
+        walked = found and self.walk(expose_id, found[0])
+        if not walked:
+            self.open_lines[(expose_id, line)] = "no copy of the column through the relationship"
+            return
+        path, source, earlier = found
+        tables, columns = walked
+        columns |= {(tables[-1], source), (expose_id, column)}
+        for rule in earlier:
+            columns |= _reads(self.contract, expose_id, rule, ("when",))[0]
+        spec = {
+            "form": "sentinel",
+            "column": column,
+            "text": text,
+            "path": path,
+            "earlier": earlier,
+        }
+        self.add(expose_id, line, spec, tables, columns)
+
+    def _copy_of(self, expose_id, name, column):
+        """(path, source column, earlier derives) of the copy a sentinel stands in for."""
+        expose = next(e for e in self.contract["exposes"] if e["exposeId"] == expose_id)
+        block = (self.namespace.get("emits") or {}).get(expose_id) or {}
+        rules = list(expose["contract"].get("invariants") or []) + list(block.get("rules") or [])
+        derives = [r for r in rules if r.get("derive") == column]
+        for index, rule in enumerate(derives):
+            if rule.get("when") is not None or rule.get("expr") is None:
+                continue
+            node = parse(rule["expr"])
+            if node[0] != "path":
+                continue
+            parts = node[1]
+            if "language" in rule and parts[0] == "link":
+                parts = parts[1:]
+            if len(parts) > 1 and parts[0] == name:
+                return parts[:-1], parts[-1], derives[:index]
+        if self.namespace.get("copies") is not True:
+            return None
+        if column in (relationship(self.contract, expose_id, name).get("sharedColumns") or []):
+            return [name], column, []
+        members = {}
+        for other in self.contract["exposes"]:
+            for item in other["contract"]["schema"]:
+                if item.get("sharedAttribute"):
+                    by = members.setdefault(item["sharedAttribute"], {})
+                    by.setdefault(other["exposeId"], []).append(item["name"])
+        for by in members.values():
+            if column not in by.get(expose_id, []):
+                continue
+            owners = [
+                o for o in by if all(len(paths(self.contract, m, o)) == 1 for m in by if m != o)
+            ]
+            if len(owners) == 1 and owners[0] != expose_id:
+                route = paths(self.contract, expose_id, owners[0])[0]
+                if route[0] == name:
+                    return route, by[owners[0]][0], []
+        return None
+
+    def pair_lines(self):
+        for key in ("bridges", "associations"):
+            for entry in self.entries(key):
+                expose_id, names = entry["emit"], entry["relationships"]
+                if key == "associations" and entry.get("distinct", True) is not True:
+                    continue
+                if not all(self.held(expose_id, n) for n in names):
+                    continue
+                tables, columns = [], set()
+                for name in names:
+                    walked = self.walk(expose_id, [name])
+                    tables += walked[0]
+                    columns |= walked[1]
+                pair = ",".join(names)
+                line = f"bridge:{pair}" if key == "bridges" else f"association:{pair}.pairs"
+                spec = {"form": "pairs", "relationships": list(names)}
+                self.add(expose_id, line, spec, tables, columns)
+
+    def as_of_lines(self):
+        for entry in self.entries("asOf"):
+            expose_id, name, date = entry["emit"], entry["relationship"], entry["date"]
+            if not self.held(expose_id, name):
+                continue
+            tables, columns = self.walk(expose_id, [name])
+            spec = {"form": "asOf", "relationship": name, "date": date}
+            columns |= {(expose_id, date)}
+            self.add(expose_id, f"asOf:{name}.{date}", spec, tables, columns)
+
+
 def _lines(contract, bundle):
     simulation = _simulation(bundle)
     namespace = namespace_of(bundle)
@@ -342,6 +559,9 @@ def _lines(contract, bundle):
                 lines.add(line)
 
     layout, open_layout = layout_lines(contract, bundle)
+    forms, open_forms = form_lines(contract, bundle)
+    layout |= set(forms)
+    open_layout.update(open_forms)
     lines |= {line for line in layout if line[0] not in dark}
     open_lines.update(open_layout)
     open_lines.update(
