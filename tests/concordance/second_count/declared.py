@@ -376,7 +376,7 @@ class _Forms:
             w
             for w in self.entries("within")
             if not any(
-                h["emit"] == w["emit"] and _within_is_lifetime(self.contract, {"within": [w]}, h)
+                h["emit"] == w["emit"] and within_is_lifetime(self.contract, {"within": [w]}, h)
                 for h in histories
             )
         ]
