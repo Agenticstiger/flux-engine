@@ -648,13 +648,14 @@ kafka-extra:
 # Mirrors the `Kafka integration` workflow, .github/workflows/kafka-integration.yml.
 # The sink against a real Apache Kafka broker and a Karapace registry that the
 # tests start in Docker, and a broker that wants a token or a client certificate
-# (tests/sinks/test_kafka_auth_integration.py). Not part of `make ci-local`: it
+# (tests/sinks/test_kafka_auth_integration.py), and the clean-up after a run that was stopped
+# (tests/sinks/test_kafka_leftovers.py). Not part of `make ci-local`: it
 # needs Docker and the `kafka` extra. The suite skips itself when Docker is not running, so this
 # fails when any test skips or when none ran, and a run without Docker cannot
 # pass.
 kafka-integration:
 	@mkdir -p $(CI_SCRATCH)
-	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_integration.py tests/sinks/test_kafka_auth_integration.py --junitxml=$(CI_SCRATCH)/kafka-integration.xml
+	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_integration.py tests/sinks/test_kafka_auth_integration.py tests/sinks/test_kafka_leftovers.py --junitxml=$(CI_SCRATCH)/kafka-integration.xml
 	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-integration.xml kafka-integration
 
 # The sink when the cluster fails under it: a three-node cluster behind Toxiproxy, with a node

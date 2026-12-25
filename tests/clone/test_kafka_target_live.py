@@ -44,6 +44,7 @@ from flux_engine.sinks._kafka_broker import ConfluentBroker, Credentials  # noqa
 from flux_engine.sinks.kafka import KafkaSettings  # noqa: E402
 from flux_engine.sinks.receipts import RecordedGrade  # noqa: E402
 from tests.clone._recorded import EVENTS, Recorded, build  # noqa: E402
+from tests.docker_leftovers import labels  # noqa: E402
 from tests.sinks.test_kafka_integration import (  # noqa: E402
     KAFKA_IMAGE,
     RETENTION_CHECK_MS,
@@ -75,9 +76,9 @@ def one_broker(**settings: str) -> Iterator[Cluster]:
     network, broker = f"flux-clone-net-{tag}", f"flux-clone-kafka-{tag}"
     port = _free_port()
     try:
-        _docker("network", "create", network)
+        _docker("network", "create", *labels(), network)
         _docker(
-            "run", "-d", "--name", broker, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
+            "run", "-d", *labels(), "--name", broker, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
             "-e", "KAFKA_NODE_ID=1",
             "-e", "KAFKA_PROCESS_ROLES=broker,controller",
             "-e", f"KAFKA_LISTENERS=INTERNAL://:19092,EXTERNAL://:{port},CONTROLLER://:9093",
