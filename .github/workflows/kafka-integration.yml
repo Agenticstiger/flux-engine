@@ -11,8 +11,9 @@ name: Kafka integration
 # tests/sinks/test_kafka_failures.py, and against a broker that wants a token or a
 # client certificate, with a small token issuer, started by
 # tests/sinks/test_kafka_auth_integration.py. And a living clone's Kafka target against
-# a broker of its own, and the broker `clone up --local` starts, in
-# tests/clone/test_kafka_target_live.py and tests/clone/test_local_broker_live.py.
+# a broker of its own, killed while it sends and paused until the broker forgot it, and
+# the broker `clone up --local` starts, in tests/clone/test_kafka_target_live.py,
+# tests/clone/test_kafka_crash.py and tests/clone/test_local_broker_live.py.
 # Pulling the images and starting the brokers is slow and needs Docker, so
 # the whole of it is off the per-pull-request path, where ci.yml's Kafka smoke
 # job runs a few of these tests. It runs once a day, on demand, and when
@@ -114,7 +115,7 @@ jobs:
   kafka-clones:
     name: Kafka for clones
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

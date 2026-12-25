@@ -665,12 +665,13 @@ kafka-failures:
 	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_failures.py --junitxml=$(CI_SCRATCH)/kafka-failures.xml
 	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-failures.xml kafka-failures
 
-# A living clone's Kafka target against a real broker, and the broker `clone up --local` starts
-# (tests/clone/test_kafka_target_live.py and tests/clone/test_local_broker_live.py). It also needs
-# Docker, and fails in the same way when a test skips.
+# A living clone's Kafka target against a real broker, a hundred `kill -9` while it sends, a pause
+# until the broker forgot it, and the broker `clone up --local` starts
+# (tests/clone/test_kafka_target_live.py, test_kafka_crash.py and test_local_broker_live.py). It
+# also needs Docker, and fails in the same way when a test skips.
 kafka-clones:
 	@mkdir -p $(CI_SCRATCH)
-	$(BIN)pytest $(OFFLINE) -m slow -rs tests/clone/test_kafka_target_live.py tests/clone/test_local_broker_live.py --junitxml=$(CI_SCRATCH)/kafka-clones.xml
+	$(BIN)pytest $(OFFLINE) -m slow -rs tests/clone/test_kafka_target_live.py tests/clone/test_kafka_crash.py tests/clone/test_local_broker_live.py --junitxml=$(CI_SCRATCH)/kafka-clones.xml
 	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-clones.xml kafka-clones
 
 # The part of both suites that CI's `Kafka smoke` job runs on every event: a delivery read back in
