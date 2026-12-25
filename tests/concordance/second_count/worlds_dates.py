@@ -214,14 +214,13 @@ def written(tables, variant):
 
 
 #: The ends that may be NULL; no start and no visit's day ever is.
-_ENDS = ("closed_on", "ended_on", "to_on")
 
 
 def _another(rng, column):
     if column.endswith("_id"):
         return rng.choice([None, 0, 1, 2, 3, 4, 77])
     days = date(2022, 12, 1) + timedelta(days=rng.randrange(1150))
-    return rng.choice([days, days, None]) if column in _ENDS else days
+    return rng.choice([days, days, None])
 
 
 def broken(seed, tables, breaks):

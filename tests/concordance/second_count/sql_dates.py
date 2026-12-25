@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ``lifetime:`` and ``within:`` lines, counted in DuckDB SQL from ADR 0024.
 
-``date_lines`` maps a line name to (at least, at most, total) rows that hold. The two bounds
-differ only by the rows the documents leave open: a NULL start of a row's own lifetime beside
-an end, and a NULL date under a parent that has a start. Which lines there are is in
-``declared.form_lines``. A target changes how a line is judged, never what it counts.
+``date_lines`` maps a line name to (at least, at most, total) rows that hold. Which lines there
+are is in ``declared.form_lines``. A target changes how a line is judged, never what it counts.
+A row whose own value is NULL, or whose own lifetime has no end, is not covered and is not
+counted (SEAM-FIDELITY-SPEC section 2).
 """
 
 from .declared import declared, form_lines, namespace_of
@@ -21,11 +21,13 @@ def _life(namespace, expose_id):
 
 
 def _lifetime(con, expose_id, spec):
-    """Every row is covered; an end that is NULL ends nothing."""
+    """The rows with a start and an end."""
     types = columns(con, expose_id)
     start, end = quote(spec["start"]), quote(spec["end"])
     ordered = not_before(end, types[spec["end"]], start, types[spec["start"]])
-    sql = f"SELECT CASE WHEN {end} IS NULL THEN TRUE ELSE {ordered} END FROM {quote(expose_id)}"
+    sql = (
+        f"SELECT {ordered} FROM {quote(expose_id)} WHERE {start} IS NOT NULL AND {end} IS NOT NULL"
+    )
     return _bounds([row[0] for row in fetch(con, sql)])
 
 
@@ -57,7 +59,8 @@ def _within(con, contract, namespace, expose_id, spec):
     ending = f"e.{quote(last)}" if last is not None else "NULL"
     rows = (
         f"SELECT DISTINCT e._row, {value} AS value, {ending} AS last, {start} AS ps, "
-        f"{end} AS pe FROM {text} WHERE {alias}._row IS NOT NULL AND {start} IS NOT NULL"
+        f"{end} AS pe FROM {text} WHERE {alias}._row IS NOT NULL AND {start} IS NOT NULL "
+        f"AND {value} IS NOT NULL"
     )
     one_per_row(con, rows)
     flags = fetch(con, f"SELECT {inside} AND {until} FROM ({rows}) AS p")

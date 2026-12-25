@@ -10,9 +10,6 @@ lines there are is what the declarations call for, never what ``verify`` lists. 
 documents leave a row open the second count gives a low and a high number and ``verify`` must lie
 between them.
 
-A ``lifetime:`` line with an open end is compared by the rows that violate it: the two counts
-cover different rows there, which a test below holds.
-
 Uncompared: ``calendar:``, ``exposure:`` and the ``rows:<side>`` lines of an association (their
 numbers are distances from a shape of a profile), history lines under a parent that is itself a
 history, row rules over a versioned parent, over a path of two steps or with ``previous``, and
@@ -109,10 +106,7 @@ def _compare(tables: Tables, variant: str) -> Set[Tuple[str, str]]:
     assert sorted(counted) == sorted(lines)
     for key, (low, high, total) in counted.items():
         satisfied, held = lines[key]
-        if key[1].startswith("lifetime:") and held != total:
-            assert low == high and held - satisfied == total - high, (key, lines[key], counted[key])
-        else:
-            assert held == total and low <= satisfied <= high, (key, lines[key], counted[key])
+        assert held == total and low <= satisfied <= high, (key, lines[key], counted[key])
     return {key for key, (_, high, total) in counted.items() if high < total}
 
 
@@ -154,24 +148,14 @@ def _both(tables: Tables, key: Tuple[str, str]) -> Tuple[int, int]:
     return _engine(stored, "dates")[key][1], _second(stored, "dates")[key][2]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a lifetime with a NULL end: verify leaves the row out, the second count covers it",
-)
-def test_a_lifetime_without_an_end_is_covered_alike() -> None:
-    covered, second = _both(worlds.right_rows(0), ("region", "lifetime:opened_on.closed_on"))
-    assert covered == second
+def test_a_row_without_an_end_is_not_covered_by_its_lifetime() -> None:
+    tables = worlds.right_rows(0)
+    covered, second = _both(tables, ("region", "lifetime:opened_on.closed_on"))
+    assert covered == second < len(tables["region"])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a NULL date under a parent with a start: verify leaves the row out (ADR 0024 "
-    "section 5 covers it), the second count leaves it open",
-)
-def test_a_null_date_under_a_parent_with_a_start_is_covered_alike() -> None:
+def test_a_visit_without_a_day_is_not_covered() -> None:
     tables = worlds.right_rows(0)
     tables["visit"][0][list(worlds.TYPES["visit"]).index("visited_on")] = None
     covered, second = _both(tables, ("visit", "within:membership.visited_on"))
-    assert covered == second
+    assert covered == second == len(tables["visit"]) - 1
