@@ -9,8 +9,8 @@ same random rows, right ones and broken ones, and must name the same lines, the 
 where a rule reads one row at a time, the same rows.
 
 A form is compared only where a world here or one of the two bundles of the run test has a rule
-of it. None has a parent with versions, a path over two relationships, ``previous``, arithmetic
-over timestamps, ``IS DISTINCT FROM``, or a date or boolean literal.
+of it. None has a parent with versions, a path over two relationships, ``previous``, or
+timestamps. A run writes no ``DOUBLE`` (KERNEL-SPEC section 9), so no world holds one.
 """
 
 from __future__ import annotations
@@ -180,21 +180,21 @@ def test_every_rule_is_broken_somewhere() -> None:
     assert violated == every
 
 
-@pytest.mark.parametrize("call", sorted(worlds.WINDOWS))
+@pytest.mark.parametrize("window", sorted(worlds.WINDOWS))
 @pytest.mark.parametrize("seed", SEEDS)
-def test_a_window_is_counted_alike(seed: int, call: str) -> None:
+def test_a_window_is_counted_alike(seed: int, window: str) -> None:
     """Over keys that reach a member only: what a window makes of other keys is not settled."""
     rng = random.Random(seed)
     tables = worlds.right_rows(seed)
     columns = list(worlds.TYPES["loan"])
-    worlds.fill_window(tables["loan"], call)
+    worlds.fill_window(tables["loan"], window)
     for row in rng.sample(tables["loan"], 8):
         row[columns.index("turn")] = rng.randrange(8)
     for row in rng.sample(tables["loan"], 4):
         row[columns.index("member_id")] = rng.randrange(6)
     # Stored in another order than any window sorts by, so the sort itself is compared.
     rng.shuffle(tables["loan"])
-    rule = worlds.window_rule(call)
+    rule = worlds.window_rule(window)
     model = model_from_contract(worlds.CONTRACT)
     stored = {
         name: stored_rows(model, name, list(worlds.TYPES[name]), rows)
