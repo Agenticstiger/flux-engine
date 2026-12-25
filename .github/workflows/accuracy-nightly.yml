@@ -235,6 +235,59 @@ jobs:
         run: |
           echo "a first-pass failure was not cleared at the confirmation seed" >&2
           exit 1
+      - name: Benchmarks (serial; pytest-benchmark refuses xdist)
+        if: always()
+        env:
+          FLUX_ACCURACY_BENCH: "1"
+        run: >-
+          pytest tests/accuracy/bench -p no:xdist -p no:cacheprovider -q
+          --benchmark-json="${GITHUB_WORKSPACE}/out/bench.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: accuracy-nightly
+          path: out/
+          if-no-files-found: error
+          # A re-run of a failed job uploads again into the same run.
+          overwrite: true
+
+  # ------------------------------------------- nightly: the full counts
+  # The night's larger counts that have nothing to do with the accuracy program,
+  # in a job of their own beside it: one after the other they made the nightly
+  # tier the longest check of a release (55 minutes on 24 December 2026, 17 of
+  # them these three steps). Each writes nothing the joined artefact reads, and
+  # a failure here turns the night's verdict red like any other job's.
+  nightly-counts:
+    name: Accuracy (nightly tier, full counts)
+    needs: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: flux-engine
+    env:
+      FLUX_ACCURACY_REQUIRED: "1"
+      FLUX_ACCURACY_TIER: nightly
+      FLUX_ACCURACY_SEED: ${{ needs.seed.outputs.base_seed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: flux-engine
+      - uses: ./flux-engine/.github/actions/checkout-flux
+        with:
+          token: ${{ secrets.FLUX_SPEC_REPO_TOKEN || github.token }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
+          cache-dependency-path: |
+            flux-engine/pyproject.toml
+            flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
+      - name: Install flux_engine with the accuracy group
+        run: bash scripts/ci_install.sh project --extra dev --group accuracy
       # The disclosure oracles of flux-stats (relationship tables and edge-count
       # units) at their full draw counts. A pull request runs a slice that fits
       # its 10-minute flux-stats job; the nightly tier runs the rest, marked
@@ -262,21 +315,6 @@ jobs:
           FLUX_AGENTIC_INSTALLED: "1"
           PYTHONPATH: packages/flux-engine-agentic/src
         run: python -m pytest -m nightly -p no:cacheprovider tests/agentic/test_hostile_answers.py
-      - name: Benchmarks (serial; pytest-benchmark refuses xdist)
-        if: always()
-        env:
-          FLUX_ACCURACY_BENCH: "1"
-        run: >-
-          pytest tests/accuracy/bench -p no:xdist -p no:cacheprovider -q
-          --benchmark-json="${GITHUB_WORKSPACE}/out/bench.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: accuracy-nightly
-          path: out/
-          if-no-files-found: error
-          # A re-run of a failed job uploads again into the same run.
-          overwrite: true
 
   # --------------------------------------------------- nightly: PractRand
   practrand:
@@ -543,7 +581,7 @@ jobs:
     # `determinism` itself, not only the compare job: a cell that fails its
     # pinned digest set still uploads its manifest, so the compare job can
     # pass while the cell failed, and the verdict must see the cell.
-    needs: [seed, nightly, practrand, determinism, determinism-compare, mutation]
+    needs: [seed, nightly, nightly-counts, practrand, determinism, determinism-compare, mutation]
     if: always() && needs.seed.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15

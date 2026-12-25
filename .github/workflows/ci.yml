@@ -103,10 +103,14 @@ env:
   BIN: ""
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  # Only a pull request cancels its own older run. Pushes to main, tags and the
-  # scheduled matrix run to completion: main's run is the record of what
-  # merged, and cancelling it leaves a merge unverified.
+  # A dispatched run waits for no other: the run id gives it a group of its own,
+  # so a release starts the full matrix on the locked versions and on the newest
+  # ones side by side. Every other run shares a group with the runs of its ref,
+  # where one run waits at most and a newer one takes its place.
+  group: ci-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
+  # Only a pull request cancels its own older run. A push to main, a tag or the
+  # scheduled matrix, once started, runs to completion. The merge queue has run
+  # the same jobs on a commit of main before it lands.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

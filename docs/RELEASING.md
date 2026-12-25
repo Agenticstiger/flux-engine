@@ -110,10 +110,49 @@ The package version is the set of strings below, and only that set.
    first. It then checks that the two literals agree with each other. It also
    checks that the engine's requirement on flux-stats is a plain range with a
    floor and a ceiling that admits flux-stats's version.
-3. **Merge to `main`** through the normal gate. The required status check is
-   `CI gate`. If a host application runs a canary against each release, run it on
-   the merge commit before you tag (see "The canary of a host application").
-4. **Tag the merge commit and push the tag** (see "Tags and attestations"):
+3. **Start the release-grade tests on the release branch, then merge to `main`** through the normal
+   gate. Its required status checks are `CI gate`, `Changelog fragment` and
+   `Prose, structure, links and citation`. Bring the branch up to date with `main` first: then its
+   tree is the merge commit's tree, and what passes on the branch counts for the merge commit. Start
+   these beside the pull request's own run, all at once:
+
+   ```text
+   gh workflow run ci.yml --ref <branch> -f full_matrix=true
+   gh workflow run ci.yml --ref <branch> -f full_matrix=true -f newest=true
+   gh workflow run accuracy-nightly.yml --ref <branch>
+   ```
+
+   The first runs the whole suite on seven cells on the versions that `uv.lock` records, as the tag
+   will. Without it, the seven cells run on those versions for the first time on the tag. The second
+   does the same on the newest releases that the ranges allow, as the weekly run does, and the third is
+   the accuracy program's nightly tier. A dispatched `CI` run includes the Kafka integration, which the
+   weekly run leaves to a daily run of its own. The second can be left out when the last weekly `CI`
+   run and the last daily Kafka run are green and ran on the release's code, and the third when the
+   last daily accuracy run is and did. A dispatched `CI` run waits for no other run. A new commit on
+   the branch needs new runs: cancel the ones the old commit started.
+
+   No required check waits for these runs, so the pull request can merge while one of them still runs
+   or is red. Step 4 is where they count.
+
+   If a host application runs a canary against each release, run it on the merge commit before you
+   tag (see "The canary of a host application").
+4. **Tag the merge commit and push the tag** (see "Tags and attestations"), once all of this holds:
+
+   - every run of step 3 has finished, and is green;
+   - they ran on the merge commit's tree. Compare it with the commit the runs name (`gh run view <id>
+     --json headSha`):
+
+     ```text
+     git fetch origin main <the commit they ran on>
+     git rev-parse '<the commit they ran on>^{tree}' '<the merge commit>^{tree}'
+     ```
+
+     When the two differ, because something else merged in between, push a temporary branch at the
+     merge commit, start the three runs on it, and delete it afterwards. `--ref main` would test
+     whatever `main` holds by then.
+
+   The merge queue has run `CI` on the merge commit itself, before it landed, so the tag need not wait
+   for `main`'s own run of the same commit.
 
    ```text
    git tag -a --no-sign vX.Y.Z -m "flux-sim-engine and flux-stats X.Y.Z" <the merge commit>
@@ -130,11 +169,7 @@ The package version is the set of strings below, and only that set.
    The seven cells install the versions that `uv.lock` records. A person who installs
    the wheel gets the newest releases that the ranges allow, so on a tag the packaging
    job also installs the built wheel that way and smoke-tests it. The whole suite meets
-   the newest releases only in the scheduled runs: `CI` weekly, the accuracy program and
-   the Kafka integration daily. Before you tag, check that the last run of each is green,
-   or dispatch `CI` on the commit with `newest` and `full_matrix`. Also dispatch `CI` on the
-   merge commit with `full_matrix` and without `newest`: otherwise the seven cells run on the
-   locked versions for the first time on the tag. The weekly `CI` run also
+   the newest releases only in step 3's second run and in the scheduled ones. The weekly `CI` run also
    checks the pin files under `.github/ci` against the OSV advisories. When it fails there,
    regenerate the file with the command in its `.in` file.
 
