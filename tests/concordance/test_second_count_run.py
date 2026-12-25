@@ -8,6 +8,15 @@ Each bundle is read twice: as the run wrote it, and with cells changed in the ro
 the changed rows ``verify`` is told that the run's digests still hold, so that it counts them.
 Which relationships and keys there are is read from the contract, never from what ``verify``
 prints.
+
+Of the date and link lines, these runs hold ``lifetime:``, ``within:`` on a date, ``link:``,
+``sentinel:`` and ``asOf:``. Periods, outer levels of a chain, ``bridge:`` and the ``pairs``
+line of an association are compared in ``test_second_count_dates.py``.
+
+Uncompared: ``calendar:``, ``exposure:`` and the ``rows:<side>`` lines of an association (their
+numbers are distances from a shape of a profile), history lines under a parent that is itself a
+history, row rules over a versioned parent, over a path of two steps or with ``previous``, and
+timestamp arithmetic.
 """
 
 from __future__ import annotations
@@ -16,7 +25,7 @@ import importlib
 import json
 import shutil
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import AbstractSet, Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import pytest
 import yaml
@@ -28,10 +37,12 @@ from .second_count import (
     check_rows,
     copy_rows,
     counts_lines,
+    date_lines,
     declared,
     dependency_rows,
     derive_rows,
     history_lines,
+    link_lines,
     not_scored,
     relationship_checks,
     undecided,
@@ -51,15 +62,31 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 #: Each bundle, and its contract.
 BUNDLES = {
     "counts-invoices": "invoice-book.fluid.yml",
+    "history-asof": "subscriptions.fluid.yml",
     "history-chain": "subscriptions.fluid.yml",
     "history-natural-key": "ledger.fluid.yml",
     "library-dependencies": "library.fluid.yml",
 }
-#: The lines counted by history and by parents, not row by row.
-GROUPED = ("history:", "counts:")
+#: The date and link lines.
+FORMS = ("lifetime:", "within:", "link:", "sentinel:", "bridge:", "association:", "asOf:")
+#: The lines counted as a low and a high number: by history, by parents and the date and link ones.
+GROUPED = ("history:", "counts:", *FORMS)
+#: The date and link lines of each bundle that declares any, as the declarations call for them.
+FORM_LINES = {
+    "history-asof": {("invoice", "asOf:subscription.invoice_date")},
+    "library-dependencies": {
+        ("branch", "lifetime:opened_on.closed_on"),
+        ("loan", "within:branch.loaned_on"),
+        ("visit", "link:desk"),
+        ("visit", "sentinel:desk.desk_label"),
+    },
+}
+#: A rule that reads a versioned parent, which this count leaves out.
+UNCOUNTED = {"history-asof": {("invoice", "amount_of_plan")}}
 #: A key of each bundle that nothing points to, so repeating a cell of it breaks that key alone.
 REPEATED = {
     "counts-invoices": ("invoice_line", "line_id"),
+    "history-asof": ("invoice", "invoice_id"),
     "history-chain": ("invoice", "invoice_id"),
     "history-natural-key": ("subscription_change", "event_id"),
     "library-dependencies": ("visit", "visit_id"),
@@ -68,6 +95,12 @@ REPEATED = {
 ALLOWED = {"counts-invoices": set(), "library-dependencies": {("visit", "desk_of_group")}}
 #: The relationship checks that do not hold once ``_break`` has changed the rows.
 FAILING = {
+    "history-asof": {
+        ("invoice", "subscription", "found"),
+        ("invoice", "subscription", "nulls"),
+        ("subscription_change", "subscription", "found"),
+        ("subscription_month", "subscription", "found"),
+    },
     "history-chain": {
         ("invoice", "subscription", "found"),
         ("invoice", "subscription", "nulls"),
@@ -210,6 +243,7 @@ def _break(
     contract: Dict[str, Any],
     bundle: Dict[str, Any],
     repeated: Optional[Tuple[str, str]],
+    uncounted: Set[Tuple[str, str]],
 ) -> None:
     """Change the rows the run wrote, so that every line has a row against it.
 
@@ -225,7 +259,11 @@ def _break(
         stream = run / "emits" / f"{name}.ndjson"
         if not stream.exists():
             continue
-        derived = {r["derive"] for r in expose["contract"].get("invariants") or [] if "derive" in r}
+        derived = {
+            r["derive"]
+            for r in expose["contract"].get("invariants") or []
+            if "derive" in r and (name, r["id"]) not in uncounted
+        }
         declared_links = (expose.get("semantics") or {}).get("relationships") or []
         links = [link for link in declared_links if (name, link["name"]) not in parents]
         joined = {column for link in links for column in link["fromColumns"]}
@@ -245,6 +283,47 @@ def _break(
             rows[1][place] = rows[0][place]
         text = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
         stream.write_text(text, "utf-8")
+
+
+def _set(run: Path, expose: str, column: str, value: Any, where: Any = None) -> None:
+    """Write *value* into *column* of every seventh row that *where* takes."""
+    written = _written(run, expose)
+    rows = _lines_of(run, expose)
+    taken = [row for row in rows if where is None or where(dict(zip(written, row, strict=True)))]
+    assert taken, (expose, column)
+    for row in taken[::7]:
+        row[written.index(column)] = value
+    _write_lines(run, expose, rows)
+
+
+def _break_dates(run: Path, name: str) -> None:
+    """Put a row against each date and link line of the bundle."""
+    before = "2020-01-01"
+    if name == "library-dependencies":
+        _set(run, "branch", "closed_on", before)
+        _set(run, "loan", "loaned_on", before)
+        _set(run, "visit", "age", 1, lambda row: row["desk_id"] is not None)
+        _set(run, "visit", "desk_label", 5, lambda row: row["desk_id"] is None)
+    if name == "history-asof":
+        _set(run, "invoice", "invoice_date", before)
+
+
+def _part_from_two_open(run: Path) -> None:
+    """Move the invoices off a subscription that ``_break_histories`` left with two open versions.
+
+    The second count refuses an as-of link that two versions answer.
+    """
+    written = _written(run, "subscription_version")
+    natural, end = written.index("subscription_id"), written.index("valid_to")
+    ended = [row[natural] for row in _lines_of(run, "subscription_version") if row[end] is None]
+    two = {value for value in ended if ended.count(value) > 1}
+    invoices = _written(run, "invoice")
+    place = invoices.index("subscription_id")
+    rows = _lines_of(run, "invoice")
+    other = next(value for value in ended if value not in two)
+    for row in rows:
+        row[place] = other if row[place] in two else row[place]
+    _write_lines(run, "invoice", rows)
 
 
 def _load(run: Path, contract: Dict[str, Any]) -> Any:
@@ -276,11 +355,14 @@ def _rules(contract: Dict[str, Any], bundle: Dict[str, Any], expose: str) -> Lis
 
 
 def _counts(
-    con: Any, contract: Dict[str, Any], bundle: Dict[str, Any]
+    con: Any,
+    contract: Dict[str, Any],
+    bundle: Dict[str, Any],
+    uncounted: AbstractSet[Tuple[str, str]],
 ) -> Iterator[Tuple[Tuple[str, str], Tuple[List[int], List[int]]]]:
     links = bundle["extensions"]["com.agentics.flux/1"].get("links") or []
     rows = [line for line in declared(contract, bundle) if not line[1].startswith(GROUPED)]
-    for expose, name in sorted(rows):
+    for expose, name in sorted(set(rows) - uncounted):
         sentinels = [c for k in links if k["emit"] == expose for c in (k.get("sentinels") or {})]
         rules = _rules(contract, bundle, expose)
         places = [place for place, rule in enumerate(rules) if rule["id"] == name]
@@ -304,14 +386,18 @@ def _grouped(
 ) -> Dict[Tuple[str, str], Tuple[int, int, int]]:
     out = {}
     for expose in exposes:
-        for count in (history_lines, counts_lines):
+        for count in (history_lines, counts_lines, date_lines, link_lines):
             held = count(con, contract, bundle, expose)
             out.update({(expose, name): line for name, line in held.items()})
     return out
 
 
 def _rules_alike(
-    con: Any, contract: Dict[str, Any], bundle: Dict[str, Any], found: Dict[str, Any]
+    con: Any,
+    contract: Dict[str, Any],
+    bundle: Dict[str, Any],
+    found: Dict[str, Any],
+    uncounted: AbstractSet[Tuple[str, str]] = frozenset(),
 ) -> Set[Tuple[str, str]]:
     """Hold ``verify``'s rule lines to DuckDB's, and give the lines that some row violates."""
     emits = found["rules"]["emits"]
@@ -322,13 +408,13 @@ def _rules_alike(
     for key, (low, high, total) in grouped.items():
         satisfied = lines[key]["satisfied"]
         assert lines[key]["total"] == total and low <= satisfied <= high, (key, lines[key])
-    counted = dict(_counts(con, contract, bundle))
+    counted = dict(_counts(con, contract, bundle, uncounted))
     assert set(counted) | set(grouped) <= set(lines)
     for key, (covered, violating) in counted.items():
         expected = (len(covered) - len(violating), len(covered))
         assert (lines[key]["satisfied"], lines[key]["total"]) == expected, key
     # What is left are lines of the forms this count does not cover.
-    for expose, rule in set(lines) - set(counted) - set(grouped):
+    for expose, rule in set(lines) - set(counted) - set(grouped) - uncounted:
         assert rule.startswith(OTHER_PREFIXES), (expose, rule)
     violated = {key for key, (_, violating) in counted.items() if violating}
     return violated | {key for key, (_, high, total) in grouped.items() if high < total}
@@ -399,21 +485,35 @@ def test_a_run_s_rule_lines_are_counted_alike(
     # Without an ``openEnd``, only the rows say whether ``history:open_end`` is there.
     assert {line for _, line in undecided(contract, bundle)} <= {"history:open_end"}
 
+    uncounted = UNCOUNTED.get(name, set())
+    called = declared(contract, bundle)
+    assert {line for line in called if line[1].startswith(FORMS)} == FORM_LINES.get(name, set())
+
     code, found = _verify(common, capsys)
     assert code == 0
+    printed = {
+        (expose, line["rule"])
+        for expose, held in found["rules"]["emits"].items()
+        for line in held
+        if line["rule"].startswith(FORMS)
+    }
+    assert printed == FORM_LINES.get(name, set())
     con = _load(run, contract)
-    assert _rules_alike(con, contract, bundle, found) == ALLOWED.get(name, set())
+    assert _rules_alike(con, contract, bundle, found, uncounted) == ALLOWED.get(name, set())
     assert _integrity_alike(con, contract, bundle, found) == (set(), set())
 
     repeated = REPEATED.get(name)
-    _break(run, contract, bundle, repeated)
+    _break(run, contract, bundle, repeated, uncounted)
     _break_histories(run, contract, bundle)
     _move_parents(run, contract, bundle)
+    _break_dates(run, name)
+    if name == "history-asof":
+        _part_from_two_open(run)
     monkeypatch.setattr(verify_stage, "component_mismatches", lambda *_: ())
     code, found = _verify(common, capsys)
     assert code != 0
     con = _load(run, contract)
-    assert _rules_alike(con, contract, bundle, found) == set(declared(contract, bundle))
+    assert _rules_alike(con, contract, bundle, found, uncounted) == called - uncounted
     broken = {(repeated[0], (repeated[1],))} if repeated else set()
     assert _integrity_alike(con, contract, bundle, found) == (FAILING.get(name, set()), broken)
 
