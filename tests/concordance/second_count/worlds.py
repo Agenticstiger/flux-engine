@@ -83,6 +83,16 @@ RULES = [
         "check": "taken >= member.joined",
         "when": "member_id IS NOT NULL",
     },
+    {
+        "id": "city_of_the_north",
+        "check": "COALESCE(city, '') NOT IN ('Lugano', 'Nyon')",
+        "when": "branch = 'north'",
+    },
+    {"id": "days_outside_the_long_ones", "check": "COALESCE(days, 0) NOT BETWEEN 30 AND 40"},
+    {"id": "due_by_days", "check": "ADD_DAYS(taken, days) = due"},
+    {"id": "due_within_two_months", "check": "due <= ADD_MONTHS(taken, 2)"},
+    {"id": "due_a_year_on", "check": "YEARS_BETWEEN(ADD_YEARS(taken, -1), due) = 1"},
+    {"id": "due_this_month_or_next", "check": "MONTHS_BETWEEN(taken, due) BETWEEN 0 AND 1"},
 ]
 #: The member's own columns that are summed up from the loans pointing to it.
 MEMBER_RULES = [
@@ -121,7 +131,10 @@ MEMBER_RULES = [
 #: The relationships a run lays out by a count of children, which is when an aggregate is counted.
 COUNTED = frozenset({("loan", "member")})
 #: The copy the shared column of the relationship makes, as a run records it.
-COPIES = (("member.joined", "joined", "member.joined", None),)
+COPIES = (
+    ("member.joined", "joined", "member.joined", None),
+    ("wing", "branch", "shelf.wing", None),
+)
 
 #: A count or a mean of a member's loans inside an expression is more than the contract language
 #: writes.
@@ -136,6 +149,11 @@ BUNDLE_RULES = [
         "language": "flux-expr/2",
         "check": "COALESCE(AVG(CHILDREN.loan, days), 0) <= COALESCE(longest, 0)",
     },
+    {
+        "id": "shortest_within_longest",
+        "language": "flux-expr/2",
+        "check": "COALESCE(MIN(CHILDREN.loan, days), 0) <= COALESCE(longest, 0)",
+    },
 ]
 #: The bundle's own derive: over a member's loans, with a condition.
 MEMBER_BUNDLE_DERIVES = [
@@ -147,14 +165,56 @@ MEMBER_BUNDLE_DERIVES = [
         "when": "id < 5",
     },
 ]
-#: A derive over a window: each loan's place among its member's loans.
-WINDOW_RULE = {
-    "id": "turn_of_member",
-    "language": "flux-expr/2",
-    "derive": "turn",
-    "expr": "ROW_NUMBER() OVER (PARTITION BY member ORDER BY loan_id)",
-    "when": "member_id IS NOT NULL",
+#: Each window over a member's loans: what it sorts them by, and the value it gives the loan at
+#: *place* among them, *held* being those loans in that order.
+WINDOWS = {
+    "ROW_NUMBER()": ("loan_id", lambda held, place: place + 1),
+    "RANK()": (
+        "branch",
+        lambda held, place: 1 + sum(row["branch"] < held[place]["branch"] for row in held),
+    ),
+    "DENSE_RANK()": (
+        "branch",
+        lambda held, place: 1
+        + len({row["branch"] for row in held if row["branch"] < held[place]["branch"]}),
+    ),
+    "LAG(loan_id, 1, 99)": (
+        "loan_id",
+        lambda held, place: held[place - 1]["loan_id"] if place else 99,
+    ),
+    "LEAD(loan_id, 2)": (
+        "loan_id",
+        lambda held, place: held[place + 2]["loan_id"] if place + 2 < len(held) else None,
+    ),
+    "FIRST_VALUE(days)": ("loan_id", lambda held, place: held[0]["days"]),
+    "LAST_VALUE(days)": ("loan_id", lambda held, place: held[-1]["days"]),
 }
+
+
+def window_rule(call):
+    """The derive that fills ``turn`` with *call* over the loans of the row's member."""
+    return {
+        "id": "turn_of_member",
+        "language": "flux-expr/2",
+        "derive": "turn",
+        "expr": f"{call} OVER (PARTITION BY member ORDER BY {WINDOWS[call][0]})",
+        "when": "member_id IS NOT NULL",
+    }
+
+
+def fill_window(loans, call):
+    """Write into ``turn`` of each loan with a member what *call* gives it."""
+    columns = list(TYPES["loan"])
+    order, value = WINDOWS[call]
+    rows = [dict(zip(columns, row, strict=True)) for row in loans]
+    for borrower in {row["member_id"] for row in rows} - {None}:
+        held = sorted(
+            (row for row in rows if row["member_id"] == borrower),
+            key=lambda row: (row[order], row["loan_id"]),
+        )
+        for place, row in enumerate(held):
+            loans[row["loan_id"]][columns.index("turn")] = value(held, place)
+
 
 _SPELLED = {
     "INTEGER": "INT",
@@ -170,13 +230,22 @@ def spelled(name):
     return {column: _SPELLED[kind] for column, kind in TYPES[name].items()}
 
 
+#: The columns that hold one shared attribute: a loan's branch is the wing of its shelf.
+_SHARED = {("shelf", "wing"), ("loan", "branch")}
+
+
 def _expose(name, relationships=(), invariants=()):
     key = _KEYS[name]
     return {
         "exposeId": name,
         "contract": {
             "schema": [
-                {"name": column, "type": kind, **({"required": True} if column == key else {})}
+                {
+                    "name": column,
+                    "type": kind,
+                    **({"required": True} if column == key else {}),
+                    **({"sharedAttribute": "wing"} if (name, column) in _SHARED else {}),
+                }
                 for column, kind in spelled(name).items()
             ],
             "invariants": list(invariants),
