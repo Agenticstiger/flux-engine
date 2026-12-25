@@ -147,7 +147,7 @@ def _one_current(con, chain):
     mode = chain.end.get("mode")
     if mode == "closeLast" and chain.end.get("column"):
         # An entity has ended when its last version carries the value, and that version is then
-        # closed: an open one that carries it breaks the line (``ended_but_open``).
+        # closed: an open one that carries it breaks the line.
         either = (
             f"CASE WHEN {none} OR ({one}) IS NOT FALSE THEN CAST(NULL AS BOOLEAN) ELSE FALSE END"
         )
@@ -294,23 +294,6 @@ def _chain(con, contract, namespace, entry):
         parent.get("lifetime") is True or within_is_lifetime(contract, namespace, entry)
     )
     return _Chain(con, contract, entry, lifetime)
-
-
-def ended_but_open(con, contract, bundle, expose_id):
-    """The entities ``verify`` passes on ``history:one_current`` and should not (known fault).
-
-    Under ``closeLast``: one open version, the latest, and it carries the end value. The tests add
-    this number to the second count's, so the comparison fails once ``verify`` is repaired, and
-    this function goes with the fault (test_second_count_gaps.py).
-    """
-    namespace = namespace_of(bundle)
-    entries = [e for e in namespace.get("history") or [] if e["emit"] == expose_id]
-    end = (entries[0].get("end") or {}) if entries else {}
-    if end.get("mode") != "closeLast" or not end.get("column"):
-        return 0
-    chain = _chain(con, contract, namespace, entries[0])
-    flag = f"{_last('marked')} AND n_open = 1 AND max_open = 1 AND n_max = 1"
-    return chain.entities(con, f"coalesce({flag}, FALSE)")[0]
 
 
 @_under_both_readings

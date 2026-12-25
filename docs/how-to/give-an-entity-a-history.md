@@ -415,7 +415,7 @@ Each line is enforced, so one violating entity fails the run, except the `asOf:`
 | Line | Holds when |
 |---|---|
 | `history:no_gaps_no_overlap` | an entity's versions meet end to start, as the chain says. |
-| `history:one_current` | an entity has one open version, its last, unless it ended under `closeLast`, when it has none. |
+| `history:one_current` | an entity has one open version, its last, unless it ended under `closeLast`, when it has none. With an `end.column` and `end.value`, an entity ended under `closeLast` when its last version carries the value: that version is then closed, and any other last version is open. |
 | `history:ended_is_last` | with an `end.column` and `end.value`, the value appears only on an entity's last version. |
 | `history:min_children` | with `parent.minChildren`: an eligible parent has at least that many entities. Eligible is a parent that meets `parentWhen`, or every parent without a condition. |
 | `history:parent_when` | with `parent.parentWhen`: a parent that does not meet the condition has no entity. |
@@ -423,7 +423,7 @@ Each line is enforced, so one violating entity fails the run, except the `asOf:`
 | `history:open_end` | with an `openEnd`, no version's end is NULL and only an entity's last version carries the `openEnd` value, so an end column that mixes NULL and the value fails. Without one, the line is present only when some end is in the year 9999 or later, an open end the entry does not declare, and each entity with one fails it. |
 | `asOf:<relationship>.<date>` | how many rows read a version. Not enforced. |
 
-When the parent is a history too, both lines count by the key the relationship references: the entity's key makes all versions of a parent one parent, and the key of one version makes each version a parent of its own, with its own `minChildren`. When the parent table is hidden, the run holds no rows of it, so the two lines are left out and a note says so. A plan recorded by 0.21.0 or older may hold a `parentWhen` that reads a column its parents' versions differ in, which a new plan refuses. There a parent is eligible when any one of its versions meets the condition, as the run was laid out, and the two lines say so.
+When the parent is a history too, both lines count by the key the relationship references: the entity's key makes all versions of a parent one parent, and the key of one version makes each version a parent of its own, with its own `minChildren`. When the parent table is hidden, the run holds no rows of it, so the two lines are listed as not scored, each with that reason. A plan recorded by 0.21.0 or older may hold a `parentWhen` that reads a column its parents' versions differ in, which a new plan refuses. There a parent is eligible when any one of its versions meets the condition, as the run was laid out, and the two lines say so.
 
 A rule that reads `previous` is checked like any other rule, on every row.
 

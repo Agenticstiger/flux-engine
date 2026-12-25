@@ -13,8 +13,8 @@ run, and none reads a draw: the rows are read as written and nothing is regenera
   no later than it ends and ends the day before the next starts. Only the last version may be open:
   its end is NULL, or the ``openEnd`` sentinel.
 * ``history:one_current``: an entity has one open version, its last, unless it ended under
-  ``closeLast``, which is allowed only when the entry declares that end, and then it has none and
-  its last version carries ``end.value`` when the entry names an ``end.column``.
+  ``closeLast``, which is allowed only when the entry declares that end, and then it has none. When
+  the entry names an ``end.column``, the last version is closed exactly when it carries ``end.value``.
 * ``history:ended_is_last``: with an ``end.column`` and ``end.value``, the value appears only on an
   entity's last version.
 * ``history:open_end``: with an ``openEnd``, no version's end is NULL and the sentinel appears on no
@@ -167,7 +167,10 @@ def _current_holds(
         index for index, row in enumerate(ordered) if is_open(row.get(versions.end), sentinel)
     ]
     if opened == [len(ordered) - 1]:
-        return True
+        # Under ``closeLast`` the end value and a closed end say the same: one without the other fails.
+        return (
+            entry.end is None or entry.end.mode != "closeLast" or not _carries(ordered[-1], entry)
+        )
     if opened:
         return False
     if entry.end is None:
