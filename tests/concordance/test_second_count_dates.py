@@ -11,9 +11,10 @@ documents leave a row open the second count gives a low and a high number and ``
 between them.
 
 Uncompared: ``calendar:``, ``exposure:`` and the ``rows:<side>`` lines of an association (their
-numbers are distances from a shape of a profile), history lines under a parent that is itself a
-history, row rules over a versioned parent, over a path of two steps or with ``previous``, and
-timestamp arithmetic.
+numbers are distances from a shape of a profile); the lines of a projected history
+(``snapshot:``, ``event:``, ``period:``); history lines under a parent that is itself a history;
+row rules over a versioned parent, over a path of two steps or with ``previous``; and timestamp
+arithmetic.
 """
 
 from __future__ import annotations
