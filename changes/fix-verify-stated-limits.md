@@ -37,5 +37,5 @@
 - `fluxsim verify` has two more lines for a history with a `parent`: `history:min_children`, the share of eligible parents
   with at least `minChildren` entities, and `history:parent_when`, the share of the other parents with none. Both fail the
   run when a parent breaks them. For a run recorded with a condition that is now refused, the lines say that a parent
-  counts as eligible when any one of its versions meets it. When the parent table is hidden the two lines are left out, with
-  a note.
+  counts as eligible when any one of its versions meets it. When the parent table is hidden the two lines are listed as not
+  scored.

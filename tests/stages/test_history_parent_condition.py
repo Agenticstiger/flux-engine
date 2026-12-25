@@ -214,9 +214,9 @@ def test_a_hidden_parent_leaves_out_these_two_lines_and_no_other(tmp_path: Path)
         "history:one_current": True,
     }
     assert result.exit_code == 1 and f"rule {CHILD}.only_basic" in result.stderr + result.stdout
-    assert f"the lines on its history's parents read {PARENT}, which is hidden" in " ".join(
-        (result.stdout + result.stderr).split()
-    )
+    left_out = {line["rule"]: line["reason"] for line in result.artifacts["rules"]["notScored"]}
+    assert set(left_out) == {f"{CHILD}.{MINIMUM}", f"{CHILD}.{CONDITION}"}
+    assert all(f"the hidden table {PARENT};" in reason for reason in left_out.values())
 
 
 @pytest.mark.parametrize("jobs", [1, 4])

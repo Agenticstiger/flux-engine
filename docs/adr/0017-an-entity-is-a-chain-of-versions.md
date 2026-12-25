@@ -1458,7 +1458,7 @@ version did not meet the condition. `verify` had no line for either key, on any 
 - **The lines.** `fluxsim verify` adds `history:min_children`, the eligible parents with at least `minChildren` entities,
   and `history:parent_when`, the other parents with none. Both are enforced. They count by the key the relationship
   references: all versions of a parent together under the entity's key, each version under the key of one version. Where
-  the parent table is hidden the two lines are left out, with a note, and every other rule is scored.
+  the parent table is hidden the two lines are listed as not scored, and every other rule is scored.
 - **Recorded plans.** They are related without this refusal, as they are without the others of section 8, and keep their
   rows and digests. `verify` counts a parent of such a run as eligible when any one of its versions meets the condition,
   as the run was laid out, and the two lines say so.

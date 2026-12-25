@@ -745,3 +745,21 @@ sets the column on every row, `plan` said nothing, and `verify` counted the rows
   A plan's document and digest hold nothing of it.
 - **Not read:** a derive with a `when`, of two columns or through a link, and a date a rule, a key, a history or a projection
   sets.
+
+## Amendment of 2026-12-25: `verify` scores the rules that do not read a hidden table
+
+Section 3 makes a table hidden, and a run holds none of its rows. `verify` scored no rule of an expose as soon as one of them
+read a hidden table, and said so in a note. A run that broke another rule of that expose passed. A rule that reads a hidden
+column (section 2) was already left out alone.
+
+- **One rule at a time.** A rule that reads a hidden table, or whose path crosses one, is left out and listed under
+  `rules.notScored` with the table, as a rule that reads a hidden column is. Every other rule of the expose is scored, and
+  one outside its limit fails the run.
+- **Lines whose text does not name the parent.** A conditional link, a sentinel, the minimum and the condition of a `counts`
+  entry, the rows per parent of an association, the lines of a history on its parents and an `asOf` link need the parent's
+  rows. They are left out when the parent is hidden. EXPR-SPEC-2 section 9 lists them with the reason for each.
+- **Copies.** A copy through a hidden table was named in the notes, and its sentinel was dropped without a word. Both are
+  listed under `rules.notScored`.
+- **What does not change.** A line left out fails nothing and never counts as passing. No row, plan or digest moves. A table
+  that the Simulation emits and the run lacks still fails the run. A relationship into a hidden table and a projection of a
+  hidden history keep their notes.

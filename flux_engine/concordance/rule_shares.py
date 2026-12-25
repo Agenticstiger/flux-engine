@@ -60,6 +60,7 @@ from typing import (
     Dict,
     FrozenSet,
     Hashable,
+    Iterable,
     List,
     Mapping,
     NamedTuple,
@@ -261,14 +262,21 @@ class RuleSource:
     #: The hidden columns of every emit, each ``(exposeId, column)`` (ADR 0024 section 2). The rows
     #: hold none of them, so a rule that reads one is left out and named (:class:`RuleScores`).
     hidden: FrozenSet[Tuple[str, str]] = frozenset()
+    #: The hidden tables (ADR 0024 section 3). The run holds no rows of one, so a rule that reads
+    #: one, or crosses one on its path, is left out and named in the same way.
+    hidden_tables: FrozenSet[str] = frozenset()
+
+
+#: A rule the rows cannot decide: its id, then each hidden table it reads as ``(exposeId, None)`` and each
+#: hidden column of another table as ``(exposeId, column)``.
+LeftOut = Tuple[str, Tuple[Tuple[str, Optional[str]], ...]]
 
 
 class RuleScores(NamedTuple):
     """What :func:`score_rules` found: the share of each rule, and the rules the rows cannot decide."""
 
     shares: Tuple[RuleShare, ...]
-    #: Each rule left out, as its id and the hidden columns it reads, each ``(exposeId, column)``.
-    left_out: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...]
+    left_out: Tuple[LeftOut, ...]
 
 
 # ---------------------------------------------------------------------------
@@ -561,6 +569,8 @@ class _Copied(NamedTuple):
     path: Tuple[str, ...]
     #: The conditions of the ``derive`` rules on the column declared before the copy.
     earlier: Tuple[Optional[Checked], ...]
+    #: The exposes the copy reads, the ones its path crosses among them.
+    exposes: FrozenSet[str]
 
 
 def _sentinel_share(
@@ -607,7 +617,7 @@ def _note(
     """
     path = _sentinel_path(entries, column, value, when)
     if path:
-        copied.setdefault((path[0], column), _Copied(path, tuple(earlier)))
+        copied.setdefault((path[0], column), _Copied(path, tuple(earlier), value.exposes))
 
 
 def _reaches(view: Any, path: Sequence[str]) -> bool:
@@ -726,7 +736,7 @@ def tables_needed(
         if link is not None:
             needed.add(link.target)  # an as-of link is measured on the rows it reads
     needed |= _projection_reads(extension, model, expose_id)
-    needed |= _parent_lifetime_reads(extension, model, expose_id)
+    needed |= _history_parent_reads(extension, model, expose_id)
     needed |= _association_reads(extension, model, expose_id)
     for counts_entry in counts:
         link = model.exposes[nfc(expose_id)].links.get(counts_entry.relationship)
@@ -748,13 +758,13 @@ def _association_reads(
     }
 
 
-def _parent_lifetime_reads(
+def _history_parent_reads(
     extension: Optional[Mapping[str, Any]], model: Model, expose_id: str
 ) -> Set[str]:
-    """The parent of each history bound by its parent's lifetime: its rows are read to score the bound."""
+    """The parent of each history that keeps to its parent's lifetime or states how many entities a parent holds."""
     found: Set[str] = set()
     for held in history_entries_of(extension, expose_id):
-        if held.parent is not None and held.parent.lifetime:
+        if held.parent is not None and (held.parent.lifetime or _counts_its_parents(held)):
             link = model.exposes[nfc(expose_id)].links.get(held.parent.relationship)
             if link is not None:
                 found.add(link.target)
@@ -765,24 +775,6 @@ def _counts_its_parents(entry: HistoryEntry) -> bool:
     """Whether the history has a line about how many entities its parents hold."""
     parent = entry.parent
     return parent is not None and (bool(parent.min_children) or parent.parent_when is not None)
-
-
-def counted_history_parents(
-    contract_document: Mapping[str, Any], expose_id: str, extension: Optional[Mapping[str, Any]]
-) -> Set[str]:
-    """The parents whose rows ``history:min_children`` and ``history:parent_when`` count.
-
-    They are not among :func:`tables_needed`: where the run holds no rows of one, those two lines
-    alone are left out and every other rule of the expose is scored.
-    """
-    held = [
-        entry for entry in history_entries_of(extension, expose_id) if _counts_its_parents(entry)
-    ]
-    if not held or nfc(expose_id) not in declared_exposes(contract_document):
-        return set()
-    links = model_from_contract(contract_document).exposes[nfc(expose_id)].links
-    names = [entry.parent.relationship for entry in held if entry.parent is not None]
-    return {links[name].target for name in names if name in links}
 
 
 def _generated_aggregate(invariant: Mapping[str, Any], counted: FrozenSet[Tuple[str, str]]) -> bool:
@@ -914,7 +906,8 @@ def score_rules(
     For a run with hidden columns *contract_document* is the one the plan read the rules against,
     which holds them, and ``source.hidden`` names them. A rule that reads one is left out, and so is
     a ``derive`` or a sentinel that an earlier rule's condition on one decides: every other rule is
-    scored.
+    scored. A rule that reads a table of ``source.hidden_tables``, which *tables* does not hold, is
+    left out in the same way.
     """
     source = source if source is not None else RuleSource()
     target = nfc(expose_id)
@@ -960,7 +953,7 @@ class _Scoring:
     #: The conditions of the ``derive`` rules met so far, in declared order, by the column they set.
     conditions: Dict[str, List[Optional[Checked]]] = field(default_factory=dict)
     #: The rules the rows cannot decide, as :attr:`RuleScores.left_out` lists them.
-    left_out: List[Tuple[str, Tuple[Tuple[str, str], ...]]] = field(default_factory=list)
+    left_out: List[LeftOut] = field(default_factory=list)
 
     def leaves(
         self,
@@ -968,18 +961,28 @@ class _Scoring:
         texts: Sequence[Optional[Checked]],
         columns: Sequence[str] = (),
         of: Optional[str] = None,
+        through: Iterable[str] = (),
     ) -> bool:
-        """Leave a rule out when it reads a hidden column, and say whether it does.
+        """Leave a rule out when it reads a hidden column or a hidden table, and say whether it does.
 
-        It reads the columns *texts* read, and the *columns* of the expose *of*, which is the
-        scored one when not given.
+        It reads the columns *texts* read, the *columns* of the expose *of*, which is the scored one
+        when not given, and the rows of the exposes *through*, whatever their columns hold.
         """
-        read = {(each.expose, each.column) for text in texts if text for each in text.reads}
+        given = [text for text in texts if text]
+        read = {(each.expose, each.column) for text in given for each in text.reads}
         read.update((of or self.target, column) for column in columns)
-        hidden = tuple(sorted(read & self.source.hidden))
+        crossed = {name for text in given for name in text.exposes}
+        crossed.update((*through, of or self.target))
+        tables = crossed & self.source.hidden_tables
+        columns_read = sorted(each for each in read & self.source.hidden if each[0] not in tables)
+        hidden = (*((name, None) for name in sorted(tables)), *columns_read)
         if hidden:
             self.left_out.append((nfc(rule_id), hidden))
         return bool(hidden)
+
+    def parent(self, relationship: str) -> str:
+        """The expose that *relationship* of the scored one leads to."""
+        return self.model.exposes[self.target].links[relationship].target
 
     def earlier(self, column: str, when: Optional[Checked]) -> Tuple[Optional[Checked], ...]:
         """The conditions of the rules that come before one on *column*, whose own is *when*."""
@@ -1165,7 +1168,9 @@ def _score_links(scoring: _Scoring) -> None:
     for link_entry in scoring.links:
         if link_entry.when is not None:
             rule_id = f"{LINK_RULE_PREFIX}{link_entry.relationship}"
-            if not scoring.leaves(rule_id, (_predicate(link_entry.when, model, target),)):
+            condition = _predicate(link_entry.when, model, target)
+            parents = (scoring.parent(link_entry.relationship),)
+            if not scoring.leaves(rule_id, (condition,), through=parents):
                 holds = _condition_share(link_entry, rows, target, model)
                 scoring.add(rule_id, FORM_CHECK, ORIGIN_BUNDLE, holds, True)
         for column, text in link_entry.sentinels:
@@ -1173,8 +1178,8 @@ def _score_links(scoring: _Scoring) -> None:
             if copy is None:
                 continue  # `plan` refuses a sentinel no copy through the relationship holds
             rule_id = f"{SENTINEL_RULE_PREFIX}{link_entry.relationship}.{column}"
-            # What the copy reads does not matter: the sentinel's rows are those the path reaches none from.
-            if scoring.leaves(rule_id, copy.earlier, (column,)):
+            # Which columns the copy reads does not matter: the sentinel's rows are those the path reaches none from.
+            if scoring.leaves(rule_id, copy.earlier, (column,), through=copy.exposes):
                 continue
             holds = _sentinel_share(column, text, copy.path, rows, target, model, copy.earlier)
             scoring.add(rule_id, FORM_CHECK, ORIGIN_BUNDLE, holds, True)
@@ -1211,6 +1216,8 @@ def _score_associations(scoring: _Scoring) -> None:
         for name in entry.relationships:
             held = counts.get(name)
             if held is None or held.children is None:
+                continue
+            if scoring.leaves(f"{prefix}.rows:{name}", (), through=(scoring.parent(name),)):
                 continue
             # The condition is not asked: every parent's children count here, eligible or not.
             unasked = replace(held, parent_when=None)
@@ -1260,13 +1267,15 @@ def _score_counts(scoring: _Scoring) -> None:
         ):
             continue
         prefix = f"{COUNTS_RULE_PREFIX}{entry.relationship}"
+        target = scoring.parent(entry.relationship)
+        condition = None
+        asked = [f"{prefix}.minChildren"] if entry.min_children else []
         if entry.parent_when is not None:
-            link = scoring.model.exposes[scoring.target].links[entry.relationship]
-            condition = _predicate(entry.parent_when, scoring.model, link.target)
-            if scoring.leaves(f"{prefix}.parentWhen", (condition,)):
-                if entry.min_children:  # it counts the parents the condition admits
-                    scoring.leaves(f"{prefix}.minChildren", (condition,))
-                continue
+            condition = _predicate(entry.parent_when, scoring.model, target)
+            asked.insert(0, f"{prefix}.parentWhen")
+        # Both lines rest on the parents' rows and on the condition, so each that is asked for is left out.
+        if any([scoring.leaves(line, (condition,), through=(target,)) for line in asked]):
+            continue
         held = _children_per_parent(entry, scoring.rows, scoring.target, scoring.model)
         if entry.min_children:
             eligible = [children for children, admitted in held if admitted]
@@ -1312,15 +1321,16 @@ def _score_history_parent(scoring: _Scoring, entry: HistoryEntry, versions: Any)
     if parent is None or not _counts_its_parents(entry):
         return
     link = scoring.model.exposes[scoring.target].links.get(parent.relationship)
-    if link is None or not scoring.rows.tables[link.target]:
-        return  # the run holds no rows of the parent (counted_history_parents), and verify says so
+    if link is None:
+        return
     condition = None
+    asked = [MIN_CHILDREN] if parent.min_children else []
     if parent.parent_when is not None:
         condition = _predicate(parent.parent_when, scoring.model, link.target)
-        asked = [MIN_CHILDREN] if parent.min_children else []
-        # Both lines rest on the condition, so a hidden column in it leaves out each that is asked for.
-        if any([scoring.leaves(line, (condition,)) for line in (*asked, PARENT_WHEN)]):
-            return
+        asked.append(PARENT_WHEN)
+    # Both lines rest on the parents' rows and on the condition, so each that is asked for is left out.
+    if any([scoring.leaves(line, (condition,), through=(link.target,)) for line in asked]):
+        return
     # The entities are found through the link, as a rule finds a row's children: a key with a NULL in it
     # reaches no parent.
     keyed = scoring.model.exposes[link.target].columns
@@ -1352,7 +1362,7 @@ def _score_within_parent(scoring: _Scoring, entry: HistoryEntry, versions: Any) 
         return
     link = scoring.model.exposes[scoring.target].links.get(parent.relationship)
     lifetime = None if link is None else scoring.source.lifetimes.get(link.target)
-    if link is None or lifetime is None or link.target not in scoring.rows.tables:
+    if link is None or lifetime is None:
         return
     # The contract declares the history's own columns; the parent's lifetime may be a hidden one.
     if scoring.leaves(WITHIN_PARENT, (), [name for name in lifetime if name], link.target):
@@ -1384,9 +1394,12 @@ def _score_asof(scoring: _Scoring) -> None:
     for entry in asof_entries_of(scoring.source.extension, scoring.target):
         if entry.relationship not in scoring.model.exposes[scoring.target].links:
             continue
+        rule_id = f"{ASOF_RULE_PREFIX}{entry.relationship}.{entry.date}"
+        if scoring.leaves(rule_id, (), through=(scoring.parent(entry.relationship),)):
+            continue
         missed = rows.misses(scoring.target, entry.relationship)
         scoring.add(
-            f"{ASOF_RULE_PREFIX}{entry.relationship}.{entry.date}",
+            rule_id,
             FORM_CHECK,
             ORIGIN_BUNDLE,
             Holds(total - missed, total),

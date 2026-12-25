@@ -830,19 +830,34 @@ requires one, as it does of every column (`FLX-3402`).
   violating row fails the run. A copy the run did not make is reported with `enforced: false` and fails nothing: a
   member that is a key or a foreign key, and a `sharedColumns` entry through a relationship of the expose to itself. A
   Simulation that does not declare `copies: true` has no copy line at all, scored or reported, under either kernel. What
-  the run made is read from its recorded plan, not from the bundle. When the Simulation hides the parent expose or does
-  not emit it, `verify` names the copy in its notes as one that cannot be checked and fails nothing. When the Simulation
+  the run made is read from its recorded plan, not from the bundle. When the Simulation hides the parent expose, the copy
+  is left out as any rule that reads a hidden table is. When the Simulation does not emit the parent expose, `verify`
+  names the copy in its notes as one that cannot be checked and fails nothing. When the Simulation
   emits the parent expose and the run lacks its rows, or when the engine refuses a rule or cannot read the rows, the
   check could not be made and the run fails.
-- A rule that reads or sets a hidden column (SEAM-FIDELITY-SPEC.md section 2) cannot be scored, since the run's rows
-  hold none. `fluxsim verify` leaves out that rule alone, lists it in `rules.notScored` as `<exposeId>.<ruleId>` with
-  the hidden columns it reads, and scores the other rules of the expose. The same holds for a dependency, a copy, a
+- A rule that reads or sets a hidden column (SEAM-FIDELITY-SPEC.md section 2) cannot be scored, since the run's rows hold
+  none. `fluxsim verify` leaves out that rule alone, lists it in `rules.notScored` as `<exposeId>.<ruleId>` with the
+  hidden columns it reads, and scores the other rules of the expose. The same holds for a dependency, a copy, a
   conditional link, the condition of a `counts` entry or of a history's `parent` with the minimum it admits parents to,
-  and `history:within_parent` where the parent's lifetime names a hidden column. A `derive` is left out too when an earlier `derive` of its column has a
-  `when` that reads one, because that condition decides which rows are left to it, and so is a sentinel after such a
-  `derive`. A sentinel whose copy alone reads a hidden column is scored: its rows are those the path reaches none from.
-  A rule left out fails nothing and never counts as passing, and the first line of `verify` says how many there are.
-  Where a rule of the expose reads a hidden table, none of its rules is scored, and one note says so.
+  and `history:within_parent` where the parent's lifetime names a hidden column. A `derive` is left out too when an
+  earlier `derive` of its column has a `when` that reads one, because that condition decides which rows are left to it,
+  and so is a sentinel after such a `derive`. It is listed with the hidden columns that condition reads, beside its own. A
+  sentinel whose copy alone reads a hidden column is scored: its rows are those the path reaches none from. A rule left
+  out fails nothing and never counts as passing, and the first line of `verify` says how many there are.
+- A rule that reads a hidden table (SEAM-FIDELITY-SPEC.md section 2) cannot be scored either, since the run holds none of
+  its rows. A rule reads every table its texts read a column of, every table a path of them crosses, and every table whose
+  rows they summarize, also where `COUNT` reads none of its columns. `fluxsim verify` leaves out that rule alone, lists it
+  in `rules.notScored` as `<exposeId>.<ruleId>` with the hidden tables it reads, and scores the other rules of the expose.
+  The same holds for a `derive` or a sentinel after an earlier `derive` of its column whose `when` reads one: it is listed
+  with the hidden tables that condition reads, beside its own. Where the reason names a hidden table, it does not name
+  that table's columns.
+- Some lines need the rows of a parent although their text does not name it, and are left out in the same way when that
+  parent is a hidden table: a conditional link, which covers the rows whose key names a row of the parent; a sentinel,
+  whose rows are those the path of its copy reaches none from; the minimum and the condition of a `counts` entry, and the
+  rows per parent of an association, which are counted on every parent, also one with no child; `history:min_children` and
+  `history:parent_when`, for the same reason; `history:within_parent`, which reads the parent's lifetime; and an `asOf` link,
+  which looks for a version of the parent. A bridge and the pairs of an association read the expose's own keys alone and are
+  scored.
 - `fluxsim verify` reports each conditional link and each sentinel as a line of the `rules` of its emit as well, of
   form `check` and origin `bundle`. A conditional link is `link:<relationship>`: it covers the rows whose key names a
   row of the target, whether or not a version of it is valid on the date of an `asOf` entry, and a covered row holds
