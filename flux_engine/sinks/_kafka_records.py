@@ -33,10 +33,22 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from functools import lru_cache
-from itertools import compress, repeat
+from itertools import chain, compress, islice, repeat
 from json.encoder import encode_basestring
 from operator import itemgetter
-from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flux_engine.core.clock import parse_rfc3339_ms
 from flux_engine.core.errors import FluxError
@@ -353,6 +365,61 @@ class RecordBuilder:
         except Exception:  # noqa: BLE001 - whatever the column builder meets is the row builder's
             return self._by_row(rows, first, last, text)
 
+    def event_times(
+        self,
+        rows: Iterable[Sequence[Any]],
+        skip: int = 0,
+        *,
+        fits: Optional[Callable[[int, int], bool]] = None,
+    ) -> Iterator[Tuple[List[int], Sequence[int]]]:
+        """The event times of the stream *rows*, a batch at a time, each with the row it is of.
+
+        *rows* is the stream from its first row. The rows whose records are all among the
+        stream's first *skip* records are left out. The times are the ones :meth:`batch` gives
+        the rows' records, and a time it would refuse is refused here in the same words, in a
+        batch that is not left out by *fits*. Nothing else is built: a row's event time is read,
+        and its op while records are left out.
+
+        With *fits*, a batch is left out when *fits* says so of its earliest and latest time,
+        which are read off its texts: the engine writes the dates of a column, and its
+        timestamps, all in one form, whose order as text is their order in time.
+        """
+        rows = iter(rows)
+        first = 0
+        plan = self._envelope_plan
+        op = None if plan is None or plan._op is None else plan._op[0]
+        while skip > 0:
+            row = next(rows, None)
+            if row is None:
+                return
+            records = 2 if op is not None and row[op] == "d" else 1
+            if skip < records:
+                rows = chain((row,), rows)
+                break
+            skip -= records
+            first += 1
+        at = self._timestamp
+        if at is None:
+            # Every row has the one time the stream's shape gives them.
+            if next(rows, None) is not None:
+                yield [self._default_timestamp(first)], (first,)
+            return
+        cells = map(itemgetter(at.position), rows)
+        while texts := list(islice(cells, BATCH_ROWS)):
+            bounds = None if fits is None else _bounds(texts, at.kind)
+            if fits is not None and bounds is not None and fits(*bounds):
+                first += len(texts)
+                continue
+            try:
+                stamps = _Times((texts,)).ms(at._replace(position=0))
+            except (TypeError, ValueError):
+                stamps = [
+                    epoch_ms(text, at.kind, column=at.column, row=first + offset)
+                    for offset, text in enumerate(texts)
+                ]
+            yield stamps, range(first, first + len(texts))
+            first += len(texts)
+
     def _by_row(
         self, rows: Sequence[Sequence[object]], first: int, last: int, text: bool
     ) -> RecordBatch:
@@ -597,6 +664,21 @@ def _token(value: Any) -> str:
     if type(value) is int:
         return str(value)
     return _TEXT(value)
+
+
+def _bounds(texts: Sequence[Any], kind: str) -> Optional[Tuple[int, int]]:
+    """The earliest and the latest instant of *texts*, or ``None`` when they are not all texts of
+    one length, so their order as text may not be their order in time."""
+    if (
+        kind not in _INSTANT_KINDS
+        or set(map(type, texts)) != {str}
+        or len(set(map(len, texts))) > 1
+    ):
+        return None
+    try:
+        return _instant_ms(kind, min(texts)), _instant_ms(kind, max(texts))
+    except ValueError:
+        return None
 
 
 class _Times:

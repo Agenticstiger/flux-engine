@@ -23,7 +23,8 @@ from unittest import mock
 import pytest
 
 from flux_engine.core.errors import FluxError
-from flux_engine.stages.deliver import _refuse_float, _rows_of, stream_rows
+from flux_engine.stages import deliver
+from flux_engine.stages.deliver import _refuse_float, _rows_ahead, _rows_of, stream_rows
 
 pytestmark = pytest.mark.unit
 
@@ -198,3 +199,29 @@ def test_a_line_nested_near_the_recursion_limit_gives_what_it_always_gave() -> N
             line = b"[" * depth + middle + b"]" * depth
             old, from_file, from_run = _both([line])
             assert from_file == old == from_run, depth
+
+
+def _ahead_of(blocks: List[bytes]) -> Tuple[str, Any]:
+    return _outcome_of(lambda: _rows_ahead(lambda: blocks))
+
+
+@pytest.mark.parametrize("stretch", [1, 20, 1 << 16])
+def test_the_rows_read_ahead_are_the_rows_of_the_lines(
+    monkeypatch: pytest.MonkeyPatch, stretch: int
+) -> None:
+    monkeypatch.setattr(deliver, "_AHEAD_BYTES", stretch)
+    lines = [line + b"\n" for line in CLEAN]
+    data = b"".join(lines)
+    wanted = _outcome_of(lambda: _rows_of(data))
+    assert wanted[0] == "row"
+    assert _ahead_of([data]) == wanted
+    assert _ahead_of([b"".join(lines[:4]), b"", b"".join(lines[4:])]) == wanted
+    assert _ahead_of([data[:-1]]) == wanted, "a last line that is not ended"
+    assert _ahead_of([]) == _ahead_of([b""]) == ("row", "[]")
+
+
+@pytest.mark.parametrize("line", [b"[1.5]", b"[NaN]", b"[1,", b"", b"1 2", b'["\xff"]', b"[1],[2]"])
+def test_a_bad_line_read_ahead_gives_what_the_line_gives(line: bytes) -> None:
+    data = b"[0]\n" + line + b"\n[9]\n"
+    wanted = _outcome_of(lambda: _rows_of(data))
+    assert wanted[0] != "row" and _ahead_of([data]) == wanted

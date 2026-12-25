@@ -33,6 +33,9 @@ and dataset (`lineage-headers`) (see the amendment of that date).
 **Amended 2026-12-23:** a snapshot whose key leaves out a column of its history's entity is refused, and so is a table whose
 rows come from the scenario on a compacted topic (see the amendment of that date).
 
+**Amended 2026-12-25:** a record whose time the topic's limits refuse stops its stream before the first record is sent,
+wherever in the stream it comes (see the amendment of that date).
+
 ## Context
 
 A simulation lands in files, databases, Iceberg and Delta through the sinks of `flux_engine.sinks`. Kafka is where
@@ -623,3 +626,30 @@ needed for some keys that happen not to.
 **When.** `FLX-3504` stops a delivery before anything is sent. `FLX-3514`, for an existing topic that compacts, comes as the
 stream's own topic is checked: no record of that stream is sent, but the streams of a run are sent one after another,
 and an earlier one may have been delivered. Every stream still accepted keeps its bytes.
+
+## Amendment of 2026-12-25: a stream's times are checked before its first record
+
+The amendment of 2026-12-17 stopped a stream at the first record past the topic's `retention.ms`. No record past it was
+ever sent, but an unpaced stream commits as it goes (`commit-every`, 20 seconds by default) and its rows are not in
+event-time order, so a record that came late could stop a stream whose first parts were already on the topic. A paced
+stream was checked for its oldest record alone, at the time of the first one: slower than real time, a record that was
+inside the limit then could be outside it when its turn came. The timestamp limits of section 6 had both gaps too.
+
+**An unpaced stream** has every event time still to send checked against the wall clock before its first record. The
+caller gives the sink a way to read the rows once more (`StreamContext.read_again`), and the sink reads only the event
+times, after it knows how much of the stream an earlier delivery committed. It does so when the topic has a limit on
+time. From Kafka 4.0 nearly every topic has one: `message.timestamp.after.max.ms` is an hour unless the topic says
+otherwise. A caller that cannot read the rows again gives `None`, and its stream is checked as before. So is a stream on
+a topic with no limit on time, where only a time at or before 1970-01-01T00:00:00Z is refused.
+
+**A paced stream** is held whole before it is sent, so each record is checked at the time the pace will send it, before
+the first wait.
+
+**The refusal** is `FLX-3514` as before. It adds that nothing of the stream was sent, or how many of its records the topic
+holds from an earlier delivery.
+
+**What is still possible.** The check holds for the moment it is made. Each record is checked again when it is sent, so
+one that grew too old meanwhile is still not sent, and the parts committed before it stay on the topic. That takes a
+send that uses up what a record had left beyond the hour, or a machine that slept during it. A run's streams are sent one
+after another, so an earlier stream may have been delivered when a later one is refused. Nothing about the records'
+bytes, keys or timestamps changes, and no digest moves.

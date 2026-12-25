@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union
 
 from flux_engine.core.digest import DigestRef
 from flux_engine.core.target_label import target_label
@@ -111,6 +111,11 @@ class StreamContext:
         when the caller keeps no record. A sink that commits what it sends calls it after each
         commit, so a later delivery can tell what reached the destination even when the
         destination has forgotten it. Every other sink ignores it.
+    read_again
+        Reads the stream's rows from the first one, the same rows in the same order as the sink
+        is then given, or ``None`` when these rows cannot be read a second time. A sink that has
+        to know something of the whole stream before it sends the first row may call it once,
+        and must not keep what it returns. A sink that is given ``None`` works without it.
     """
 
     run_id: str
@@ -125,6 +130,9 @@ class StreamContext:
     committed: Tuple[Mapping[str, Any], ...] = ()
     confidentiality: Optional[Mapping[str, Any]] = None
     record_committed: Optional[Callable[["SinkReceipt"], object]] = field(
+        default=None, compare=False, repr=False
+    )
+    read_again: Optional[Callable[[], Iterator[Sequence[Any]]]] = field(
         default=None, compare=False, repr=False
     )
 

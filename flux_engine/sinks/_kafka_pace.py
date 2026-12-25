@@ -48,6 +48,13 @@ class Pace:
         """Whether records wait for their time."""
         return self.speed is not None
 
+    def wait_ms(self, event_ms: int) -> int:
+        """The milliseconds, rounded up, that *event_ms* of event time take at this pace."""
+        speed = self.speed
+        if speed is None:
+            return 0
+        return -(-event_ms * speed.denominator // speed.numerator)
+
 
 def parse_pace(value: Optional[str]) -> Pace:
     """The pace *value* names (``max`` when absent); ``FLX-3504`` for any other text."""

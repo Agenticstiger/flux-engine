@@ -35,12 +35,14 @@ import json
 import os
 import sys
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
     Callable,
     Dict,
+    Iterable,
     Iterator,
     List,
     Mapping,
@@ -439,6 +441,7 @@ def deliver(
             committed=_delivered_of(progress, outcome.resolved.expose_id),
             confidentiality=_stated(plan_document, outcome.resolved.expose_id),
             record_committed=record_committed,
+            read_again=partial(_rows_ahead, outcome.writer.blocks),
         )
         for outcome in result.emits
     ]
@@ -563,6 +566,7 @@ def deliver_run(
             committed=_delivered_of(progress, expose_id),
             confidentiality=_stated(plan_document, expose_id),
             record_committed=record_committed,
+            read_again=partial(_rows_ahead, partial(_blocks_of, data)),
         )
         streams.append((header, data, context))
     sinks = _sinks_for(target, [context for _, _, context in streams])
@@ -613,6 +617,36 @@ def _rows_of(data: bytes) -> Iterator[List[Any]]:
         if row is _UNSCANNED:
             row = json.loads(line, parse_float=_refuse_float, parse_constant=_refuse_float)
         yield row
+
+
+#: About how many bytes of a stream's lines :func:`_rows_ahead` decodes in one call.
+_AHEAD_BYTES = 1 << 16
+
+
+def _rows_ahead(blocks: Callable[[], Iterable[bytes]]) -> Iterator[List[Any]]:
+    """The rows of a stream's *blocks* of lines, read before a sink is given the first one.
+
+    They are the rows :func:`_rows_of` gives, in about half its time: the lines of a stretch of
+    the stream are decoded as one array, not one at a time. A stretch that does not decode to one
+    row for each of its lines is read line by line, so it gives or raises what the lines do.
+    """
+    decode = json.JSONDecoder(parse_float=_refuse_float, parse_constant=_refuse_float).decode
+    for block in blocks():
+        start, size = 0, len(block)
+        while start < size:
+            end = block.find(b"\n", start + _AHEAD_BYTES) + 1 or size
+            lines, start = block[start:end], end
+            text = lines[:-1] if lines.endswith(b"\n") else lines
+            count = text.count(b"\n") + 1
+            try:
+                rows = decode("[" + text.replace(b"\n", b",").decode("utf-8") + "]")
+            except (ValueError, RecursionError, FluxError):
+                rows = []
+            yield from rows if len(rows) == count else _rows_of(lines)
+
+
+def _blocks_of(data: bytes) -> Iterator[bytes]:
+    yield data
 
 
 def _write_stream(

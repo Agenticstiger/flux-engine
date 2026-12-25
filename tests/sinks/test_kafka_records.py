@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import pytest
 
 from flux_engine.core.errors import FluxError
+from flux_engine.sinks import _kafka_records
 from flux_engine.sinks._kafka_records import (
     BATCH_ROWS,
     ENVELOPE_SOURCE_FIELDS,
@@ -734,3 +735,136 @@ def test_an_empty_batch_has_no_records() -> None:
 
 def test_the_batch_size_is_a_few_thousand_rows() -> None:
     assert 1024 <= BATCH_ROWS <= 16384
+
+
+# --- the event times alone -------------------------------------------------------------------
+
+
+def _changes() -> Tuple[RecordBuilder, List[List[Any]]]:
+    """Ten change events, not in event-time order, every third a delete."""
+    shape = shape_of(
+        [("id", "INT"), ("op", "STRING"), ("d", "DATE"), ("n", "INT")],
+        key=["id"],
+        timestamp="d",
+        envelope=Envelope(
+            op_column="op",
+            date_column="d",
+            at_column=None,
+            fields=(("id", "INT"), ("n", "INT")),
+            before={},
+            after={},
+            copied={"id": "id", "n": "n"},
+            key_fields=("id",),
+            extra=(),
+            table="thing_history",
+        ),
+        role="events",
+    )
+    rows = [
+        [number, "cud"[number % 3], f"2024-05-{1 + number * 7 % 10:02d}", number]
+        for number in range(10)
+    ]
+    return builder(shape), rows
+
+
+class _Watched(List[Any]):
+    """A row that notes which of its cells were read."""
+
+    def __init__(self, cells: Sequence[Any], read: Set[int]) -> None:
+        super().__init__(cells)
+        self._read = read
+
+    def __getitem__(self, at: Any) -> Any:
+        self._read.add(at)
+        return super().__getitem__(at)
+
+    def __iter__(self) -> Any:
+        raise AssertionError("a whole row was read")
+
+
+def _times_of(
+    made: RecordBuilder, rows: Sequence[Sequence[Any]], skip: int
+) -> List[Tuple[int, int]]:
+    found = made.event_times(iter(rows), skip)
+    return [pair for stamps, numbers in found for pair in zip(stamps, numbers, strict=True)]
+
+
+@pytest.mark.parametrize("size", [1, 3, 4096])
+def test_the_event_times_are_the_ones_of_the_records_after_the_first_skipped(
+    monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    monkeypatch.setattr(_kafka_records, "BATCH_ROWS", size)
+    made, rows = _changes()
+    records = made.batch(rows, 0, last=len(rows) - 1)
+    assert records.values.count(None) > 1, "the stream has deletes, each with a tombstone"
+    for skip in range(len(records.rows) + 2):
+        # A row whose tombstone alone is still to send is still to send.
+        wanted = dict(zip(records.rows[skip:], records.timestamps[skip:], strict=True))
+        assert _times_of(made, rows, skip) == [(ms, row) for row, ms in wanted.items()], skip
+
+
+def test_the_event_times_read_no_other_cell_of_a_row() -> None:
+    made, rows = _changes()
+    read: Set[int] = set()
+    watched = [_Watched(row, read) for row in rows]
+    _times_of(made, watched, 0)
+    assert len(read) == 1, "the event time"
+    _times_of(made, watched, 3)
+    assert len(read) == 2, "and the op, while records are left out"
+
+
+def test_an_event_time_that_is_none_is_refused_as_its_record_is() -> None:
+    made = builder(shape_of([("id", "STRING"), ("when", "DATE")], key=["id"], timestamp="when"))
+    rows = [["a", "2024-01-01"], ["b", None]]
+    whole = refusal(lambda: made.batch(rows, 0, last=1))
+    assert refusal(lambda: _times_of(made, rows, 0)) == whole and "row 1" in whole
+    odd = [["a", "2024-01-01"], ["b", ["2024-01-01"]]]
+    assert "row 1" in refusal(lambda: _times_of(made, odd, 0))
+
+
+def test_a_stream_with_one_event_time_gives_it_once_while_a_row_is_left() -> None:
+    made = builder(
+        shape_of([("id", "STRING")], key=["id"], timestamp=None, default="2024-01-01T00:00:00Z")
+    )
+    assert _times_of(made, [["a"], ["b"]], 0) == [(1_704_067_200_000, 0)]
+    assert _times_of(made, [["a"], ["b"]], 1) == [(1_704_067_200_000, 1)]
+    assert _times_of(made, [["a"], ["b"]], 2) == []
+
+
+def test_a_batch_that_fits_is_left_out_by_its_earliest_and_latest_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_kafka_records, "BATCH_ROWS", 4)
+    made, rows = _changes()
+    whole = _times_of(made, rows, 0)
+    asked: List[Tuple[int, int]] = []
+
+    def fits(low: int, high: int) -> bool:
+        asked.append((low, high))
+        return len(asked) != 2
+
+    found = [
+        pair
+        for stamps, numbers in made.event_times(iter(rows), fits=fits)
+        for pair in zip(stamps, numbers, strict=True)
+    ]
+    batches = [whole[0:4], whole[4:8], whole[8:10]]
+    assert found == batches[1], "the one batch that does not fit, with its own rows"
+    assert asked == [(min(ms for ms, _ in b), max(ms for ms, _ in b)) for b in batches]
+
+
+@pytest.mark.parametrize("odd", ["2024-01-01T00:00:00Z", "not a time, 24 letters..", None])
+def test_times_that_are_not_all_written_alike_are_read_one_by_one(odd: Optional[str]) -> None:
+    made = builder(shape_of([("id", "STRING"), ("at", "TIMESTAMP")], key=["id"], timestamp="at"))
+    rows = [["a", "2024-01-02T00:00:00.000Z"], ["b", odd]]
+
+    def fits(low: int, high: int) -> bool:
+        raise AssertionError("the order as text says nothing here")
+
+    def read() -> List[Any]:
+        return list(made.event_times(iter(rows), fits=fits))
+
+    if odd == "2024-01-01T00:00:00Z":
+        assert read() == [([1_704_153_600_000, 1_704_067_200_000], range(0, 2))]
+    else:
+        assert "row 1" in refusal(read)
