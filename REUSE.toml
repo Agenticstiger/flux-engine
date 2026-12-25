@@ -37,6 +37,7 @@ path = [
   "skills/**",
   "e2e/aws/README.md",
   "e2e/roundtrip/README.md",
+  "e2e/last-release/README.md",
   "e2e/aws/queries/athena-tpcds/README.md",
 ]
 precedence = "aggregate"
@@ -70,6 +71,7 @@ path = [
   "uv.lock",
   "e2e/aws/uv.lock",
   "e2e/roundtrip/uv.lock",
+  "e2e/last-release/uv.lock",
   "e2e/roundtrip/history.jsonl",
   "**/*.json",
   "flux_engine/starter/**",

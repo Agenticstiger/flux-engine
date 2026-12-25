@@ -1,0 +1,44 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The last release against main (README.md). It is its own uv project: it is not a member of the
+# repository's workspace and ships in no wheel. Its environment holds the RELEASED engine; the engine
+# of this checkout runs from the repository's own environment.
+[project]
+name = "flux-last-release"
+version = "0.0.0"
+description = "The last release and this checkout on every input of the init tests, compared."
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+  # The last release on PyPI. README.md says when to move it: after a release is
+  # published, with uv.lock and an empty changed_on_purpose.toml.
+  "flux-sim-engine==0.21.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.2"]
+
+[tool.uv]
+package = false
+# The NumPy of the repository's uv.lock, so that both engines run on the same one. The result says so when
+# they do not.
+constraint-dependencies = ["numpy==2.4.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E203", "E501"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
