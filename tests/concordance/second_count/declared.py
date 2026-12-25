@@ -1,7 +1,7 @@
 # Copyright 2026 Agentics Transformation Limited
 #
 # SPDX-License-Identifier: Apache-2.0
-"""The rule lines verify prints for check, derive, dependency and copy rules.
+"""The rule lines verify prints for check, derive, dependency, copy, counts and history.
 
 Lines of other forms (names starting with one of OTHER_PREFIXES, among others) are
 outside this count. ``undecided`` lists lines whose presence or name the documents leave open.
@@ -16,13 +16,12 @@ OTHER_PREFIXES = (
     "link:",
     "sentinel:",
     "bridge:",
-    "counts:",
     "lifetime:",
     "within:",
     "period:",
     "asOf:",
-    "history:",
     "event:",
+    "snapshot:",
 )
 _NAMESPACE = "com.agentics.flux/1"
 
@@ -190,9 +189,123 @@ def _counted_layout(namespace, emitted, summary):
     )
 
 
+def namespace_of(bundle):
+    return (_simulation(bundle).get("extensions") or {}).get(_NAMESPACE) or {}
+
+
+def layout_lines(contract, bundle):
+    """The `counts:` and `history:` lines the declarations call for, and those left open."""
+    namespace = namespace_of(bundle)
+    settings = namespace.get("emits") or {}
+    emitted = {
+        e["exposeId"]
+        for e in _simulation(bundle)["spec"]["emits"]
+        if e.get("productRef") == contract["id"]
+    }
+    hidden = _Hidden(contract, settings, emitted)
+    lines, open_lines = set(), {}
+    for entry in namespace.get("counts") or []:
+        _counts_entry(contract, entry, emitted, hidden, lines, open_lines)
+    for entry in namespace.get("history") or []:
+        # A history on a hidden table is not scored (ADR 0017 section 14).
+        if entry["emit"] in emitted - hidden.tables:
+            _history_entry(contract, namespace, entry, hidden, lines, open_lines)
+    return lines, open_lines
+
+
+def _reads_hidden(contract, parent, condition, hidden):
+    if condition is None:
+        return False
+    return bool(_reads(contract, parent, {"when": condition}, ("when",))[0] & hidden.columns)
+
+
+def _counts_entry(contract, entry, emitted, hidden, lines, open_lines):
+    """The lines of an entry (ADR 0016 section 8), each there when its key asks for something."""
+    expose_id = entry["emit"]
+    held = {item["name"] for item in relationships(contract, expose_id)}
+    if expose_id not in emitted or entry["relationship"] not in held:
+        return
+    parent = relationship(contract, expose_id, entry["relationship"])["to"]
+    asked = {
+        "minChildren": int(entry.get("minChildren") or 0) > 0,
+        "parentWhen": entry.get("parentWhen") is not None,
+    }
+    names = [
+        (expose_id, f"counts:{entry['relationship']}.{n}") for n, held in asked.items() if held
+    ]
+    if {expose_id, parent} & (hidden.tables | hidden.absent):
+        open_lines.update(dict.fromkeys(names, "a hidden or absent table"))
+    elif not _reads_hidden(contract, parent, entry.get("parentWhen"), hidden):
+        lines.update(names)
+
+
+def _history_entry(contract, namespace, entry, hidden, lines, open_lines):
+    """The lines of ADR 0017 section 14 and the amendments that add to it."""
+    expose_id = entry["emit"]
+
+    def add(name):
+        lines.add((expose_id, f"history:{name}"))
+
+    add("no_gaps_no_overlap")
+    add("one_current")
+    end = entry.get("end") or {}
+    if end.get("column") and end.get("value") is not None:
+        add("ended_is_last")
+    if "openEnd" in entry:
+        add("open_end")
+    else:
+        open_lines[(expose_id, "history:open_end")] = "present only with an end in the year 9999"
+    parent = entry.get("parent")
+    if not parent:
+        return
+    to = relationship(contract, expose_id, parent["relationship"])["to"]
+    lifetime = parent.get("lifetime") is True or within_is_lifetime(contract, namespace, entry)
+    minimum = int(parent.get("minChildren") or 0) > 0
+    if to in hidden.absent:
+        asked = (
+            ("min_children", minimum),
+            ("parent_when", "parentWhen" in parent),
+            ("within_parent", lifetime),
+        )
+        for name in [n for n, wanted in asked if wanted]:
+            open_lines[(expose_id, f"history:{name}")] = "a parent the bundle does not emit"
+        return
+    if lifetime:
+        life = [e for e in namespace.get("lifetimes") or [] if e["emit"] == to]
+        read = {(to, e[k]) for e in life for k in ("start", "end") if e.get(k)}
+        if to in hidden.tables:
+            open_lines[(expose_id, "history:within_parent")] = "a hidden parent table"
+        elif not read & hidden.columns:
+            add("within_parent")
+    # A hidden parent leaves both lines out, and so does a condition on a hidden column.
+    if to in hidden.tables or _reads_hidden(contract, to, parent.get("parentWhen"), hidden):
+        return
+    if minimum:
+        add("min_children")
+    if "parentWhen" in parent:
+        add("parent_when")
+
+
+def within_is_lifetime(contract, namespace, entry):
+    """A `within` entry that is read as `parent.lifetime` (amendment of 2026-11-26)."""
+    expose = next(e for e in contract["exposes"] if e["exposeId"] == entry["emit"])
+    starts = {
+        d.get("expr") or d["name"]
+        for d in expose["semantics"].get("dimensions") or []
+        if ((d.get("typeParams") or {}).get("validityParams") or {}).get("isStart")
+    }
+    return any(
+        w["emit"] == entry["emit"]
+        and w["relationship"] == entry["parent"]["relationship"]
+        and w.get("date") in starts
+        and not {"offset", "target", "exposure", "lifetime"} & set(w)
+        for w in namespace.get("within") or []
+    )
+
+
 def _lines(contract, bundle):
     simulation = _simulation(bundle)
-    namespace = (simulation.get("extensions") or {}).get(_NAMESPACE) or {}
+    namespace = namespace_of(bundle)
     settings = namespace.get("emits") or {}
     emitted = {
         e["exposeId"] for e in simulation["spec"]["emits"] if e.get("productRef") == contract["id"]
@@ -227,6 +340,13 @@ def _lines(contract, bundle):
                 open_lines[line] = "bothWays"
             else:
                 lines.add(line)
+
+    layout, open_layout = layout_lines(contract, bundle)
+    lines |= {line for line in layout if line[0] not in dark}
+    open_lines.update(open_layout)
+    open_lines.update(
+        {n: "beside a rule that reads a hidden table" for n in layout if n[0] in dark}
+    )
 
     written = emitted - hidden.tables
     if namespace.get("copies") is True:

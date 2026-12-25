@@ -14,20 +14,25 @@ from __future__ import annotations
 
 import importlib
 import json
+import shutil
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import pytest
 import yaml
 
 from flux_engine.cli import main
+from tests.bundles import edit_simulation, repin_contract
 
 from .second_count import (
     check_rows,
     copy_rows,
+    counts_lines,
     declared,
     dependency_rows,
     derive_rows,
+    ended_but_open,
+    history_lines,
     not_scored,
     relationship_checks,
     undecided,
@@ -45,16 +50,31 @@ pytestmark = pytest.mark.slow
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 #: Each bundle, and its contract.
-BUNDLES = {"counts-invoices": "invoice-book.fluid.yml", "library-dependencies": "library.fluid.yml"}
+BUNDLES = {
+    "counts-invoices": "invoice-book.fluid.yml",
+    "history-chain": "subscriptions.fluid.yml",
+    "history-natural-key": "ledger.fluid.yml",
+    "library-dependencies": "library.fluid.yml",
+}
+#: The lines counted by history and by parents, not row by row.
+GROUPED = ("history:", "counts:")
 #: A key of each bundle that nothing points to, so repeating a cell of it breaks that key alone.
 REPEATED = {
     "counts-invoices": ("invoice_line", "line_id"),
+    "history-chain": ("invoice", "invoice_id"),
+    "history-natural-key": ("subscription_change", "event_id"),
     "library-dependencies": ("visit", "visit_id"),
 }
 #: The rules rows of the run as written are against: a dependency with a band allows some.
 ALLOWED = {"counts-invoices": set(), "library-dependencies": {("visit", "desk_of_group")}}
 #: The relationship checks that do not hold once ``_break`` has changed the rows.
 FAILING = {
+    "history-chain": {
+        ("invoice", "subscription", "found"),
+        ("invoice", "subscription", "nulls"),
+        ("subscription_change", "subscription", "found"),
+        ("subscription_month", "subscription", "found"),
+    },
     "counts-invoices": {
         ("invoice", "account", "found"),
         ("invoice", "account", "nulls"),
@@ -70,6 +90,7 @@ FAILING = {
     },
 }
 _DUCK = {"INT": "BIGINT", "STRING": "VARCHAR", "DATE": "DATE", "BOOLEAN": "BOOLEAN"}
+_NAMESPACE = "com.agentics.flux/1"
 
 
 def _apply(bundle: Path, state: Path, capsys: Any) -> Tuple[Path, List[str]]:
@@ -103,20 +124,111 @@ def _wrong(value: Any, joins: bool) -> Any:
     return 10**9 if joins else value + 1
 
 
-def _break(run: Path, contract: Dict[str, Any], repeated: Tuple[str, str]) -> None:
+def _lines_of(run: Path, expose: str) -> List[List[Any]]:
+    stream = run / "emits" / f"{expose}.ndjson"
+    return [json.loads(line) for line in stream.read_text("utf-8").splitlines()]
+
+
+def _write_lines(run: Path, expose: str, rows: List[List[Any]]) -> None:
+    text = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+    (run / "emits" / f"{expose}.ndjson").write_text(text, "utf-8")
+
+
+def _held_by(contract: Dict[str, Any], bundle: Dict[str, Any]) -> List[Tuple[str, str, Any]]:
+    """Each (child, relationship, natural key) a history or a counts entry counts parents by.
+
+    The natural key is ``None`` for a counts entry, which counts rows.
+    """
+    namespace = bundle["extensions"][_NAMESPACE]
+    found = [(e["emit"], e["relationship"], None) for e in namespace.get("counts") or []]
+    for entry in namespace.get("history") or []:
+        if entry.get("parent"):
+            (held,) = [x for x in contract["exposes"] if x["exposeId"] == entry["emit"]]
+            (natural,) = [
+                x.get("expr") or x["name"]
+                for x in held["semantics"]["entities"]
+                if x["type"] == "natural"
+            ]
+            found.append((entry["emit"], entry["parent"]["relationship"], natural))
+    return found
+
+
+def _move_parents(run: Path, contract: Dict[str, Any], bundle: Dict[str, Any]) -> None:
+    """Leave one parent without a child, and give a child to a parent that had none."""
+    for child, name, natural in _held_by(contract, bundle):
+        (link,) = [x for x in relationships(contract, child) if x["name"] == name]
+        written, above = _written(run, child), _written(run, link["to"])
+        (at,) = [written.index(column) for column in link["fromColumns"]]
+        (key,) = [above.index(column) for column in link["toColumns"]]
+        rows = _lines_of(run, child)
+        entity = written.index(natural) if natural else None
+        first = rows[0][at]
+        other = next(row[at] for row in rows if row[at] != first)
+        used = {row[at] for row in rows}
+        for row in rows:
+            if row[at] == first:
+                row[at] = other
+        childless = [row[key] for row in _lines_of(run, link["to"]) if row[key] not in used]
+        if childless:
+            moved = rows[-1][entity] if natural else None
+            for number, row in enumerate(rows):
+                if number == len(rows) - 1 or (natural and row[entity] == moved):
+                    row[at] = childless[0]
+        _write_lines(run, child, rows)
+
+
+def _break_histories(run: Path, contract: Dict[str, Any], bundle: Dict[str, Any]) -> None:
+    """Give one entity a second open version, and another the end value before its last."""
+    for entry in bundle["extensions"][_NAMESPACE].get("history") or []:
+        name = entry["emit"]
+        (held,) = [x for x in contract["exposes"] if x["exposeId"] == name]
+        written = _written(run, name)
+        (natural,) = [
+            written.index(x.get("expr") or x["name"])
+            for x in held["semantics"]["entities"]
+            if x["type"] == "natural"
+        ]
+        window = {}
+        for dimension in held["semantics"]["dimensions"]:
+            params = (dimension.get("typeParams") or {}).get("validityParams") or {}
+            for flag in ("isStart", "isEnd"):
+                if params.get(flag):
+                    window[flag] = written.index(dimension.get("expr") or dimension["name"])
+        rows = _lines_of(run, name)
+        versions: Dict[Any, List[List[Any]]] = {}
+        for row in sorted(rows, key=lambda row: row[window["isStart"]]):
+            versions.setdefault(row[natural], []).append(row)
+        long = [group for group in versions.values() if len(group) > 1]
+        long[0][0][window["isEnd"]] = None
+        end = entry.get("end") or {}
+        if end.get("column") and end.get("value") is not None:
+            long[1][0][written.index(end["column"])] = end["value"]
+        _write_lines(run, name, rows)
+
+
+def _break(
+    run: Path,
+    contract: Dict[str, Any],
+    bundle: Dict[str, Any],
+    repeated: Optional[Tuple[str, str]],
+) -> None:
     """Change the rows the run wrote, so that every line has a row against it.
 
     Every seventh cell of each column a rule derives, a copy fills or a relationship joins on;
     one key of an inner join set to NULL; and one key of *repeated* written twice.
     """
     nulled = False
+    # The versions of an entity name one parent: a history's link to it is moved by the entity,
+    # in ``_move_parents``.
+    parents = {(child, name) for child, name, natural in _held_by(contract, bundle) if natural}
     for expose in contract["exposes"]:
         name = expose["exposeId"]
         stream = run / "emits" / f"{name}.ndjson"
         if not stream.exists():
             continue
         derived = {r["derive"] for r in expose["contract"].get("invariants") or [] if "derive" in r}
-        links = (expose.get("semantics") or {}).get("relationships") or []
+        declared_links = (expose.get("semantics") or {}).get("relationships") or []
+        links = [link for link in declared_links if (name, link["name"]) not in parents]
         joined = {column for link in links for column in link["fromColumns"]}
         copied = {column for link in links for column in link.get("sharedColumns") or []}
         rows = [json.loads(line) for line in stream.read_text("utf-8").splitlines()]
@@ -129,7 +241,7 @@ def _break(run: Path, contract: Dict[str, Any], repeated: Tuple[str, str]) -> No
         if inner and not nulled:
             rows[1][written.index(inner[0]["fromColumns"][0])] = None
             nulled = True
-        if name == repeated[0]:
+        if repeated and name == repeated[0]:
             place = written.index(repeated[1])
             rows[1][place] = rows[0][place]
         text = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
@@ -168,7 +280,8 @@ def _counts(
     con: Any, contract: Dict[str, Any], bundle: Dict[str, Any]
 ) -> Iterator[Tuple[Tuple[str, str], Tuple[List[int], List[int]]]]:
     links = bundle["extensions"]["com.agentics.flux/1"].get("links") or []
-    for expose, name in sorted(declared(contract, bundle)):
+    rows = [line for line in declared(contract, bundle) if not line[1].startswith(GROUPED)]
+    for expose, name in sorted(rows):
         sentinels = [c for k in links if k["emit"] == expose for c in (k.get("sentinels") or {})]
         rules = _rules(contract, bundle, expose)
         places = [place for place, rule in enumerate(rules) if rule["id"] == name]
@@ -187,21 +300,42 @@ def _counts(
             yield (expose, name), check_rows(con, expose, rule, contract)
 
 
+def _grouped(
+    con: Any, contract: Dict[str, Any], bundle: Dict[str, Any], exposes: Set[str]
+) -> Dict[Tuple[str, str], Tuple[int, int, int]]:
+    out = {}
+    for expose in exposes:
+        for count in (history_lines, counts_lines):
+            held = count(con, contract, bundle, expose)
+            out.update({(expose, name): line for name, line in held.items()})
+    return out
+
+
 def _rules_alike(
     con: Any, contract: Dict[str, Any], bundle: Dict[str, Any], found: Dict[str, Any]
 ) -> Set[Tuple[str, str]]:
     """Hold ``verify``'s rule lines to DuckDB's, and give the lines that some row violates."""
     emits = found["rules"]["emits"]
     lines = {(expose, line["rule"]): line for expose, held in emits.items() for line in held}
+    exposes = {expose for expose, name in declared(contract, bundle) if name.startswith(GROUPED)}
+    grouped = _grouped(con, contract, bundle, exposes)
+    assert set(grouped) == {key for key in lines if key[1].startswith(GROUPED)}
+    for key, (low, high, total) in grouped.items():
+        satisfied = lines[key]["satisfied"]
+        if key[1] == "history:one_current":
+            # The known excess of ``verify``: see ``ended_but_open``.
+            satisfied -= ended_but_open(con, contract, bundle, key[0])
+        assert lines[key]["total"] == total and low <= satisfied <= high, (key, lines[key])
     counted = dict(_counts(con, contract, bundle))
-    assert counted and set(counted) <= set(lines)
+    assert set(counted) | set(grouped) <= set(lines)
     for key, (covered, violating) in counted.items():
         expected = (len(covered) - len(violating), len(covered))
         assert (lines[key]["satisfied"], lines[key]["total"]) == expected, key
     # What is left are lines of the forms this count does not cover.
-    for expose, rule in set(lines) - set(counted):
+    for expose, rule in set(lines) - set(counted) - set(grouped):
         assert rule.startswith(OTHER_PREFIXES), (expose, rule)
-    return {key for key, (_, violating) in counted.items() if violating}
+    violated = {key for key, (_, violating) in counted.items() if violating}
+    return violated | {key for key, (_, high, total) in grouped.items() if high < total}
 
 
 def _integrity_alike(
@@ -265,19 +399,89 @@ def test_a_run_s_rule_lines_are_counted_alike(
     contract = yaml.safe_load((folder / BUNDLES[name]).read_text("utf-8"))
     bundle = yaml.safe_load((folder / "simulation.flux.yml").read_text("utf-8"))
     run, common = _apply(folder, tmp_path / "state", capsys)
-    assert undecided(contract, bundle) == {} == not_scored(contract, bundle)
+    assert not_scored(contract, bundle) == {}
+    # Without an ``openEnd``, only the rows say whether ``history:open_end`` is there.
+    assert {line for _, line in undecided(contract, bundle)} <= {"history:open_end"}
 
     code, found = _verify(common, capsys)
     assert code == 0
     con = _load(run, contract)
-    assert _rules_alike(con, contract, bundle, found) == ALLOWED[name]
+    assert _rules_alike(con, contract, bundle, found) == ALLOWED.get(name, set())
     assert _integrity_alike(con, contract, bundle, found) == (set(), set())
 
-    _break(run, contract, REPEATED[name])
+    repeated = REPEATED.get(name)
+    _break(run, contract, bundle, repeated)
+    _break_histories(run, contract, bundle)
+    _move_parents(run, contract, bundle)
     monkeypatch.setattr(verify_stage, "component_mismatches", lambda *_: ())
     code, found = _verify(common, capsys)
     assert code != 0
     con = _load(run, contract)
     assert _rules_alike(con, contract, bundle, found) == set(declared(contract, bundle))
-    expose, column = REPEATED[name]
-    assert _integrity_alike(con, contract, bundle, found) == (FAILING[name], {(expose, (column,))})
+    broken = {(repeated[0], (repeated[1],))} if repeated else set()
+    assert _integrity_alike(con, contract, bundle, found) == (FAILING.get(name, set()), broken)
+
+
+def _only_counted(target: Path, case: str) -> str:
+    """Copy ``counts-invoices`` with one more rule on ``account``, and give the rule's id.
+
+    The rule only counts an account's invoices: no other rule of ``account`` reads a column of
+    ``invoice``.
+    """
+    shutil.copytree(FIXTURES / "counts-invoices", target)
+    path = target / BUNDLES["counts-invoices"]
+    if case == "contract aggregate":
+        contract = yaml.safe_load(path.read_text("utf-8"))
+        (account,) = [x for x in contract["exposes"] if x["exposeId"] == "account"]
+        account["contract"]["schema"].append(
+            {"name": "invoice_count", "type": "INT", "required": True}
+        )
+        count = {"function": "count", "from": "invoice", "via": "account"}
+        account["contract"]["invariants"] = [
+            {"id": "account_invoice_count", "derive": "invoice_count", "aggregate": count}
+        ]
+        path.write_text(yaml.safe_dump(contract, sort_keys=False), "utf-8")
+        repin_contract(path, target / "simulation.flux.yml", "retail.invoice_book")
+        return "account_invoice_count"
+    rule = {
+        "id": "open_has_one",
+        "language": "flux-expr/2",
+        "check": "status = 'closed' OR COUNT(CHILDREN.invoice) > 0",
+        "mustBe": 0,
+        "unit": "rows",
+    }
+
+    def add(document: Dict[str, Any]) -> None:
+        document["extensions"][_NAMESPACE]["emits"]["account"]["rules"] = [rule]
+
+    edit_simulation(target, add)
+    return "open_has_one"
+
+
+@pytest.mark.parametrize("case", ["bundle check", "contract aggregate"])
+def test_a_rule_that_only_counts_a_child_s_rows_is_counted_alike(
+    case: str, tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "bundle"
+    name = _only_counted(folder, case)
+    contract = yaml.safe_load((folder / BUNDLES["counts-invoices"]).read_text("utf-8"))
+    bundle = yaml.safe_load((folder / "simulation.flux.yml").read_text("utf-8"))
+    run, common = _apply(folder, tmp_path / "state", capsys)
+
+    code, found = _verify(common, capsys)
+    assert _rules_alike(_load(run, contract), contract, bundle, found) == set()
+    (line,) = [x for x in found["rules"]["emits"]["account"] if x["rule"] == name]
+    assert (code, line["satisfied"], line["total"]) == (0, 300, 300)
+
+    # Give one account's invoices to another: the first then counts none.
+    written = _written(run, "invoice")
+    place = written.index("account_id")
+    rows = _lines_of(run, "invoice")
+    one, other = sorted({row[place] for row in rows})[:2]
+    for row in rows:
+        row[place] = other if row[place] == one else row[place]
+    _write_lines(run, "invoice", rows)
+    monkeypatch.setattr(verify_stage, "component_mismatches", lambda *_: ())
+    code, found = _verify(common, capsys)
+    assert code != 0
+    assert ("account", name) in _rules_alike(_load(run, contract), contract, bundle, found)

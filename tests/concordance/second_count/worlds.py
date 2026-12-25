@@ -14,7 +14,7 @@ from __future__ import annotations
 import copy
 import random
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
 CITY = {"north": "Aarau", "south": "Lugano", "west": "Nyon"}
 BRANCHES = sorted(CITY)
@@ -32,6 +32,7 @@ TYPES = {
         "longest": "INTEGER",
         "north": "INTEGER",
         "grade": "VARCHAR",
+        "shortest": "INTEGER",
     },
     "card": {"card_id": "INTEGER", "member_id": "INTEGER"},
     "shelf": {"shelf_id": "INTEGER", "room": "INTEGER", "number": "INTEGER", "wing": "VARCHAR"},
@@ -50,6 +51,8 @@ TYPES = {
         "term": "VARCHAR",
         "joined": "DATE",
         "turn": "INTEGER",
+        "half_fee": "DECIMAL(7,2)",
+        "overdue": "BOOLEAN",
     },
 }
 _KEYS = {"member": "id", "card": "card_id", "shelf": "shelf_id", "loan": "loan_id"}
@@ -93,6 +96,21 @@ RULES = [
     {"id": "due_within_two_months", "check": "due <= ADD_MONTHS(taken, 2)"},
     {"id": "due_a_year_on", "check": "YEARS_BETWEEN(ADD_YEARS(taken, -1), due) = 1"},
     {"id": "due_this_month_or_next", "check": "MONTHS_BETWEEN(taken, due) BETWEEN 0 AND 1"},
+    {"id": "thirds_of_fee", "check": "fee / 3 * 3 <= 5.00"},
+    {"id": "fee_per_day", "check": "COALESCE(fee / days, 0) <= 5.00"},
+    {"id": "days_and_fee", "check": "days + fee <= 34.00"},
+    {"id": "half_of_fee", "derive": "half_fee", "expr": "ROUND(fee * 0.5, 1, 'HALF_TO_EVEN')"},
+    {
+        "id": "overdue_after_two_weeks",
+        "derive": "overdue",
+        "expr": "CASE WHEN days > 14 THEN TRUE ELSE FALSE END",
+    },
+    {"id": "late_loans_are_long", "check": "days <= 29", "when": "taken >= DATE '2026-02-01'"},
+    {
+        "id": "north_is_in_aarau",
+        "check": "city IS NOT DISTINCT FROM 'Aarau'",
+        "when": "branch IS NOT DISTINCT FROM 'north'",
+    },
 ]
 #: The member's own columns that are summed up from the loans pointing to it.
 MEMBER_RULES = [
@@ -126,6 +144,11 @@ MEMBER_RULES = [
             "via": "member",
             "filter": "branch = 'north'",
         },
+    },
+    {
+        "id": "shortest_of_member",
+        "derive": "shortest",
+        "aggregate": {"function": "min", "column": "days", "from": "loan", "via": "member"},
     },
 ]
 #: The relationships a run lays out by a count of children, which is when an aggregate is counted.
@@ -165,53 +188,90 @@ MEMBER_BUNDLE_DERIVES = [
         "when": "id < 5",
     },
 ]
-#: Each window over a member's loans: what it sorts them by, and the value it gives the loan at
-#: *place* among them, *held* being those loans in that order.
+
+
+#: Each window over a member's loans: its call, what it sorts them by, and the value it gives
+#: the loan at *place* among them, *held* being those loans in that order.
+def _number(held, place):
+    return place + 1
+
+
 WINDOWS = {
-    "ROW_NUMBER()": ("loan_id", lambda held, place: place + 1),
-    "RANK()": (
+    "row number": ("ROW_NUMBER()", "loan_id", _number),
+    "row number, newest first": ("ROW_NUMBER()", "loan_id DESC", _number),
+    "row number, several keys": ("ROW_NUMBER()", "branch DESC, days, loan_id", _number),
+    "row number, unknown room first": ("ROW_NUMBER()", "room NULLS FIRST, loan_id", _number),
+    "row number, unknown room last": ("ROW_NUMBER()", "room NULLS LAST, loan_id", _number),
+    "row number, rooms downwards": ("ROW_NUMBER()", "room DESC, loan_id", _number),
+    "row number, downwards, unknown first": (
+        "ROW_NUMBER()",
+        "room DESC NULLS FIRST, loan_id",
+        _number,
+    ),
+    "rank": (
+        "RANK()",
         "branch",
         lambda held, place: 1 + sum(row["branch"] < held[place]["branch"] for row in held),
     ),
-    "DENSE_RANK()": (
+    "rank downwards": (
+        "RANK()",
+        "branch DESC",
+        lambda held, place: 1 + sum(row["branch"] > held[place]["branch"] for row in held),
+    ),
+    "dense rank": (
+        "DENSE_RANK()",
         "branch",
         lambda held, place: 1
         + len({row["branch"] for row in held if row["branch"] < held[place]["branch"]}),
     ),
-    "LAG(loan_id, 1, 99)": (
+    "lag": (
+        "LAG(loan_id, 1, 99)",
         "loan_id",
         lambda held, place: held[place - 1]["loan_id"] if place else 99,
     ),
-    "LEAD(loan_id, 2)": (
+    "lead": (
+        "LEAD(loan_id, 2)",
         "loan_id",
         lambda held, place: held[place + 2]["loan_id"] if place + 2 < len(held) else None,
     ),
-    "FIRST_VALUE(days)": ("loan_id", lambda held, place: held[0]["days"]),
-    "LAST_VALUE(days)": ("loan_id", lambda held, place: held[-1]["days"]),
+    "first value": ("FIRST_VALUE(days)", "loan_id", lambda held, place: held[0]["days"]),
+    "last value": ("LAST_VALUE(days)", "loan_id", lambda held, place: held[-1]["days"]),
 }
 
 
-def window_rule(call):
-    """The derive that fills ``turn`` with *call* over the loans of the row's member."""
+def window_rule(name):
+    """The derive that fills ``turn`` with the window *name* over the loans of the row's member."""
+    call, order_by, _ = WINDOWS[name]
     return {
         "id": "turn_of_member",
         "language": "flux-expr/2",
         "derive": "turn",
-        "expr": f"{call} OVER (PARTITION BY member ORDER BY {WINDOWS[call][0]})",
+        "expr": f"{call} OVER (PARTITION BY member ORDER BY {order_by})",
         "when": "member_id IS NOT NULL",
     }
 
 
-def fill_window(loans, call):
-    """Write into ``turn`` of each loan with a member what *call* gives it."""
+def _ordered(held, order_by):
+    """*held* as *order_by* sorts it; a NULL comes last unless ``NULLS FIRST`` is written."""
+    for key in reversed(order_by.split(", ")):
+        column = key.split()[0]
+        known = sorted(
+            (row for row in held if row[column] is not None),
+            key=lambda row: row[column],
+            reverse=" DESC" in key,
+        )
+        unknown = [row for row in held if row[column] is None]
+        held = unknown + known if "NULLS FIRST" in key else known + unknown
+    return held
+
+
+def fill_window(loans, name):
+    """Write into ``turn`` of each loan with a member what the window *name* gives it."""
     columns = list(TYPES["loan"])
-    order, value = WINDOWS[call]
+    _, order_by, value = WINDOWS[name]
     rows = [dict(zip(columns, row, strict=True)) for row in loans]
     for borrower in {row["member_id"] for row in rows} - {None}:
-        held = sorted(
-            (row for row in rows if row["member_id"] == borrower),
-            key=lambda row: (row[order], row["loan_id"]),
-        )
+        held = _ordered([row for row in rows if row["member_id"] == borrower], order_by)
         for place, row in enumerate(held):
             loans[row["loan_id"]][columns.index("turn")] = value(held, place)
 
@@ -222,6 +282,7 @@ _SPELLED = {
     "DECIMAL(7,2)": "DECIMAL(7,2)",
     "DECIMAL(9,2)": "DECIMAL(9,2)",
     "VARCHAR": "STRING",
+    "BOOLEAN": "BOOLEAN",
 }
 
 
@@ -362,6 +423,8 @@ def right_rows(seed, loans=40, members=8):
                 term,
                 None if borrower is None else since.isoformat(),
                 None if borrower is None else sum(1 for row in loan if row[1] == borrower) + 1,
+                _money((fee * Decimal("0.5")).quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)),
+                days > 14,
             ]
         )
     member = []
@@ -376,6 +439,7 @@ def right_rows(seed, loans=40, members=8):
                 max((row[4] for row in held), default=None),
                 sum(1 for row in held if row[6] == "north"),
                 ("high" if len(held) > 3 else "low") if number < 5 else None,
+                min((row[4] for row in held), default=None),
             ]
         )
     card = [[number, number] for number in range(members // 2)]
@@ -393,6 +457,8 @@ def _another(rng, table, column):
         return rng.randrange(SHELVES + 1)
     if kind == "INTEGER":
         return rng.randrange(40)
+    if kind == "BOOLEAN":
+        return rng.random() < 0.5
     if kind == "DATE":
         return _day(rng).isoformat()
     if column == "term":
