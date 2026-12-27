@@ -43,7 +43,13 @@ from flux_engine.core import kernel2
 from flux_engine.core.errors import FluxError
 from flux_engine.core.rng import bounded_uint, uniform53
 from flux_engine.core.seedtree import SeedTreeRoot, counter_stream, key_label, path_key
-from flux_engine.generator.history import HistoryPlan, _StartTable, _table_over, unit_of
+from flux_engine.generator.history import (
+    HistoryPlan,
+    _StartTable,
+    _table_over,
+    ended_from_declared,
+    unit_of,
+)
 from flux_engine.generator.paths import LAG_PATH_SHAPE, lag_path
 from flux_engine.generator.relations import run_set_key
 from flux_engine.generator.rows import (
@@ -61,7 +67,7 @@ from flux_engine.generator.versionview import (
     view_of,
 )
 from flux_engine.seam.contract import LogicalKind
-from flux_engine.seam.history import Histogram
+from flux_engine.seam.history import Histogram, HistoryEntry
 from flux_engine.seam.projections import EventsEntry
 
 if TYPE_CHECKING:
@@ -70,6 +76,7 @@ if TYPE_CHECKING:
 __all__ = [
     "EventLayout",
     "convert_unit",
+    "declared_counts",
     "events_rows",
     "lag_at",
     "lag_table",
@@ -185,6 +192,23 @@ def layout_of(chain: HistoryPlan, projection: "ProjectionPlan") -> EventLayout:
 def count(chain: HistoryPlan, projection: "ProjectionPlan") -> int:
     """The number of events (ADR 0027 section 4), from the plan alone."""
     return layout_of(chain, projection).count
+
+
+def declared_counts(
+    entry: EventsEntry, history: HistoryEntry, rows: int
+) -> Optional[Dict[str, int]]:
+    """The events of each kept op, from declared values alone, for a *history* of *rows* versions.
+
+    ``None`` when only the layout can say: a ``when`` keeps the events of some versions, and under
+    a parent's lifetime the parents decide which entities end.
+    """
+    ended = ended_from_declared(history, rows)
+    if entry.when is not None or ended is None:
+        return None
+    changes = rows - history.entities
+    closes_last = history.end is not None and history.end.mode == "closeLast"
+    counts = {"c": history.entities, "u": changes if closes_last else changes - ended, "d": ended}
+    return {op: counts[op] for op in OPS if op in entry.on}
 
 
 def sources(chain: HistoryPlan, projection: "ProjectionPlan") -> EventLayout:

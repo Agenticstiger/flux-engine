@@ -157,6 +157,7 @@ from flux_engine.author.derived_dates import (
     derives_leave_no_day,
     record_assumption,
 )
+from flux_engine.author.event_counts import missed_event_counts
 from flux_engine.author.exact import EXACT_HOW, allot_small_tables
 from flux_engine.author.given import SetByHistory, choose_givens
 from flux_engine.author.history import (
@@ -192,6 +193,7 @@ from flux_engine.author.projection import (
     count_periods,
     follow_history,
     history_target,
+    keep_declared_ops,
     project,
     release_counts,
     say_per_entity,
@@ -224,7 +226,7 @@ from flux_engine.generator.statistics import FLX_3402
 from flux_engine.governance.privacy import declared_public, effective_floors, sensitivities_of
 from flux_engine.seam.asof import ASOF_KEY
 from flux_engine.seam.associations import ASSOCIATIONS_KEY
-from flux_engine.seam.contract import LogicalKind, compile_expose
+from flux_engine.seam.contract import CompiledColumn, LogicalKind, compile_expose
 from flux_engine.seam.copies import COPIES_KEY, declares_copies
 from flux_engine.seam.copula import COPULA_KEY
 from flux_engine.seam.counts import COUNTS_KEY, count_entries_of
@@ -6098,6 +6100,13 @@ def _author_bundle(
     _trade_fitted_ends(planned.authored, histories, dated)
     if declared is None:
         _keep_within_parent_lives(planned, histories, dated, window, projections)
+    places = {expose.expose_id: expose.index for expose in planned.exposes}
+
+    def columns_of(emit: str) -> Mapping[str, CompiledColumn]:
+        found = compile_expose(planned.contract["exposes"][places[emit]]).columns
+        return {column.name: column for column in found}
+
+    keep_declared_ops(projections, histories.entries, columns_of)
     _declare_copulas(planned.authored, planned.reading, dated, histories)
     layers = _Layers(window, histories, projections, dated)
     contract_path = planned.contract_path
@@ -6134,16 +6143,17 @@ def _author_bundle(
         files, dated.within, dated.rates, planned.keys, Path(inputs.profile_path)
     )
     spread = planned.spread
+    namespace = drafted.namespace
     notes = (
         tuple(note for note in (window_note, owner_note) if note)
         + tuple(spread.notes)
         + tuple(histories.notes)
         + tuple(projections.notes)
+        + tuple(missed_event_counts(namespace, planned.scoped.profile))
         + tuple(exact_notes)
         + tuple(dated.declined_orders)
         + tuple(dated.order_notes)
     )
-    namespace = drafted.namespace
     counts = _counts(
         namespace["parameters"],
         namespace[UNUSED_KEY],

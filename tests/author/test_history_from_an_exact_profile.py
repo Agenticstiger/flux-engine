@@ -217,6 +217,20 @@ class TestFirstStartsWithAnOpenEnd:
         assert "first start" not in _said(result)
 
 
+def _agreeing_on_350_ended(path: Path) -> None:
+    """Have the tables of the profile at *path* agree: 350 of 1,000 entities ended, an event a version."""
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    current, change = (profile["tables"][name] for name in ("plan_current", "plan_change"))
+    current["columns"]["status"]["statistics"] = [
+        inferred._levels(declared.STATUS, [650, 350], 1000)
+    ]
+    change["rowCount"] = 1850
+    change["columns"]["op"]["statistics"] = [
+        inferred._levels(["c", "d", "u"], [1000, 350, 500], 1850)
+    ]
+    path.write_text(json.dumps(profile), encoding="utf-8")
+
+
 class TestAHistoryFileBesideGroupedCounts:
     """The profile counts ``status`` by ``tier``; the file tracks one and ends its entities on the other."""
 
@@ -300,11 +314,13 @@ class TestAHistoryFileBesideGroupedCounts:
                 if expose["exposeId"] == "plan_version" and entity["type"] == "natural":
                     entity["lifecycle"] = {"endMarker": {"column": "status", "value": "ended"}}
         path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+        _agreeing_on_350_ended(tmp_path / "plans.profile.json")
         declared._declared(tmp_path, document)
         emit = declared._namespace(tmp_path)["emits"]["plan_version"]["fidelity"]["columns"]
         assert "given" not in emit["tier"]
         (entry,) = declared._namespace(tmp_path)["history"]
         assert (entry["end"]["column"], entry["end"]["value"]) == ("status", "ended")
+        applied_and_verified(tmp_path, scored=True)
 
     def test_two_columns_the_file_does_not_set_keep_their_pair(self, tmp_path: Path) -> None:
         profile = declared._profile_for_status()

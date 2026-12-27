@@ -138,6 +138,7 @@ __all__ = [
     "drawn_length",
     "declared_ended",
     "end_share_note",
+    "ended_from_declared",
     "ended_count",
     "ended_entities",
     "ended_key",
@@ -909,6 +910,20 @@ def ended_count(entities: int, eligible: int, share: str, *, of_eligible: bool =
     if of_eligible:
         return declared_ended(eligible, share)
     return min(declared_ended(entities, share), eligible)
+
+
+def ended_from_declared(entry: HistoryEntry, rows: int) -> Optional[int]:
+    """How many entities the history over *rows* versions ends, from declared values alone.
+
+    ``None`` under a parent's lifetime (``parent.lifetime``), where the parents that ended decide it.
+    """
+    if _bound_by_parent(entry):
+        return None
+    if entry.end is None or entry.entities == 0:
+        return 0
+    counts = _count_multiset(entry.entities, rows, entry.versions)
+    eligible = int(_eligible(entry, counts).sum())
+    return ended_count(entry.entities, eligible, entry.end.share)
 
 
 def end_share_note(expose_id: str, entry: HistoryEntry, plan: "HistoryPlan") -> Optional[str]:
