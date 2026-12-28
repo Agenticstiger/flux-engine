@@ -68,6 +68,7 @@ __all__ = [
     "count_shape",
     "follow_history",
     "history_target",
+    "keep_declared_ops",
     "project",
     "published_period_range",
     "release_counts",
@@ -76,7 +77,7 @@ __all__ = [
     "with_end_marker",
 ]
 
-_OPS = frozenset({"c", "u", "d"})
+_OPS = ("c", "u", "d")
 _INSTANTS = (LogicalKind.DATE, LogicalKind.TIMESTAMP)
 _GRAINS = ("day", "week", "month", "quarter", "year")
 
@@ -331,7 +332,7 @@ def _op_columns(columns: Mapping[str, CompiledColumn]) -> List[str]:
     return [
         name
         for name, column in columns.items()
-        if column.enum_values and set(column.enum_values) <= _OPS
+        if column.enum_values and set(column.enum_values) <= set(_OPS)
     ]
 
 
@@ -369,6 +370,46 @@ def _events_misses(
     if date is None or date not in columns or columns[date].logical_type.kind not in _INSTANTS:
         misses.append("it declares no defaultAggTimeDimension that is a DATE or TIMESTAMP column")
     return misses + _counted_misses(source, target)
+
+
+def _can_end(entry: Mapping[str, Any]) -> bool:
+    """Whether a run of the history *entry* can end an entity: by its ``end``, or with its parent.
+
+    A share of zero ends none. Which parents end is the plan's to say, so a ``parent.lifetime`` can.
+    """
+    end, parent = entry.get("end"), entry.get("parent")
+    if isinstance(end, Mapping) and str(end.get("share")).strip("0.") != "":
+        return True
+    return isinstance(parent, Mapping) and parent.get("lifetime") is True
+
+
+def keep_declared_ops(
+    projected: Projected,
+    histories: Sequence[Mapping[str, Any]],
+    columns_of: Callable[[str], Mapping[str, CompiledColumn]],
+) -> None:
+    """Give each events entry with no ``on`` the ops its op column declares, where a run would make another.
+
+    That op would be a value the contract does not allow. A history makes ``c`` and ``u``, and ``d``
+    only where it can end entities (:func:`_can_end`). An ``on`` that a history file gives stays as it is.
+    """
+    ending = {str(entry["emit"]) for entry in histories if _can_end(entry)}
+    for entry in projected.events:
+        if "on" in entry or entry.get("op") is None:
+            continue
+        column = columns_of(str(entry["emit"])).get(str(entry["op"]))
+        declared = set(column.enum_values or ()) if column is not None else set()
+        made = _OPS if str(entry["of"]) in ending else ("c", "u")
+        kept = [code for code in _OPS if code in declared]
+        if not kept or set(made) <= declared:
+            continue
+        entry["on"] = kept
+        projected.notes.append(
+            (
+                f"{entry['emit']}: events on",
+                f"set to {', '.join(kept)}, the only ops the contract declares for {entry['op']}",
+            )
+        )
 
 
 def _events_entry(
