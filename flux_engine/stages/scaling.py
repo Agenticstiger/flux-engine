@@ -16,6 +16,8 @@ declared levels are not scaled: a foreign key that takes the nearest key its par
 parent's cut keys, and a history's tracked foreign key, which writes its level as the key, keeps its drawn parent at the
 fewest rows whose keys hold every level (:func:`floored_rows`, noted by ``plan`` and recorded as ``scaleFloors``), and is refused at
 plan (``FLX-3403``, naming the parent's keys in the scaled plan) when no row count does.
+A ``records`` bound is no count of rows: its upper end stops at the most rows an emit may have
+(:data:`~flux_engine.core.sizing.MOST_ROWS`), so a wide one refuses no scale the rows allow.
 ``F = 1`` changes nothing, and writes nothing to the plan, so every digest of a bundle
 planned without it is the one it was. Any other value is recorded in ``plan.json`` as
 ``scale``, and ``apply`` and ``replay`` read it back from there, as they read the kernel.
@@ -88,6 +90,23 @@ def _scaled_rows(rows: int, scale: Decimal, what: str = "") -> int:
             f"{what + ': ' if what else ''}{rows} rows at scale {scale_text(scale)} is {scaled} "
             f"rows, and an emit holds at most {MOST_ROWS}",
         )
+    return scaled
+
+
+def _scaled_records(records: Mapping[str, Any], scale: Decimal, expose_id: str) -> Dict[str, Any]:
+    """The ``records`` bounds at *scale*: the lower as rows are, the upper at most :data:`MOST_ROWS`.
+
+    The upper end is what a table may hold, not what it holds: ``init`` writes one wide enough for
+    any table. No emit has more rows than the limit, so a bound held to it says the same.
+    """
+    scaled = dict(records)
+    for key, value in records.items():
+        if isinstance(value, bool) or not isinstance(value, int):
+            continue
+        if key == "min":
+            scaled[key] = _scaled_rows(value, scale, f"expose {expose_id!r} records.min")
+        elif key == "max":
+            scaled[key] = min(_multiplied(value, scale), MOST_ROWS)
     return scaled
 
 
@@ -297,14 +316,7 @@ def _scale_fidelity(
     block: Dict[str, Any] = dict(fidelity)
     records = block.get("records")
     if isinstance(records, Mapping):
-        block["records"] = {
-            key: (
-                _scaled_rows(value, scale, f"expose {resolved.expose_id!r} records.{key}")
-                if key in ("min", "max") and isinstance(value, int) and not isinstance(value, bool)
-                else value
-            )
-            for key, value in records.items()
-        }
+        block["records"] = _scaled_records(records, scale, resolved.expose_id)
     columns = block.get("columns")
     if isinstance(columns, Mapping):
         block["columns"] = _scaled_columns(resolved, columns, scale)

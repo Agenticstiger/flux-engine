@@ -16,7 +16,7 @@ $ fluxsim plan ./bundle --scale 10
 $ fluxsim apply ./bundle --run-id <runId>
 ```
 
-The plan records the scale, and `apply`, `replay` and `verify` read it back from there, so they run the size the plan was made at. `--scale 1` changes nothing: the plan has no `scale` entry and every digest is the one the bundle always had. A scale is a plain decimal number above zero and at most 1000000 (`FLX-3405`). It changes what is generated, so a scaled plan has its own digests. No table may have more than 10,000,000,000 rows: a scale that would make more is refused, naming the table and the rows.
+The plan records the scale, and `apply`, `replay` and `verify` read it back from there, so they run the size the plan was made at. `--scale 1` changes nothing: the plan has no `scale` entry and every digest is the one the bundle always had. A scale is a plain decimal number above zero and at most 1000000 (`FLX-3405`). It changes what is generated, so a scaled plan has its own digests. No table may have more than 10,000,000,000 rows: a scale that would make more is refused, naming the table and the rows. The upper `records` bound stops at that number, so the wide bound `init` writes refuses no scale.
 
 ## Make the run in shares
 

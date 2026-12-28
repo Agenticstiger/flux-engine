@@ -13,3 +13,6 @@
   snapshot of a history is scaled as before: a range is, `bins` alone are not, and one that declares nothing counts its
   rows. A bundle whose snapshot declares it with `bins` and no `range` can still be refused above 1, and its `verify` can
   fail, above 1 as well as below, when children of the snapshot name keys the history does not hold.
+- `--scale` above 10 works on a bundle `init` wrote. The bundle's wide `records` bound was multiplied like a number of
+  rows and refused (`FLX-3405`); it now stops at the most rows a table may have. The refusal of a scale that makes too
+  many rows names the table.

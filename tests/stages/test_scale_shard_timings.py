@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
@@ -19,7 +21,7 @@ import pytest
 
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V2
-from flux_engine.core.sizing import parse_scale, parse_shard, share_of
+from flux_engine.core.sizing import MOST_ROWS, parse_scale, parse_shard, share_of
 from flux_engine.stages import _parallel as parallel
 from flux_engine.stages import pipeline
 from flux_engine.stages.layout import RunLayout
@@ -123,9 +125,62 @@ def test_a_scale_multiplies_rows_records_and_key_spans_from_their_low_end() -> N
 
 @pytest.mark.unit
 def test_a_scale_that_leaves_an_emit_too_many_rows_is_refused() -> None:
+    """The refusal names the table and the rows, not a bound no table comes near."""
+    sales = _emits(FIXTURE)["store_sales"]
+    assert scale_emit(sales, Decimal(1_000_000)).declared_row_count == 4_000_000_000
     with pytest.raises(FluxError) as refused:
-        scale_emit(_emits(FIXTURE)["store_sales"], Decimal(1_000_000))
+        scale_emit(sales, Decimal(3_000_000))
     assert refused.value.code.code == "FLX-3405"
+    assert (
+        "expose 'store_sales': 4000 rows at scale 3000000 is 12000000000 rows, and an emit holds "
+        "at most 10000000000"
+    ) in str(refused.value)
+
+
+def _with_records(low: int, high: int) -> Any:
+    """``store_sales``, 4,000 rows, with these bounds on the size of a committed state."""
+    sales = _emits(FIXTURE)["store_sales"]
+    fidelity = {**sales.extension["fidelity"], "records": {"min": low, "max": high}}
+    return replace(sales, extension={**sales.extension, "fidelity": fidelity})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("scale", "high"),
+    [("0.5", 500_000_000), ("10", MOST_ROWS), ("11", MOST_ROWS), ("1000000", MOST_ROWS)],
+)
+def test_a_wide_records_bound_stops_at_the_most_rows_an_emit_may_have(
+    scale: str, high: int
+) -> None:
+    """``init`` writes ``max: 1000000000``, which above 10 refused every scale the rows allow."""
+    scaled = scale_emit(_with_records(1, 1_000_000_000), Decimal(scale))
+    assert scaled.fidelity["records"] == {"min": max(1, int(Decimal(scale))), "max": high}
+
+
+@pytest.mark.unit
+def test_a_lower_records_bound_past_the_limit_is_refused() -> None:
+    with pytest.raises(FluxError) as refused:
+        scale_emit(_with_records(2_000_000_000, 3_000_000_000), Decimal(6))
+    assert refused.value.code.code == "FLX-3405"
+    assert "expose 'store_sales' records.min: 2000000000 rows at scale 6" in str(refused.value)
+
+
+@pytest.mark.integration
+def test_a_bundle_with_the_bound_init_writes_plans_above_ten(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE, bundle)
+    path = bundle / "simulation.flux.yml"
+    text = path.read_text("utf-8")
+    wide = re.sub(
+        r"records: \{ ?min: [0-9]+, max: [0-9]+ ?\}", "records: { min: 1, max: 1000000000 }", text
+    )
+    assert wide != text
+    path.write_text(wide, "utf-8")
+    planned = plan_module.plan(
+        bundle, state_dir=tmp_path / "state", kernel="0.2.0", scale="20", stage=False
+    )
+    assert planned.success, planned.stderr
+    assert planned.artifacts["plan_document"]["scale"] == "20"
 
 
 @pytest.mark.integration
