@@ -1479,3 +1479,43 @@ carried the value and was open. No other line caught that row.
   the line checks already.
 - **What moves.** No row, plan or digest. The engine always writes both, so a right run passes as before, and rows changed
   after `apply` are refused by the run's digest before a line is read. The line guards the layout itself.
+
+## Amendment of 2026-12-27: bins without a range move with the scale
+
+`--scale` moved the bins of a key column beside its range and left bins that stand alone. `init` writes a foreign
+key so, over the span of its parent's key, when the profile gives neither its values nor the children per parent.
+Above 1 its children then named the first part of the parents only, below 1 one parent took every value past the
+last, and `verify` passed. A key with bins alone was refused above 1 (`FLX-3403`).
+
+- **A foreign key** of one column with bins and no range moves as the span of the key it references moves, and only
+  then. The span is the key's first and last value, read as the bundle declares it and as the run holds it after all
+  the scale did: a range, rows counted from 1 or added up from `conditions`, the rows a parent keeps under
+  `scaleFloors`. Each edge goes to the same place in the new span, so children that named the last third
+  of the parents still do. Where the span grew by the scale itself, the rows are those the same bins beside the
+  parent's range give. Bins beside a range of the child's own move from that range's first value instead, so a child
+  that names a part of its parents can differ with and without one.
+- **Bins no row is drawn from** stay, and nothing is said of them: those of a foreign key into a history's natural
+  entity or into a key that is itself a foreign key, of one that is part of a key or a side of a bridge, and of a
+  column a projection takes from its history, `before` and `after` included. A foreign key to a version's own key reads
+  its bins, and so does a column an events or a periodic emit draws itself.
+- **A key** of one column with bins and no range, a history's natural entity included, grows above 1 where its bins
+  no longer hold its rows or entities. One that still holds them stays, and so does what references it: `init`
+  spans the key of an events or a periodic emit to 1,000,000,000, which no scale has to move.
+- **The key of a snapshot** (ADR 0027 section 3) is as it was: its bins without a range stay, a range is scaled as any
+  key's is, and one that declares nothing counts its rows. Its children follow that declaration, but only when the key
+  of its history moves too. With bins and no range such a bundle is refused above 1 where the bins no longer hold the
+  rows (`FLX-3403`), and `verify` fails, above 1 as well as below, when children name keys the history does not hold.
+  Its rows are its history's, and a history fills a bin that is full and moves on, so a second declaration of the
+  history's key does not lay out the same keys. The natural key of a history that has a snapshot does not grow either.
+- **Below 1** a bin whose edges meet keeps its place, one step wide, so a heavy bin of few values stays where it is.
+  Neighbours that are one step wide each and leave no room are one bin with both weights. A foreign key declares no draw
+  only where its parent holds one key. Where the parent held one key and holds more above 1, the bins lie over all of
+  them. Bins beside a range are refused there (`FLX-3405`); bins alone never were.
+- **What stays.** A foreign key, or a key, that a `counts` entry of a child table is `given` (ADR 0037 decision 4). The entry
+  lists its weights by the texts of the bins' edges, so moved bins would refuse the plan (`FLX-3403`). `plan` and
+  `verify` print a note for such a foreign key.
+- **The marker.** A plan in which some bins moved writes `scaleBins: "moved"`, beside `scaleFloors` above. A recorded plan
+  without it replays with the bins where the bundle declares them, so its rows keep their bytes, and `verify` prints
+  a note for each foreign key such a run left behind. Any other value is `FLX-2102`.
+- **What moves.** Only a fresh plan at a scale other than 1 of a bundle with such a column. A living clone starts from a
+  recorded run, so one made at a scale before keeps what that run holds, and is corrected by making it again.

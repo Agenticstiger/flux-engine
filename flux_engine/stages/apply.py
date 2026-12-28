@@ -124,6 +124,8 @@ from flux_engine.stages.plan import (
     RANGE_SETTERS_HELD,
     RANGE_SETTERS_PLAN_KEY,
     REFERENCES_PLAN_KEY,
+    SCALE_BINS_MOVED,
+    SCALE_BINS_PLAN_KEY,
     SCALE_FLOORS_PLAN_KEY,
     SCALE_FLOORS_TRACKED,
     VERSION_COUNTS_PLAN_KEY,
@@ -145,6 +147,7 @@ __all__ = [
     "apply",
     "load_recorded_plan",
     "plan_date_ranges",
+    "plan_scale_bins",
     "plan_scale_floors",
     "plan_max_rows",
     "plan_range_setters",
@@ -290,6 +293,7 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     plan_end_share(document)
     plan_date_ranges(document)
     plan_scale_floors(document)
+    plan_scale_bins(document)
     plan_max_rows(document)
     plan_range_setters(document)
     plan_version_counts(document)
@@ -422,6 +426,21 @@ def plan_scale_floors(plan_document: Mapping[str, Any]) -> bool:
     """
     return _marker_named(
         plan_document, SCALE_FLOORS_PLAN_KEY, SCALE_FLOORS_TRACKED, "checks no tracked level"
+    )
+
+
+def plan_scale_bins(plan_document: Mapping[str, Any]) -> bool:
+    """Whether a recorded plan moved the bins that stand alone with its scale, or the refusal (``FLX-2102``).
+
+    A plan with ``scaleBins`` says ``"moved"``: a key or a foreign key that declares bins and no
+    range was scaled as one with a range. A plan without it left them as the bundle declares them,
+    and replays so. Any other value is refused as ``dateRanges`` is.
+    """
+    return _marker_named(
+        plan_document,
+        SCALE_BINS_PLAN_KEY,
+        SCALE_BINS_MOVED,
+        "leaves bins without a range as declared",
     )
 
 
@@ -577,6 +596,7 @@ def _recorded_era(plan_document: Mapping[str, Any]) -> "_pipeline.PlanEra":
         linked_rows=plan_linked_rows(plan_document),
         projected_links=True,
         shared_counts=True,
+        scale_bins=plan_scale_bins(plan_document),
     )
 
 

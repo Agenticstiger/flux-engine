@@ -1123,11 +1123,9 @@ def test_a_prepared_start_shows_the_rows_its_emits_declare(scratch: Path) -> Non
 def test_a_sized_start_that_declares_too_many_rows_is_refused_with_no_token(scratch: Path) -> None:
     writer = _writer(scratch)
     _run(writer.clone_up_prepare(pace="x60", scale="130"))
-    for scale in ("131", "1000", "5000"):
+    for scale in ("131", "1000", "5000", "1000000"):
         with pytest.raises(ToolFailure, match="above the 1,000,000 the server starts"):
             _run(writer.clone_up_prepare(pace="x60", scale=scale))
-    with pytest.raises(ToolFailure, match="FLX-3405"):
-        _run(writer.clone_up_prepare(pace="x60", scale="1000000"))
     assert len(writer.tokens._entries) == 1, "only the start inside the bound was planned"
 
 

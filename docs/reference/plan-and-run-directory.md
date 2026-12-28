@@ -61,6 +61,7 @@ Top level:
 | `storeBlobs` | The descriptor (`mediaType`, `digest`, `size`) of each blob of the bundle's `store/` the load read, sorted by digest, when the bundle keeps a large conditional weight table there. |
 | `scale` | The `--scale` of the plan, as text, when it is not 1. |
 | `scaleFloors` | `"trackedLevels"`: under a `--scale` below 1, a parent was kept at more rows than the scale gives it, so that its children's tracked levels still occur. |
+| `scaleBins` | `"moved"`: a key or a foreign key that declares bins and no range had them moved with the `--scale`. A plan without the key (engine 0.21.0 or earlier) replays with the bins where the bundle declares them, and `verify` names each foreign key they left behind. |
 | `maxRows` | The budget `--max-rows` set for the rows a periodic emit may derive, when it is not the default. |
 | `rangeSetters` | `"held"`: a range of the contract cut a history's layout or the periods of a periods entry. |
 | `dateRanges` | `"cut"`: a column's dates were cut at the range its contract declares. |

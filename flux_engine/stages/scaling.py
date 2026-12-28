@@ -16,6 +16,8 @@ declared levels are not scaled: a foreign key that takes the nearest key its par
 parent's cut keys, and a history's tracked foreign key, which writes its level as the key, keeps its drawn parent at the
 fewest rows whose keys hold every level (:func:`floored_rows`, noted by ``plan`` and recorded as ``scaleFloors``), and is refused at
 plan (``FLX-3403``, naming the parent's keys in the scaled plan) when no row count does.
+A ``records`` bound is no count of rows: its upper end stops at the most rows an emit may have
+(:data:`~flux_engine.core.sizing.MOST_ROWS`), so a wide one refuses no scale the rows allow.
 ``F = 1`` changes nothing, and writes nothing to the plan, so every digest of a bundle
 planned without it is the one it was. Any other value is recorded in ``plan.json`` as
 ``scale``, and ``apply`` and ``replay`` read it back from there, as they read the kernel.
@@ -67,17 +69,44 @@ __all__ = [
     "scale_emits",
     "scale_text",
     "scaled_rows",
+    "scaled_span",
     "share_of",
     "too_many_child_rows_note",
     "widened_columns",
 ]
 
 
-def _scaled_rows(rows: int, scale: Decimal) -> int:
+def _multiplied(rows: int, scale: Decimal) -> int:
     scaled = int((Decimal(rows) * scale).to_integral_value(ROUND_HALF_UP))
-    scaled = max(1, scaled) if rows > 0 else 0
+    return max(1, scaled) if rows > 0 else 0
+
+
+def _scaled_rows(rows: int, scale: Decimal, what: str = "") -> int:
+    """*rows* at *scale*, refused (``FLX-3405``) above the most an emit may have; *what* names them."""
+    scaled = _multiplied(rows, scale)
     if scaled > MOST_ROWS:
-        raise FluxError(FLX_3405, f"{rows} rows at scale {scale_text(scale)} is {scaled} rows")
+        raise FluxError(
+            FLX_3405,
+            f"{what + ': ' if what else ''}{rows} rows at scale {scale_text(scale)} is {scaled} "
+            f"rows, and an emit holds at most {MOST_ROWS}",
+        )
+    return scaled
+
+
+def _scaled_records(records: Mapping[str, Any], scale: Decimal, expose_id: str) -> Dict[str, Any]:
+    """The ``records`` bounds at *scale*: the lower as rows are, the upper at most :data:`MOST_ROWS`.
+
+    The upper end is what a table may hold, not what it holds: ``init`` writes one wide enough for
+    any table. No emit has more rows than the limit, so a bound held to it says the same.
+    """
+    scaled = dict(records)
+    for key, value in records.items():
+        if isinstance(value, bool) or not isinstance(value, int):
+            continue
+        if key == "min":
+            scaled[key] = _scaled_rows(value, scale, f"expose {expose_id!r} records.min")
+        elif key == "max":
+            scaled[key] = min(_multiplied(value, scale), MOST_ROWS)
     return scaled
 
 
@@ -98,6 +127,10 @@ def _edge(text: Any, low: Decimal, scale: Decimal, whole: bool) -> Decimal:
     if whole:
         moved = moved.to_integral_value(ROUND_HALF_UP)
     return moved
+
+
+#: How a span grows from its low end: the one rule for a range and for bins alone.
+scaled_span = _scaled_span
 
 
 def _scaled_edges(
@@ -283,14 +316,7 @@ def _scale_fidelity(
     block: Dict[str, Any] = dict(fidelity)
     records = block.get("records")
     if isinstance(records, Mapping):
-        block["records"] = {
-            key: (
-                _scaled_rows(value, scale)
-                if key in ("min", "max") and isinstance(value, int) and not isinstance(value, bool)
-                else value
-            )
-            for key, value in records.items()
-        }
+        block["records"] = _scaled_records(records, scale, resolved.expose_id)
     columns = block.get("columns")
     if isinstance(columns, Mapping):
         block["columns"] = _scaled_columns(resolved, columns, scale)
@@ -326,20 +352,23 @@ def _one_value(declared_range: Any) -> bool:
     return ends is not None and ends[0] == ends[1]
 
 
-def widened_columns(resolved: ResolvedEmit, scale: Decimal) -> FrozenSet[str]:
+def widened_columns(
+    resolved: ResolvedEmit, scale: Decimal, moved: FrozenSet[str] = frozenset()
+) -> FrozenSet[str]:
     """The columns of *resolved* that *scale* widens: a key column whose declared range it grows.
 
     Only above 1 (below it the scale cuts a key's range and the contract's range still holds the
     keys), and only a key column whose fidelity declares a range that :func:`_scale_column` grows,
     so ``plan``, which scales, and ``verify``, which reads the contract against the run, name the
-    same columns. *resolved* is the emit as the bundle declares it, before :func:`scale_emit`.
+    same columns. *resolved* is the emit as the bundle declares it, before :func:`scale_emit`, and
+    *moved* its columns whose bins the run moved without a range (:mod:`flux_engine.stages._scaled_bins`).
     """
     fidelity = (resolved.extension or {}).get("fidelity")
     columns = fidelity.get("columns") if isinstance(fidelity, Mapping) else None
     if scale <= 1 or not isinstance(columns, Mapping):
         return frozenset()
     scaled = _scaled_columns(resolved, columns, scale)
-    return frozenset(name for name, declared in columns.items() if scaled[name] != declared)
+    return moved | frozenset(name for name, declared in columns.items() if scaled[name] != declared)
 
 
 def scale_emit(resolved: ResolvedEmit, scale: Decimal) -> ResolvedEmit:
@@ -349,13 +378,15 @@ def scale_emit(resolved: ResolvedEmit, scale: Decimal) -> ResolvedEmit:
     extension: Dict[str, Any] = dict(resolved.extension)
     rows = resolved.declared_row_count
     if rows is not None:
-        extension["rows"] = _scaled_rows(rows, scale)
+        extension["rows"] = _scaled_rows(rows, scale, f"expose {resolved.expose_id!r}")
     _scale_condition_counts(extension, scale)
     history = extension.get(HISTORY_KEY)
     if isinstance(history, Mapping) and isinstance(history.get("entities"), int):
         extension[HISTORY_KEY] = {
             **history,
-            "entities": _scaled_rows(history["entities"], scale),
+            "entities": _scaled_rows(
+                history["entities"], scale, f"expose {resolved.expose_id!r} history entities"
+            ),
         }
     fidelity = extension.get("fidelity")
     if isinstance(fidelity, Mapping):
