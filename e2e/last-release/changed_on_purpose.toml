@@ -1,0 +1,13 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The differences to the last release that are wanted, each with the change note that tells a user so.
+#
+# [[change]]
+# says = "a part of the text, copied as the result prints it"
+# note = "changes/<file>.md", or "CHANGELOG.md#<version>" once a release has folded the fragment
+# why = "one sentence"
+#
+# An entry whose note does not exist is refused, and one that no input shows any more fails the run. The list is
+# emptied when the pin in pyproject.toml moves to a new release.

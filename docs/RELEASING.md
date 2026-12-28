@@ -71,7 +71,8 @@ The package version is the set of strings below, and only that set.
      into a `## X.Y.Z - YYYY-MM-DD` section, and deletes the fragments. Run it in a full clone, so
      the fragments come in the order they merged. If the release has an opening paragraph, write it
      under `## Unreleased` before the fold: the fold puts it first in the section. Read the section
-     once. This pull request needs no fragment and no `skip-changelog` label: the check passes a
+     once. The fold deletes the notes that `e2e/last-release/changed_on_purpose.toml` names, so point its
+     entries at `CHANGELOG.md#X.Y.Z`. This pull request needs no fragment and no `skip-changelog` label: the check passes a
      pull request that adds a release section to `CHANGELOG.md`. `scripts/release_guard.py` refuses
      a tag with no such section, and a fragment left in `changes/` at the tag ships its change
      without its notes.
@@ -120,15 +121,17 @@ The package version is the set of strings below, and only that set.
    gh workflow run ci.yml --ref <branch> -f full_matrix=true
    gh workflow run ci.yml --ref <branch> -f full_matrix=true -f newest=true
    gh workflow run accuracy-nightly.yml --ref <branch>
+   gh workflow run last-release.yml --ref <branch>
    ```
 
    The first runs the whole suite on seven cells on the versions that `uv.lock` records, as the tag
    will. Without it, the seven cells run on those versions for the first time on the tag. The second
-   does the same on the newest releases that the ranges allow, as the weekly run does, and the third is
-   the accuracy program's nightly tier. A dispatched `CI` run includes the Kafka integration, which the
+   does the same on the newest releases that the ranges allow, as the weekly run does, the third is
+   the accuracy program's nightly tier, and the fourth gives every input of the `init` tests to the last release
+   and to this one (`e2e/last-release/README.md` says what else a release changes there). A dispatched `CI` run includes the Kafka integration, which the
    weekly run leaves to a daily run of its own. The second can be left out when the last weekly `CI`
-   run and the last daily Kafka run are green and ran on the release's code, and the third when the
-   last daily accuracy run is and did. A dispatched `CI` run waits for no other run. A new commit on
+   run and the last daily Kafka run are green and ran on the release's code, and the third and
+   the fourth when their last daily run is and did. A dispatched `CI` run waits for no other run. A new commit on
    the branch needs new runs: cancel the ones the old commit started.
 
    No required check waits for these runs, so the pull request can merge while one of them still runs
@@ -148,7 +151,7 @@ The package version is the set of strings below, and only that set.
      ```
 
      When the two differ, because something else merged in between, push a temporary branch at the
-     merge commit, start the three runs on it, and delete it afterwards. `--ref main` would test
+     merge commit, start the runs on it, and delete it afterwards. `--ref main` would test
      whatever `main` holds by then.
 
    The merge queue has run `CI` on the merge commit itself, before it landed, so the tag need not wait
