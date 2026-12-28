@@ -48,6 +48,7 @@ from ._fleet import expose
 apply_module = import_module("flux_engine.stages.apply")
 plan_module = import_module("flux_engine.stages.plan")
 replay_module = import_module("flux_engine.stages.replay")
+scaled_bins_module = import_module("flux_engine.stages._scaled_bins")
 verify_module = import_module("flux_engine.stages.verify")
 
 pytestmark = pytest.mark.integration
@@ -344,7 +345,7 @@ def test_a_key_whose_bins_do_not_hold_a_smaller_run_is_refused_as_declared(
     bundle = _bundle(tmp_path / "bundle", SHAPES["one bin"], narrow)
     seen: List[ScaledBins] = []
     monkeypatch.setattr(
-        pipeline,
+        scaled_bins_module,
         "moved_bins",
         lambda *run: seen.append(moved_bins(*run)) or seen[-1],
     )
@@ -542,7 +543,7 @@ def test_a_recorded_plan_without_the_key_is_made_again_as_it_was_and_verify_says
     bundle = _bundle(tmp_path / "bundle", SHAPES["one bin"])
     state = tmp_path / "state"
     with monkeypatch.context() as older:
-        older.setattr(pipeline, "moved_bins", lambda *_: ScaledBins())
+        older.setattr(scaled_bins_module, "moved_bins", lambda *_: ScaledBins())
         layout = _run(bundle, state, "2")
     assert KEY not in load_recorded_plan(layout)
     before = layout.emit_path("store_sales").read_bytes()

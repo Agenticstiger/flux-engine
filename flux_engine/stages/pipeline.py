@@ -351,7 +351,6 @@ from flux_engine.stages._range_setters import (
     uncut_columns,
     validity_range,
 )
-from flux_engine.stages._scaled_bins import MovedBins, ScaledBins, moved_bins, with_moved_bins
 from flux_engine.stages._text_era import require_block_faker
 from flux_engine.stages.progress import muted, port_emitted
 from flux_engine.stages.scaling import (
@@ -490,6 +489,11 @@ class HiddenOutcome:
     compiled_fidelity: Optional[CompiledFidelity] = None
 
 
+#: The new declaration of each column whose bins ``--scale`` moved, by exposeId and column. What moves
+#: them, :mod:`flux_engine.stages._scaled_bins`, loads only for a run with a scale.
+_MovedBins = Mapping[str, Mapping[str, Mapping[str, Any]]]
+
+
 @dataclass(frozen=True)
 class PipelineResult:
     """Everything one execution of the six-step loop's core produced.
@@ -573,7 +577,7 @@ class PipelineResult:
     #: The drawn parents ``--scale`` kept at the rows their children's tracked levels need.
     scale_floors: Mapping[str, ScaleFloor] = field(default_factory=dict)
     #: The columns that declare bins and no range whose bins ``--scale`` moved, by exposeId.
-    moved_bins: MovedBins = field(default_factory=dict)
+    moved_bins: _MovedBins = field(default_factory=dict)
     #: The foreign keys whose bins it had to leave behind: the expose, the column, the expose referenced.
     left_bins: Tuple[Tuple[str, str, str], ...] = ()
     #: The version layout of each history whose notes the plan stage writes, by exposeId: the layout
@@ -2208,11 +2212,16 @@ def _execute_with_parent_kept(
 
 def _scaled_run(
     emits: Sequence[ResolvedEmit], scale: Decimal, era: PlanEra
-) -> Tuple[Tuple[ResolvedEmit, ...], ScaledBins]:
-    """*emits* at *scale* as a run of *era* holds them, and what the scale did to bins without a range."""
+) -> Tuple[Tuple[ResolvedEmit, ...], _MovedBins, Tuple[Tuple[str, str, str], ...]]:
+    """*emits* at *scale* as a run of *era* holds them, the bins without a range that the scale moved,
+    and the foreign keys whose bins it had to leave behind."""
     scaled = scale_emits(emits, scale, era.scale_floors)
-    bins = moved_bins(emits, scaled, scale) if era.scale_bins else ScaledBins()
-    return with_moved_bins(scaled, bins.moved), bins
+    if not era.scale_bins:
+        return scaled, {}, ()
+    from flux_engine.stages._scaled_bins import moved_bins, with_moved_bins
+
+    bins = moved_bins(emits, scaled, scale)
+    return with_moved_bins(scaled, bins.moved), bins.moved, bins.left
 
 
 def _common_draw_digests(
@@ -2240,7 +2249,7 @@ def _common_draw_digests(
     cast = resolve_cast(loaded.flux_documents, simulation_id=simulation_id)
     base = resolve_all_emits(loaded, simulation_id=cast.simulation_id, counter_based=counter_based)
     if scale is not None and scale != 1:
-        base, _bins = _scaled_run(base, scale, era)
+        base, _moved, _left = _scaled_run(base, scale, era)
     base_h = {
         emit.expose_id: seam_digests(
             emit.contract_document, emit.emit, emit.compile().column_names, emit.extension
@@ -2446,11 +2455,12 @@ def execute(
 
         declared_rows = {emit.expose_id: emit.declared_row_count for emit in resolved_emits}
         declared_emits = resolved_emits
-        bins = ScaledBins()
+        moved: _MovedBins = {}
+        left: Tuple[Tuple[str, str, str], ...] = ()
         if scale is not None and scale != 1:
-            resolved_emits, bins = _scaled_run(declared_emits, scale, era)
+            resolved_emits, moved, left = _scaled_run(declared_emits, scale, era)
             _require_declared_rows_within(resolved_emits, most_rows)
-        widened = _widened_by(declared_emits, scale, bins.moved)
+        widened = _widened_by(declared_emits, scale, moved)
         # The pool's workers start now, sized from the rows the emits declare, and wait for
         # the plans while this process compiles, simulates and plans (stages._parallel).
         early_workers.start(_declared_pool_rows(resolved_emits, shard), jobs)
@@ -2762,8 +2772,8 @@ def execute(
                 bounds=_run_bounds(era),
                 scale_widened=widened,
                 scale_floors=era.scale_floors,
-                moved_bins=bins.moved,
-                left_bins=bins.left,
+                moved_bins=moved,
+                left_bins=left,
                 history_layouts=(
                     {} if deferred else _layouts_of(_plans_of(made, hidden_emits), root)
                 ),
@@ -2797,7 +2807,7 @@ def execute(
 
 
 def _widened_by(
-    resolved_emits: Sequence[ResolvedEmit], scale: Optional[Decimal], moved: MovedBins
+    resolved_emits: Sequence[ResolvedEmit], scale: Optional[Decimal], moved: _MovedBins
 ) -> Dict[str, FrozenSet[str]]:
     """The key columns *scale* widens, by exposeId, for the emits that have any; *moved* are bins alone."""
     found = {

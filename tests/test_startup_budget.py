@@ -110,13 +110,15 @@ def test_the_sql_calibrate_and_text_extras_carry_exactly_these_pins() -> None:
 #: that asks for them, the stored-generator check for an ``apply`` that runs its own plan,
 #: and authoring for ``fluxsim init``. Each pulls a tree of modules a run would import,
 #: and build dataclasses for, only to start later. The scratch directory is a pool's, made when
-#: the first table for a child is written, and a clone's.
+#: the first table for a child is written, and a clone's. The module that moves bins without a range
+#: loads with a ``--scale``.
 _NOT_ON_A_PLAIN_RUN = (
     "flux_engine.stages.verify",
     "flux_engine.stages.ship",
     "flux_engine.stages.stored",
     "flux_engine.author.bundle",
     "flux_engine.stages._scratch",
+    "flux_engine.stages._scaled_bins",
     "flux_engine.generator.text_cells",
     "faker",
 )

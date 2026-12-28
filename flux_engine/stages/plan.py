@@ -111,7 +111,6 @@ from flux_engine.stages import pipeline as _pipeline
 from flux_engine.stages._consumer_check import consumers_unchecked, unchecked_line
 from flux_engine.stages._grades import GRADE_KEY
 from flux_engine.stages._identifier_era import identifier_format_entries
-from flux_engine.stages._scaled_bins import left_notes
 from flux_engine.stages._text_era import text_entries
 from flux_engine.stages.errors import (
     ColumnProvenanceMoved,
@@ -400,6 +399,15 @@ SCALE_BINS_MOVED = "moved"
 def _scale_bins_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     """``scaleBins``, only for a plan in which the scale moved bins that stand alone."""
     return {SCALE_BINS_PLAN_KEY: SCALE_BINS_MOVED} if result.moved_bins else {}
+
+
+def _left_bins_lines(result: "_pipeline.PipelineResult") -> Tuple[str, ...]:
+    """A note for each foreign key whose bins the scale had to leave behind."""
+    if result.scale is None or not result.left_bins:
+        return ()
+    from flux_engine.stages._scaled_bins import left_notes
+
+    return left_notes(result.left_bins, result.scale, stale=False)
 
 
 def _emit_plans(result: "_pipeline.PipelineResult") -> List[Any]:
@@ -1306,11 +1314,7 @@ def plan_with_result(
                         result.scale_floors[name].note(result.scale)
                         for name in sorted(result.scale_floors)
                     ),
-                    *(
-                        left_notes(result.left_bins, result.scale, stale=False)
-                        if result.scale
-                        else ()
-                    ),
+                    *_left_bins_lines(result),
                     *([_staged_line(result, layout)] if staged_path is not None else []),
                     *_tier_lines_of(pinned),
                     # Parameter register: the shares, for a Simulation that declares a register.
