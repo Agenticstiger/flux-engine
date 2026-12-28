@@ -111,6 +111,7 @@ from flux_engine.stages import pipeline as _pipeline
 from flux_engine.stages._consumer_check import consumers_unchecked, unchecked_line
 from flux_engine.stages._grades import GRADE_KEY
 from flux_engine.stages._identifier_era import identifier_format_entries
+from flux_engine.stages._scaled_bins import left_notes
 from flux_engine.stages._text_era import text_entries
 from flux_engine.stages.errors import (
     ColumnProvenanceMoved,
@@ -386,6 +387,19 @@ SCALE_FLOORS_TRACKED = "trackedLevels"
 def _scale_floor_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     """``scaleFloors``, only for a plan in which some parent was kept above its scaled rows."""
     return {SCALE_FLOORS_PLAN_KEY: SCALE_FLOORS_TRACKED} if result.scale_floors else {}
+
+
+#: ``plan.json``'s key for a ``--scale`` that moved the bins of a key or a foreign key that declares no
+#: range, as it moves a range: ``"moved"``. Present only when some bins moved, so every other plan
+#: keeps its bytes. A recorded plan without it leaves such bins where the bundle declares them
+#: (:func:`flux_engine.stages.apply.plan_scale_bins`), as it was made.
+SCALE_BINS_PLAN_KEY = "scaleBins"
+SCALE_BINS_MOVED = "moved"
+
+
+def _scale_bins_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
+    """``scaleBins``, only for a plan in which the scale moved bins that stand alone."""
+    return {SCALE_BINS_PLAN_KEY: SCALE_BINS_MOVED} if result.moved_bins else {}
 
 
 def _emit_plans(result: "_pipeline.PipelineResult") -> List[Any]:
@@ -706,6 +720,7 @@ def build_plan_document(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
         **_end_share_entries(result),
         **_date_range_entries(result),
         **_scale_floor_entries(result),
+        **_scale_bins_entries(result),
         **_max_rows_entries(result),
         **_range_setter_entries(result),
         **_version_count_entries(result),
@@ -1290,6 +1305,11 @@ def plan_with_result(
                     *(
                         result.scale_floors[name].note(result.scale)
                         for name in sorted(result.scale_floors)
+                    ),
+                    *(
+                        left_notes(result.left_bins, result.scale, stale=False)
+                        if result.scale
+                        else ()
                     ),
                     *([_staged_line(result, layout)] if staged_path is not None else []),
                     *_tier_lines_of(pinned),

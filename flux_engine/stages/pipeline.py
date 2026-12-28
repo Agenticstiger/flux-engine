@@ -351,6 +351,7 @@ from flux_engine.stages._range_setters import (
     uncut_columns,
     validity_range,
 )
+from flux_engine.stages._scaled_bins import MovedBins, ScaledBins, moved_bins, with_moved_bins
 from flux_engine.stages._text_era import require_block_faker
 from flux_engine.stages.progress import muted, port_emitted
 from flux_engine.stages.scaling import (
@@ -571,6 +572,10 @@ class PipelineResult:
     scale_widened: Mapping[str, FrozenSet[str]] = field(default_factory=dict)
     #: The drawn parents ``--scale`` kept at the rows their children's tracked levels need.
     scale_floors: Mapping[str, ScaleFloor] = field(default_factory=dict)
+    #: The columns that declare bins and no range whose bins ``--scale`` moved, by exposeId.
+    moved_bins: MovedBins = field(default_factory=dict)
+    #: The foreign keys whose bins it had to leave behind: the expose, the column, the expose referenced.
+    left_bins: Tuple[Tuple[str, str, str], ...] = ()
     #: The version layout of each history whose notes the plan stage writes, by exposeId: the layout
     #: this run worked out, handed over because the run's memos are cleared as it ends, and the
     #: notes (:func:`advice_notes`) are written after. Empty for a run that stopped before its
@@ -2146,6 +2151,9 @@ class PlanEra:
     third amendment of 2026-12-23).
     *shared_counts* is true for every recorded plan too: an invariant and a FLUX-side rule of one emit
     whose rows the run counts may have one id, which a new plan refuses (``FLX-6201``).
+    *scale_bins* is false for a plan without ``scaleBins``: a key and a foreign key that declare bins
+    and no range keep them under ``--scale``, as it was made
+    (:mod:`flux_engine.stages._scaled_bins`).
     """
 
     end_share: str = END_SHARE_OF_ENTITIES
@@ -2165,6 +2173,7 @@ class PlanEra:
     linked_rows: bool = True
     projected_links: bool = False
     shared_counts: bool = False
+    scale_bins: bool = True
 
 
 def _run_bounds(era: PlanEra) -> RunBounds:
@@ -2197,6 +2206,15 @@ def _execute_with_parent_kept(
     return execute(**{**call, "era": replace(era, scale_floors=kept)})
 
 
+def _scaled_run(
+    emits: Sequence[ResolvedEmit], scale: Decimal, era: PlanEra
+) -> Tuple[Tuple[ResolvedEmit, ...], ScaledBins]:
+    """*emits* at *scale* as a run of *era* holds them, and what the scale did to bins without a range."""
+    scaled = scale_emits(emits, scale, era.scale_floors)
+    bins = moved_bins(emits, scaled, scale) if era.scale_bins else ScaledBins()
+    return with_moved_bins(scaled, bins.moved), bins
+
+
 def _common_draw_digests(
     common_draws_of: Optional[Path],
     per_emit_digests: Sequence[SeamDigests],
@@ -2204,7 +2222,7 @@ def _common_draw_digests(
     *,
     simulation_id: Optional[str],
     scale: Optional[Decimal],
-    scale_floors: Mapping[str, ScaleFloor],
+    era: PlanEra,
     tolerate_additive: bool,
     counter_based: bool,
 ) -> Tuple[SeamDigests, ...]:
@@ -2222,7 +2240,7 @@ def _common_draw_digests(
     cast = resolve_cast(loaded.flux_documents, simulation_id=simulation_id)
     base = resolve_all_emits(loaded, simulation_id=cast.simulation_id, counter_based=counter_based)
     if scale is not None and scale != 1:
-        base = scale_emits(base, scale, scale_floors)
+        base, _bins = _scaled_run(base, scale, era)
     base_h = {
         emit.expose_id: seam_digests(
             emit.contract_document, emit.emit, emit.compile().column_names, emit.extension
@@ -2427,11 +2445,12 @@ def execute(
         )
 
         declared_rows = {emit.expose_id: emit.declared_row_count for emit in resolved_emits}
-        widened = _widened_by(resolved_emits, scale)
         declared_emits = resolved_emits
+        bins = ScaledBins()
         if scale is not None and scale != 1:
-            resolved_emits = scale_emits(resolved_emits, scale, era.scale_floors)
+            resolved_emits, bins = _scaled_run(declared_emits, scale, era)
             _require_declared_rows_within(resolved_emits, most_rows)
+        widened = _widened_by(declared_emits, scale, bins.moved)
         # The pool's workers start now, sized from the rows the emits declare, and wait for
         # the plans while this process compiles, simulates and plans (stages._parallel).
         early_workers.start(_declared_pool_rows(resolved_emits, shard), jobs)
@@ -2526,7 +2545,7 @@ def execute(
             resolved_emits,
             simulation_id=simulation_id,
             scale=scale,
-            scale_floors=era.scale_floors,
+            era=era,
             tolerate_additive=tolerate_additive,
             counter_based=run_kernel.seed_tree_version == kernel2.SEED_TREE_VERSION,
         )
@@ -2743,6 +2762,8 @@ def execute(
                 bounds=_run_bounds(era),
                 scale_widened=widened,
                 scale_floors=era.scale_floors,
+                moved_bins=bins.moved,
+                left_bins=bins.left,
                 history_layouts=(
                     {} if deferred else _layouts_of(_plans_of(made, hidden_emits), root)
                 ),
@@ -2776,10 +2797,15 @@ def execute(
 
 
 def _widened_by(
-    resolved_emits: Sequence[ResolvedEmit], scale: Optional[Decimal]
+    resolved_emits: Sequence[ResolvedEmit], scale: Optional[Decimal], moved: MovedBins
 ) -> Dict[str, FrozenSet[str]]:
-    """The key columns *scale* widens, by exposeId, for the emits that have any."""
-    found = {emit.expose_id: widened_columns(emit, scale or Decimal(1)) for emit in resolved_emits}
+    """The key columns *scale* widens, by exposeId, for the emits that have any; *moved* are bins alone."""
+    found = {
+        emit.expose_id: widened_columns(
+            emit, scale or Decimal(1), frozenset(moved.get(emit.expose_id, ()))
+        )
+        for emit in resolved_emits
+    }
     return {expose_id: columns for expose_id, columns in found.items() if columns}
 
 

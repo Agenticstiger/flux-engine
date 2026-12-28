@@ -6419,6 +6419,21 @@ def filled_key_bins(
     return _fill(spans, counts, weights, entities, "")[1]
 
 
+def key_bins_fit(
+    column: CompiledColumn, fidelity: Mapping[str, Any], rows: int, *, natural: bool
+) -> bool:
+    """Whether the weighted bins of a one-column key can be laid out over *rows*, or entities.
+
+    ``True`` too for a declaration the layout refuses for another reason, which is the plan's to
+    say. A history's *natural* key fills a bin that is full and moves on (:func:`_fill_to_widths`);
+    any other key is refused when one bin takes more rows than it has values (:func:`_key_grid`).
+    """
+    if natural:
+        return key_bins_hold(column, fidelity, rows)
+    found = _laid_key_bins(column, fidelity, rows)
+    return found is None or not _overflows(found[0], found[1])
+
+
 def key_bins_hold(column: CompiledColumn, fidelity: Mapping[str, Any], entities: int) -> bool:
     """Whether the weighted bins of a history's natural key hold a value for each of *entities*.
 

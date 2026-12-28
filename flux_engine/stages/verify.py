@@ -2093,12 +2093,14 @@ class _RangeChecks(NamedTuple):
 
     *found* is each emit's checked ranges. *not_checked* is one sentence for each declared range
     that is left out, and for a run whose every range is: advice only, it never fails the run.
-    *refused* is the refusal of the run's own bundle, which does fail it.
+    *refused* is the refusal of the run's own bundle, which does fail it. *stale* is a note for each
+    foreign key the scale left behind (:func:`flux_engine.stages._scaled_bins.left_notes`).
     """
 
     found: Dict[str, Tuple["ColumnRange", ...]]
     not_checked: Tuple[str, ...]
     refused: Optional[FluxError] = None
+    stale: Tuple[str, ...] = ()
 
 
 #: What a read of the bundle gives (:func:`_read_or_refused`).
@@ -2159,9 +2161,14 @@ def _ranges_left_out(bundle: Any, loaded: "_Loaded", *, artifacts_ok: bool) -> O
 
 
 def _checked_ranges(
-    declared: Sequence[Tuple[Any, Tuple["ColumnRange", ...]]], scale: Any
+    declared: Sequence[Tuple[Any, Tuple["ColumnRange", ...]]],
+    scale: Any,
+    moved: Mapping[str, Mapping[str, Any]],
 ) -> _RangeChecks:
-    """The ranges that are checked, and a sentence for each key column *scale* widened."""
+    """The ranges that are checked, and a sentence for each key column *scale* widened.
+
+    *moved* holds the columns whose bins the run moved though they declare no range, by exposeId.
+    """
     from flux_engine.core.sizing import scale_text
     from flux_engine.stages.scaling import widened_columns
 
@@ -2169,7 +2176,7 @@ def _checked_ranges(
     skipped: List[str] = []
     for emit, ranges in declared:
         # A key column `--scale` widened holds keys past its contract's range by construction.
-        widened = widened_columns(emit, scale)
+        widened = widened_columns(emit, scale, frozenset(moved.get(emit.expose_id, ())))
         held = tuple(item for item in ranges if item.column not in widened)
         skipped.extend(
             f"{emit.expose_id}.{item.column}: not checked at --scale {scale_text(scale)}: "
@@ -2200,7 +2207,9 @@ def _plan_range_checks(
 
     from flux_engine.generator.declared_range import declared_ranges_of
     from flux_engine.seam.resolve import load_bundle, resolve_all_emits
-    from flux_engine.stages.scaling import optional_scale
+    from flux_engine.stages._scaled_bins import foreign_keys_of, left_notes, moved_bins
+    from flux_engine.stages.apply import plan_scale_bins, plan_scale_floors
+    from flux_engine.stages.scaling import kept_rows_of_plan, optional_scale, scale_emits_to_rows
 
     receipt, plan_document = loaded.receipt, loaded.recorded_plan
     scale = optional_scale(plan_document.get("scale")) or Decimal(1)
@@ -2209,9 +2218,10 @@ def _plan_range_checks(
     try:
         bundle = load_bundle(Path(bundle_directory))
         why = _ranges_left_out(bundle, loaded, artifacts_ok=artifacts_ok)
+        emits = resolve_all_emits(bundle, simulation_id=simulation_id)
         declared = [
             (emit, declared_ranges_of(emit.expose, emit.compile()))
-            for emit in resolve_all_emits(bundle, simulation_id=simulation_id)
+            for emit in emits
             if not emit.is_hidden_table
             and isinstance(emitted, Mapping)
             and emit.expose_id in emitted
@@ -2221,7 +2231,18 @@ def _plan_range_checks(
         return _RangeChecks({}, (unread,), refused=error)
     if why is not None:
         return _RangeChecks({}, (f"not checked: {why}",) if any(r for _, r in declared) else ())
-    return _checked_ranges(declared, scale)
+    kept = (
+        kept_rows_of_plan(emits, scale, plan_document.get("emits") or {})
+        if plan_scale_floors(plan_document)
+        else {}
+    )
+    bins = moved_bins(emits, scale_emits_to_rows(emits, scale, kept), scale)
+    notes = left_notes(bins.left, scale, stale=False)
+    if plan_scale_bins(plan_document):
+        return _checked_ranges(declared, scale, bins.moved)._replace(stale=notes)
+    # A run of before bins alone moved with the scale: it is as it was made, and says what it holds.
+    older = left_notes(foreign_keys_of(emits, bins.moved), scale, stale=True)
+    return _checked_ranges(declared, scale, {})._replace(stale=(*older, *notes))
 
 
 def _plan_module_checks(
@@ -3824,6 +3845,8 @@ class _Legs:
     range_problems: List[str]
     #: The declared ranges left unchecked, a sentence each (advice only); empty for most runs.
     ranges_not_checked: Tuple[str, ...]
+    #: The foreign keys ``--scale`` left behind, a note each (advice only).
+    stale_bins: Tuple[str, ...]
     #: The relationships whose contract ``minChildren`` a parent of the output falls short of, a
     #: sentence each (no count); empty for a run whose contract declares none, or whose parents all
     #: have as many children as it asks.
@@ -4037,6 +4060,7 @@ def _run_legs(
         row_problems=row_problems,
         range_problems=range_problems,
         ranges_not_checked=range_checks.not_checked,
+        stale_bins=range_checks.stale,
         min_children_problems=min_children_problems,
         min_children_not_checked=module.min_children_unchecked,
         vector_failures=vector_failures,
@@ -4567,6 +4591,7 @@ def _verdict(
                     document_notes=legs.document_notes,
                     extra_lines=[
                         *_range_lines(range_problems, legs.ranges_not_checked),
+                        *(f"  {note}" for note in legs.stale_bins),
                         *_min_children_lines(
                             legs.min_children_problems, legs.min_children_not_checked
                         ),
