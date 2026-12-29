@@ -180,3 +180,44 @@ python -m flux_agentic_probes.report check probes.json
 `--only CLASS` runs one class. `.github/workflows/agentic-probes.yml` runs all of them on request, and for a
 pull request that changes the probes. It is not a required check and has no schedule. It keeps one file of
 class names, counts and verdicts; no prompt and no answer is printed or uploaded.
+
+## Is the answer found from the contract alone
+
+A third job, run by hand, asks whether a contract says enough: a model gets the contract and a
+question, and nothing else. Its input is a bundle and a small YAML file of statements, each an `id`,
+a `question` and `sql`, one SELECT over the outputs of the contract by their `exposeId`
+(`questions/`). Each statement takes three steps, and stops at the first it fails:
+
+1. **Allowed.** The query passes the engine's check of consumer SQL
+   ([ADR 0028](../../../docs/adr/0028-consumer-queries-run-locked-compile-requirements-and-calibrate.md)), which refuses what
+   it does not list: a second statement, a write, a table that is no output of the contract, a function
+   that reads a file or the network, COPY, ATTACH, INSTALL, LOAD, PRAGMA, SET.
+2. **Right.** The engine makes the data from the bundle, and the query runs in a DuckDB in memory
+   with external access off, its configuration locked, and limits on time, memory and rows. The
+   engine knows three kinds of answer: the rows of an output (the run's receipt), the distinct values
+   of a declared key, and the rows of a join along a required many-to-one reference. Any other query
+   is `not known`, never `right`. A result is also limited in columns and characters.
+3. **Found.** The model, on a loopback address, answers with one query under a JSON Schema, through
+   the package's own client. Its rows must equal the verified query's: compared without order unless
+   the verified query orders them. Whole numbers and decimals must be equal; floating point values may
+   differ by a millionth or a billionth of their size. Each question is asked with several
+   seeds, at temperature 0.7, since at the engine's own temperature 0 the repeats could not differ.
+
+Two controls run with it. The same questions go with the contract emptied of its `description`
+fields, which should find fewer. A statement marked `factLeftOut: true` asks for a fact the contract
+does not say, which should not be found. A control tells nothing, and the report says so, when a
+call got no answer or the model found nothing even with the descriptions. The text a model gets is written from the parsed contract,
+so comments in the file are not part of it.
+
+```bash
+python -m flux_agentic_questions.run --bundle questions/library \
+  --statements questions/library-statements.yml \
+  --endpoint http://127.0.0.1:11434 --model MODEL --out report.json
+```
+
+The report names each statement, the step it reached, how often it was found and whether the
+repeats differ. It is a measurement and has no threshold. What it does not show: `right` says that the query's number is one the engine knows, not that it
+answers the question; a statement that is
+`not known` may have a verified query that is wrong, a query the check refuses counts as not found
+even if a database would run it, and a small world of made-up data says nothing about a model on
+another contract.

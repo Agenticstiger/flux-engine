@@ -1,0 +1,57 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+fluxVersion: "0.5.0"
+kind: Simulation
+id: sim-library-questions
+name: Library Lending
+metadata:
+  owner:
+    team: reading-room
+spec:
+  worldRef: world-library
+  fidelity: deterministic
+  seed: 42
+  timeBounds:
+    start: "2026-01-01T00:00:00Z"
+    end: "2026-07-01T00:00:00Z"
+  personaRefs: [persona-reader]
+  emits:
+    - productRef: library.lending
+      exposeId: member
+      fluidVersion: "0.7.7"
+      provenance: { contractDigest: "sha256:a2c16878d91a25c25cb025b175fcc85b1599c87efc7248128ae039cf82cd43c0" }
+    - productRef: library.lending
+      exposeId: loan
+      fluidVersion: "0.7.7"
+      provenance: { contractDigest: "sha256:a2c16878d91a25c25cb025b175fcc85b1599c87efc7248128ae039cf82cd43c0" }
+extensions:
+  com.agentics.flux/1:
+    emits:
+      member:
+        rows: 300
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            member_id: { range: { min: "1", max: "300" } }
+            category: { levels: { T1: "0.7", T2: "0.3" } }
+          properties:
+            - { property: mean, column: member_id, tolerance: { type: absolute, value: "1000" } }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle
+      loan:
+        rows: 1200
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            loan_id: { range: { min: "1", max: "1200" } }
+            days: { range: { min: "-1", max: "28" } }
+            fine: { range: { min: "0", max: "900" } }
+            desk: { levels: { C1: "0.5", C2: "0.3", C3: "0.2" } }
+          properties:
+            - { property: mean, column: days, tolerance: { type: absolute, value: "30" } }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle

@@ -19,6 +19,7 @@ def test_the_distribution_takes_only_the_source_folders_package() -> None:
     assert find["include"] == ["flux_engine_agentic*"]
     packed = str(document["tool"]["setuptools"].get("package-data", {}))
     assert "flux_agentic_evals" not in packed and "flux_agentic_probes" not in packed
+    assert "flux_agentic_questions" not in packed
 
 
 def test_nothing_adds_the_evals_to_a_source_archive_or_a_dependency_list() -> None:
@@ -41,5 +42,6 @@ def test_the_engine_and_the_package_import_nothing_from_the_evals() -> None:
     for folder in (PACKAGE / "src", root / "flux_engine"):
         for path in folder.rglob("*.py"):
             text = path.read_text(encoding="utf-8")
-            for name in ("flux_agentic_evals", "flux_agentic_probes", "inspect_ai", "garak"):
+            names = ("flux_agentic_evals", "flux_agentic_probes", "flux_agentic_questions")
+            for name in (*names, "inspect_ai", "garak"):
                 assert name not in text, (path, name)
