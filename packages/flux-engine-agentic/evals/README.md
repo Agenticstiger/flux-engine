@@ -203,6 +203,9 @@ a `question` and `sql`, one SELECT over the outputs of the contract by their `ex
    differ by a millionth or a billionth of their size. Each question is asked with several
    seeds, at temperature 0.7, since at the engine's own temperature 0 the repeats could not differ.
 
+The three steps follow an idea from the library that the study
+[Two Missing Facts](https://arxiv.org/abs/2609.22259) by Qing Ye tests. No code was taken.
+
 A model may also write a table by the name its binding gives it, such as `database.table`, when that
 name fits exactly one output, since that is the name a real warehouse knows. The prompt lists the
 names a query may use, and the report counts the answers that needed a binding name apart. The
