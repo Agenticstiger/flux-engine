@@ -394,10 +394,9 @@ def test_the_rules_beside_a_hidden_column_are_counted_alike(seed: int) -> None:
 
     left = {rule: [column for _, column in columns] for rule, columns in found.left_out}
     # A ``derive`` of ``term`` after ``worn_term`` reads no hidden column of its own, and is left
-    # out because that rule's condition reads one. The second count does not say which columns
-    # such a line lists, so they are stated here.
+    # out because that rule's condition reads one.
     after = {"term_after_worn", "term_in_the_north", "term_of_loan"}
     assert set(left) == {rule["id"] for rule in _HIDDEN_RULES} | after
     assert {rule: left[rule] for rule in after} == {rule: ["wear"] for rule in after}
     listed = {rule: list(columns) for (_, rule), columns in not_scored(contract, bundle).items()}
-    assert listed == {rule: columns for rule, columns in left.items() if rule not in after}
+    assert listed == left

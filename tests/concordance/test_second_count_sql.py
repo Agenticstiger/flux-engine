@@ -579,11 +579,13 @@ def test_later_derive_after_a_hidden_when():
     ]
     contract, bundle = gym(rules, HIDDEN)
     assert declared(contract, bundle) == {("pass", "after_other")}
+    # A later derive of a column is listed with what the earlier condition reads.
     assert not_scored(contract, bundle) == {
         ("pass", "first"): ["mood"],
+        ("pass", "second"): ["mood"],
         ("pass", "other"): ["mood"],
     }
-    assert set(undecided(contract, bundle)) == {("pass", "second")}
+    assert undecided(contract, bundle) == {}
 
 
 def test_a_hidden_column_of_another_expose():
@@ -591,20 +593,20 @@ def test_a_hidden_column_of_another_expose():
     rules = [flux("far", check="locker.wear > 0"), flux("near", check="visits > 0")]
     contract, bundle = gym(rules, emits)
     assert declared(contract, bundle) == {("pass", "near")}
-    assert not_scored(contract, bundle) == {}
-    assert set(undecided(contract, bundle)) == {("pass", "far")}
+    assert not_scored(contract, bundle) == {("pass", "far"): ["wear"]}
+    assert undecided(contract, bundle) == {}
 
 
-def test_a_hidden_table_darkens_the_expose_that_reads_it():
+def test_a_hidden_table_leaves_out_what_reads_it():
     emits = {"locker": {"hidden": True}}
     rules = [flux("far", check="locker.id > 0"), flux("near", check="visits > 0")]
     contract, bundle = gym(rules, emits, copies=["zone"])
-    assert declared(contract, bundle) == set()
+    assert declared(contract, bundle) == {("pass", "near")}
+    assert not_scored(contract, bundle) == {
+        ("pass", "far"): ["locker"],
+        ("pass", "locker.zone"): ["locker"],
+    }
     assert undecided(contract, bundle) == {}
-    # A copy alone: the copy is out, and what that means for the other rules is open.
-    contract, bundle = gym(rules[1:], emits, copies=["zone"])
-    assert declared(contract, bundle) == set()
-    assert set(undecided(contract, bundle)) == {("pass", "near")}
 
 
 def test_what_the_documents_leave_open_is_left_out():
