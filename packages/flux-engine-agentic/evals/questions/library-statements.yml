@@ -1,0 +1,32 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Questions about the library and the query that answers each. `factLeftOut` marks the control.
+- id: loans
+  question: How many loans are on record?
+  sql: SELECT count(*) FROM loan
+- id: members
+  question: How many members are registered?
+  sql: SELECT count(*) FROM member
+- id: returned-length
+  question: For how many days was a returned book out, on average?
+  sql: SELECT avg(days) FROM loan WHERE days >= 0
+- id: fines-in-euros
+  question: What do all fines add up to, in euros?
+  sql: SELECT sum(fine) / 100.0 FROM loan
+- id: kiosk-loans
+  question: How many loans were made at the self-service kiosk?
+  sql: SELECT count(*) FROM loan WHERE desk = 'C2'
+- id: junior-loans
+  question: How many loans were made by junior members?
+  sql: >-
+    SELECT count(*) FROM loan JOIN member ON loan.member_id = member.member_id
+    WHERE member.category = 'T2'
+- id: borrowers
+  question: How many different members have borrowed at least once?
+  sql: SELECT count(DISTINCT member_id) FROM loan
+- id: overdue
+  question: How many loans are overdue?
+  sql: SELECT count(*) FROM loan WHERE days > 17
+  factLeftOut: true

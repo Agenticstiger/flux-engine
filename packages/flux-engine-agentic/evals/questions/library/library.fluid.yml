@@ -1,0 +1,76 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# A small lending library for the question eval. Its descriptions hold the facts a reader must
+# know to answer correctly. One fact is left out on purpose: how long a loan may run before it is
+# overdue.
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: library.lending
+name: Library Lending
+metadata:
+  owner:
+    team: reading-room
+exposes:
+  - exposeId: member
+    kind: table
+    description: One row is one registered member.
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: member, region: eu-west-1 }
+    contract:
+      schema:
+        - name: member_id
+          type: INT
+          required: true
+          description: The member's number.
+        - name: category
+          type: STRING
+          required: true
+          description: "The member's category: T1 is an adult, T2 is a junior."
+    semantics:
+      entities:
+        - { name: member, type: primary, expr: member_id }
+  - exposeId: loan
+    kind: table
+    description: One row is one loan of one book. A member has one row for each loan.
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: loan, region: eu-west-1 }
+    contract:
+      schema:
+        - name: loan_id
+          type: INT
+          required: true
+          description: The loan's number.
+        - name: member_id
+          type: INT
+          required: true
+          description: The member who borrowed.
+        - name: days
+          type: INT
+          required: true
+          description: >-
+            Whole days a returned book was out. -1 means the book is not returned yet, so it has
+            no length and must be left out of averages and of counts of returned loans.
+        - name: fine
+          type: INT
+          required: true
+          description: The fine charged for the loan, in euro cents.
+        - name: desk
+          type: STRING
+          required: true
+          description: "Where the loan was made: C1 the front desk, C2 the self-service kiosk, C3 the web."
+    semantics:
+      entities:
+        - { name: loan, type: primary, expr: loan_id }
+      relationships:
+        - name: member
+          to: member
+          fromColumns: [member_id]
+          toColumns: [member_id]
+          cardinality: many_to_one
+          joinType: inner
