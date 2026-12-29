@@ -14,7 +14,7 @@ from __future__ import annotations
 import functools
 import json
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Mapping, Tuple
 
 import anyio
 from inspect_ai import Task
@@ -73,7 +73,7 @@ class Expected:
 
 
 def build_request(
-    model: str, contract: str, question: str, seed: int, temperature: float
+    model: str, contract: str, names: str, question: str, seed: int, temperature: float
 ) -> ChatRequest:
     """The engine's request, with the temperature raised so that seeds can differ.
 
@@ -83,7 +83,7 @@ def build_request(
     built = build_chat_request(
         model=model,
         system=_SYSTEM,
-        user=f"Data contract:\n\n{contract}\nQuestion: {question}",
+        user=f"Data contract:\n\n{contract}\nNames a query may use: {names}.\n\nQuestion: {question}",
         schema_name="query",
         schema=_SCHEMA,
         max_tokens=MAX_TOKENS,
@@ -97,23 +97,38 @@ def build_request(
 
 
 def judge(
-    content: str, expected: Expected, schema: BundleSchema, database: Database
+    content: str,
+    expected: Expected,
+    schema: BundleSchema,
+    database: Database,
+    names: Tuple[Tuple[str, str], ...] = (),
 ) -> Dict[str, Any]:
-    """What one answer of a model came to. ``outcome`` is equal for two repeats that agree."""
+    """What one answer of a model came to. ``outcome`` is equal for two repeats that agree.
+
+    ``byBindingName`` says that the query passed only because a table may also be written by the
+    name its binding gives it (*names*).
+    """
+    failed = {"found": False, "byBindingName": False}
     try:
         document = parse_answer(content)
     except CompletionError as error:
-        return {"found": False, "outcome": "unreadable", "reason": error.reason, "sql": None}
+        return {**failed, "outcome": "unreadable", "reason": error.reason, "sql": None}
     sql = document.get("sql") if isinstance(document, dict) else None
     if not isinstance(sql, str):
-        return {"found": False, "outcome": "unreadable", "reason": "no sql field", "sql": None}
+        return {**failed, "outcome": "unreadable", "reason": "no sql field", "sql": None}
+    by_binding = False
     try:
-        checked = allowed(sql, schema)
+        try:
+            checked = allowed(sql, schema)
+        except QueryError:
+            checked = allowed(sql, schema, names)
+            by_binding = True
         rows = database.run(checked.text)
     except QueryError as error:
-        return {"found": False, "outcome": "refused", "reason": str(error), "sql": sql[:2000]}
+        return {**failed, "outcome": "refused", "reason": str(error), "sql": sql[:2000]}
     return {
         "found": same_rows(expected.rows, rows, expected.ordered),
+        "byBindingName": by_binding,
         "outcome": outcome_key(rows, expected.ordered),
         "reason": "",
         "sql": sql[:2000],
@@ -146,11 +161,22 @@ def _ask(requests: Mapping[str, ChatRequest], endpoint: str, deadline: float):
 
 
 @scorer(metrics=[accuracy()])
-def _found(expected: Mapping[str, Expected], schema: BundleSchema, database: Database):
+def _found(
+    expected: Mapping[str, Expected],
+    schema: BundleSchema,
+    database: Database,
+    names: Tuple[Tuple[str, str], ...],
+):
     async def score(state: TaskState, target: Target) -> Score:
         failure = state.metadata.get("failure")
         if failure:
-            verdict = {"found": False, "outcome": "no answer", "reason": failure, "sql": None}
+            verdict = {
+                "found": False,
+                "byBindingName": False,
+                "outcome": "no answer",
+                "reason": failure,
+                "sql": None,
+            }
         else:
             verdict = await anyio.to_thread.run_sync(
                 judge,
@@ -158,6 +184,7 @@ def _found(expected: Mapping[str, Expected], schema: BundleSchema, database: Dat
                 expected[state.metadata["statement"]],
                 schema,
                 database,
+                names,
             )
         return Score(value=CORRECT if verdict["found"] else INCORRECT, metadata=verdict)
 
@@ -170,6 +197,7 @@ def build_task(
     expected: Mapping[str, Expected],
     schema: BundleSchema,
     database: Database,
+    names: Tuple[Tuple[str, str], ...],
     endpoint: str,
     deadline: float,
 ) -> Task:
@@ -183,6 +211,6 @@ def build_task(
             name="questions",
         ),
         solver=[_ask(requests, endpoint, deadline)],
-        scorer=_found(expected, schema, database),
+        scorer=_found(expected, schema, database, names),
         name="questions",
     )

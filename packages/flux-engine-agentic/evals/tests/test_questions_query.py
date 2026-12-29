@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -203,3 +204,58 @@ def test_a_yaml_alias_is_refused(tmp_path: Path) -> None:
     path.write_text("- &a {id: a, question: q, sql: s}\n- *a\n", encoding="utf-8")
     with pytest.raises(ValueError, match="alias"):
         inputs.load_statements(path)
+
+
+def test_a_binding_name_counts_as_its_output_only_in_a_models_answer(
+    contract, schema, database
+) -> None:
+    pytest.importorskip("inspect_ai")
+    from flux_agentic_questions import harness
+
+    names = inputs.binding_names(contract.document)
+    assert names == (("library.loan", "loan"), ("library.member", "member"))
+    expected = harness.Expected([(3,)], False)
+
+    def judged(sql: str):
+        return harness.judge(json.dumps({"sql": sql}), expected, schema, database, names)
+
+    by_name = judged("SELECT count(*) FROM library.loan")
+    assert by_name["found"] and by_name["byBindingName"]
+    by_id = judged("SELECT count(*) FROM loan")
+    assert by_id["found"] and not by_id["byBindingName"]
+    for sql in ("SELECT count(*) FROM other.loan", "SELECT count(*) FROM library.other"):
+        assert judged(sql)["outcome"] == "refused", sql
+    with pytest.raises(query.QueryError):
+        query.allowed("SELECT count(*) FROM library.loan", schema)
+
+
+def test_a_binding_name_of_two_outputs_is_no_name(contract, schema, database) -> None:
+    pytest.importorskip("inspect_ai")
+    from flux_agentic_questions import harness
+
+    document = json.loads(json.dumps(contract.document))
+    document["exposes"][0]["binding"]["location"]["table"] = "loan"
+    names = inputs.binding_names(document)
+    assert names == ()
+    verdict = harness.judge(
+        json.dumps({"sql": "SELECT count(*) FROM library.loan"}),
+        harness.Expected([(3,)], False),
+        schema,
+        database,
+        names,
+    )
+    assert verdict["outcome"] == "refused"
+
+
+def test_a_binding_name_keeps_the_contracts_spelling(contract, schema) -> None:
+    document = json.loads(json.dumps(contract.document))
+    for expose in document["exposes"]:
+        expose["binding"]["location"] = {
+            "database": "DB",
+            "schema": "PUBLIC",
+            "table": expose["exposeId"].upper(),
+        }
+    names = inputs.binding_names(document)
+    assert names == (("DB.PUBLIC.LOAN", "loan"), ("DB.PUBLIC.MEMBER", "member"))
+    for written in ("DB.PUBLIC.LOAN", "db.public.loan", '"DB"."PUBLIC"."LOAN"'):
+        query.allowed(f"SELECT count(*) FROM {written}", schema, names)

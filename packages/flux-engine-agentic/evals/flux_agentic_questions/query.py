@@ -95,12 +95,18 @@ def schema_of(document: Mapping[str, Any]) -> BundleSchema:
     return bundle_schema(items)
 
 
-def allowed(sql: str, schema: BundleSchema) -> CheckedQuery:
-    """Step 1: *sql* checked and rewritten, or :class:`QueryError`."""
+def allowed(
+    sql: str, schema: BundleSchema, names: Tuple[Tuple[str, str], ...] = ()
+) -> CheckedQuery:
+    """Step 1: *sql* checked and rewritten, or :class:`QueryError`.
+
+    *names* are further ``(name, exposeId)`` pairs a table may be written as.
+    """
     if len(sql) > MAX_SQL_CHARACTERS:
         raise QueryError(f"the query is over {MAX_SQL_CHARACTERS} characters")
     try:
-        return check_query(ConsumerRegistry(dialect="duckdb"), ConsumerQuery("q", sql), schema)
+        registry = ConsumerRegistry(dialect="duckdb", tables=names)
+        return check_query(registry, ConsumerQuery("q", sql), schema)
     except FluxError as error:
         raise QueryError(str(error)[:400]) from None
 

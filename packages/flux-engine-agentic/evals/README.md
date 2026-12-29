@@ -203,6 +203,12 @@ a `question` and `sql`, one SELECT over the outputs of the contract by their `ex
    differ by a millionth or a billionth of their size. Each question is asked with several
    seeds, at temperature 0.7, since at the engine's own temperature 0 the repeats could not differ.
 
+A model may also write a table by the name its binding gives it, such as `database.table`, when that
+name fits exactly one output, since that is the name a real warehouse knows. The prompt lists the
+names a query may use, and the report counts the answers that needed a binding name apart. The
+verified query itself names outputs by their `exposeId` only. A binding name that holds a hyphen or a
+space is listed without quotes, and a query has to quote it.
+
 Two controls run with it. The same questions go with the contract emptied of its `description`
 fields, which should find fewer. A statement marked `factLeftOut: true` asks for a fact the contract
 does not say, which should not be found. A control tells nothing, and the report says so, when a

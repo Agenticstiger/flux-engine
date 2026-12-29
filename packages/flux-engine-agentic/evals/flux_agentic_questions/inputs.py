@@ -23,6 +23,7 @@ from flux_engine.seam.coverage import printable
 __all__ = [
     "Contract",
     "Statement",
+    "binding_names",
     "contract_text",
     "load_contract",
     "load_statements",
@@ -90,6 +91,27 @@ def load_statements(path: Path) -> Tuple[Statement, ...]:
     if len({item.id for item in found}) != len(found):
         raise ValueError("an id is used twice")
     return tuple(found)
+
+
+#: The parts of a binding's location that make a name, outermost first.
+_NAME_PARTS = ("catalog", "project", "database", "dataset", "schema", "table")
+
+
+def binding_names(document: Dict[str, Any]) -> Tuple[Tuple[str, str], ...]:
+    """``(name, exposeId)`` for each output whose binding names a table no other output names.
+
+    The name is what a query against the real platform would write, such as ``database.table``. It
+    needs a table and at least one part above it. A name two outputs share stands for neither.
+    """
+    found: Dict[str, List[Tuple[str, str]]] = {}
+    for expose in document["exposes"]:
+        location = (expose.get("binding") or {}).get("location") or {}
+        parts = [location[key] for key in _NAME_PARTS if isinstance(location.get(key), str)]
+        plain = all(part and "." not in part for part in parts)
+        if isinstance(location.get("table"), str) and len(parts) > 1 and plain:
+            name = ".".join(parts)
+            found.setdefault(name.lower(), []).append((name, expose["exposeId"]))
+    return tuple(sorted(outputs[0] for outputs in found.values() if len(outputs) == 1))
 
 
 def without_descriptions(node: Any) -> Any:
