@@ -21,7 +21,8 @@ on:
     # pull requests want the runners.
     - cron: "17 0 * * *"
   workflow_dispatch:
-  # A change to the comparison itself runs its own tests, and compares nothing.
+  # A change to the comparison itself runs its own tests and passes the inputs of one test file
+  # through the steps around the upload. It compares nothing.
   pull_request:
     paths:
       - "e2e/last-release/**"
@@ -71,16 +72,25 @@ jobs:
         working-directory: e2e/last-release
         run: .venv/bin/python -m pytest
 
+      # On a pull request, the inputs of one test file, the one with the unusual file names.
       - name: Save the inputs
-        if: github.event_name != 'pull_request'
         working-directory: e2e/last-release
-        run: .venv/bin/python -m flux_last_release save --workers 4 --work-root "${RUNNER_TEMP}/inputs"
+        run: |
+          only=()
+          if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+            only=(--only tests/author/test_init_from_profile.py)
+          fi
+          .venv/bin/python -m flux_last_release save --workers 4 --work-root "${RUNNER_TEMP}/inputs" "${only[@]}"
+
+      # upload-artifact refuses a file name with a line break, which the init tests use, and leaves
+      # out names that begin with a dot. Inside one tar file it sees neither.
+      - name: Pack the inputs
+        run: tar -C "${RUNNER_TEMP}/inputs" -cf "${RUNNER_TEMP}/cases.tar" cases
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request'
         with:
           name: last-release-inputs
-          path: ${{ runner.temp }}/inputs/cases
+          path: ${{ runner.temp }}/cases.tar
           if-no-files-found: error
           overwrite: true
 
@@ -120,7 +130,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: last-release-inputs
-          path: ${{ runner.temp }}/cases
+          path: ${{ runner.temp }}/packed
+
+      - name: Unpack the inputs
+        run: tar -C "${RUNNER_TEMP}" -xf "${RUNNER_TEMP}/packed/cases.tar"
 
       - name: Compare
         working-directory: e2e/last-release
