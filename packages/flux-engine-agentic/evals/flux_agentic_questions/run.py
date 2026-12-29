@@ -79,6 +79,14 @@ def _verify(
     return rows, expected
 
 
+def _listed(schema: Any, names: Sequence[tuple]) -> str:
+    """The names a query may use, as the prompt lists them."""
+    return "; ".join(
+        " or ".join([e.expose_id, *(name for name, expose in names if expose == e.expose_id)])
+        for e in schema.exposes
+    )
+
+
 def _summary(answers: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     return {
         "found": sum(1 for answer in answers if answer["found"]),
@@ -86,6 +94,10 @@ def _summary(answers: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         "failedCalls": sum(1 for answer in answers if answer["outcome"] == "no answer"),
         "unreadable": sum(1 for answer in answers if answer["outcome"] == "unreadable"),
         "refused": sum(1 for answer in answers if answer["outcome"] == "refused"),
+        "byBindingName": sum(1 for answer in answers if answer["byBindingName"]),
+        "foundByBindingName": sum(
+            1 for answer in answers if answer["byBindingName"] and answer["found"]
+        ),
         "repeatsDiffer": len({answer["outcome"] for answer in answers}) > 1,
         "answers": list(answers),
     }
@@ -147,6 +159,7 @@ def evaluate(
     contract = inputs.load_contract(bundle)
     statements = inputs.load_statements(statements_path)
     schema = query.schema_of(contract.document)
+    names = inputs.binding_names(contract.document)
     texts = {
         "contract": inputs.contract_text(contract.document),
         "bare": inputs.contract_text(inputs.without_descriptions(contract.document)),
@@ -165,11 +178,16 @@ def evaluate(
                     key = f"{variant}/{item.id}/{seed}"
                     samples[key] = {"statement": item.id, "variant": variant, "seed": seed}
                     requests[key] = harness.build_request(
-                        model, texts[variant], item.question, seed, temperature
+                        model,
+                        texts[variant],
+                        _listed(schema, names),
+                        item.question,
+                        seed,
+                        temperature,
                     )
         if samples:
             task = harness.build_task(
-                samples, requests, expected, schema, database, endpoint, deadline
+                samples, requests, expected, schema, database, names, endpoint, deadline
             )
             log = run_eval(
                 task,
@@ -236,6 +254,13 @@ def render(report: Mapping[str, Any]) -> str:
                 lines.append(
                     f"    answers: {counts['refused']} refused, {counts['unreadable']} unreadable"
                 )
+        if "contract" in row:
+            by_name, found_by_name = (
+                row["contract"][key] + row["bare"][key]
+                for key in ("byBindingName", "foundByBindingName")
+            )
+            if by_name:
+                lines.append(f"    {by_name} by binding name ({found_by_name} found)")
         if row["reason"]:
             lines.append(f"    {printable(row['reason'])}")
     controls = report["controls"]

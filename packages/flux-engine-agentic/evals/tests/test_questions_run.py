@@ -39,6 +39,8 @@ class _Handler(BaseHTTPRequestHandler):
         sql = statement.sql
         if statement.fact_left_out or "description" not in user:
             sql = "SELECT count(*) FROM loan WHERE days > 25"
+        elif statement.id == "borrowers":
+            sql = sql.replace("FROM loan", "FROM library.loan")
         if statement.id == "members" and body["seed"] == 2:
             sql = "SELECT * FROM read_csv('/etc/hosts')"
         reply = json.dumps(
@@ -116,3 +118,15 @@ def test_a_server_that_does_not_answer_leaves_both_controls_saying_nothing() -> 
     assert report["controls"]["bareContract"]["behaves"] is None
     assert report["controls"]["factLeftOut"]["behaves"] is None
     assert "got no answer" in run.render(report)
+
+
+def test_the_prompt_lists_the_names_and_the_report_counts_binding_names_apart(endpoint) -> None:
+    del _Handler.bodies[:]
+    report = run.evaluate(LIBRARY, STATEMENTS, endpoint, "stand-in", repeats=1)
+    listed = "Names a query may use: loan or library.loan; member or library.member."
+    assert all(listed in body["messages"][1]["content"] for body in _Handler.bodies)
+    rows = {row["id"]: row for row in report["statements"]}
+    assert rows["borrowers"]["contract"]["byBindingName"] == 1
+    assert rows["borrowers"]["contract"]["foundByBindingName"] == 1
+    assert rows["loans"]["contract"]["byBindingName"] == 0
+    assert "1 by binding name (1 found)" in run.render(report)
