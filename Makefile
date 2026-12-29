@@ -23,7 +23,7 @@
 #                             register-lint, guardrail, skills-check, reuse, describe,
 #                             gate-conform
 #   Test (os, py, suite, shard)
-#                             test-fast-shard (four shards per cell) or
+#                             test-fast-shard (six shards per cell) or
 #                             test-fast-cov-shard (the coverage cell, whose
 #                             shard count is COVERAGE_SHARDS) on every shard; typecheck, test-vectors, test-digests,
 #                             test-slow, describe and gate-conform on shard 1
@@ -122,7 +122,7 @@ COVERAGE := --cov=flux_engine --cov=flux_stats --cov-report=term-missing --cov-f
 # fast-durations` rewrites the committed file. CI restores a fresher one that a
 # push to main saved, and puts it at DURATIONS_FILE for the shards and the
 # partition guard alike, so they split with the same numbers.
-SHARDS ?= 4
+SHARDS ?= 6
 COVERAGE_SHARDS ?= 6
 SHARD ?= 1
 SPLIT_ALGORITHM ?= least_duration
@@ -424,7 +424,7 @@ test-published-spec:
 fast-partition:
 	@mkdir -p $(CI_SCRATCH)
 	$(BIN)pytest -m "not slow" --collect-only -p no:cacheprovider > $(CI_SCRATCH)/fast-all.txt
-	for w in $(SHARDS) $(COVERAGE_SHARDS); do for n in $$(seq 1 $$w); do $(BIN)pytest -m "not slow" --splits $$w --group $$n --splitting-algorithm $(SPLIT_ALGORITHM) --durations-path $(DURATIONS_FILE) --collect-only -p no:cacheprovider > $(CI_SCRATCH)/fast-group-$$w-$$n.txt || exit 1; done; done
+	for w in $(sort $(SHARDS) $(COVERAGE_SHARDS)); do for n in $$(seq 1 $$w); do $(BIN)pytest -m "not slow" --splits $$w --group $$n --splitting-algorithm $(SPLIT_ALGORITHM) --durations-path $(DURATIONS_FILE) --collect-only -p no:cacheprovider > $(CI_SCRATCH)/fast-group-$$w-$$n.txt || exit 1; done; done
 	$(BIN)python scripts/check_split_partition.py $(CI_SCRATCH) fast-all fast-group $(SHARDS) $(COVERAGE_SHARDS)
 
 # Mirrors the `The memo-check shards partition the generation suites` step on the
