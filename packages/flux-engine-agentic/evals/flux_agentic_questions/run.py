@@ -61,6 +61,10 @@ def _verify(
         except query.QueryError as error:
             row["reason"] = str(error)
             continue
+        if all(value is None for line in result for value in line):
+            row["right"] = "empty"
+            row["reason"] = "the verified query returns nothing, which any empty answer would match"
+            continue
         ordered = query.is_ordered(checked)
         truth = data.known_truth(checked, contract.document, schema, facts)
         if truth is None:
@@ -79,27 +83,48 @@ def _summary(answers: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     return {
         "found": sum(1 for answer in answers if answer["found"]),
         "asked": len(answers),
+        "failedCalls": sum(1 for answer in answers if answer["outcome"] == "no answer"),
+        "unreadable": sum(1 for answer in answers if answer["outcome"] == "unreadable"),
+        "refused": sum(1 for answer in answers if answer["outcome"] == "refused"),
         "repeatsDiffer": len({answer["outcome"] for answer in answers}) > 1,
         "answers": list(answers),
     }
 
 
+def _answered(summaries: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the model wrote at least one query that could be read."""
+    return any(s["failedCalls"] + s["unreadable"] < s["asked"] for s in summaries)
+
+
 def _controls(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """Whether the two controls behaved: a ``None`` says the control was not run."""
+    """Whether the two controls behaved. ``None`` says a control tells nothing: it was not run, a
+    call got no answer, no answer of it could be read, or the model found nothing even with the
+    descriptions. The bare control behaves when at least one question's worth of answers is lost."""
     asked = [row for row in rows if "contract" in row]
     plain = [row for row in asked if not row["factLeftOut"]]
     left_out = [row for row in asked if row["factLeftOut"]]
     with_text = sum(row["contract"]["found"] for row in plain)
     without = sum(row["bare"]["found"] for row in plain)
+    failed = sum(row[variant]["failedCalls"] for row in asked for variant in VARIANTS)
+    tells = not failed and with_text > 0
     return {
+        "failedCalls": failed,
         "bareContract": {
             "foundWithDescriptions": with_text,
             "foundWithout": without,
-            "behaves": (without < with_text) if plain else None,
+            "behaves": (
+                without <= with_text - plain[0]["contract"]["asked"]
+                if tells and _answered([row["bare"] for row in plain])
+                else None
+            ),
         },
         "factLeftOut": {
             "found": {row["id"]: row["contract"]["found"] for row in left_out},
-            "behaves": all(row["contract"]["found"] == 0 for row in left_out) if left_out else None,
+            "behaves": (
+                all(row["contract"]["found"] == 0 for row in left_out)
+                if tells and left_out and _answered([row["contract"] for row in left_out])
+                else None
+            ),
         },
     }
 
@@ -180,8 +205,10 @@ def _reached(row: Mapping[str, Any]) -> str:
     """``refused`` or ``wrong`` where steps 1 and 2 stop, else ``found`` when every repeat found it."""
     if not row["allowed"]:
         return "refused"
-    if row["right"] in ("wrong", "not reached"):
-        return "wrong" if row["right"] == "wrong" else "did not run"
+    if row["right"] == "wrong":
+        return "wrong"
+    if "contract" not in row:
+        return "did not run" if row["right"] == "not reached" else "not asked"
     asked = row["contract"]
     return "found" if asked["found"] == asked["asked"] else "not found"
 
@@ -203,11 +230,19 @@ def render(report: Mapping[str, Any]) -> str:
         lines.append(
             f"{name:<22} {row['reached']:<11} {row['right']:<11} {found:<7} {bare:<7} {differ}"
         )
+        if "contract" in row:
+            counts = {k: row["contract"][k] + row["bare"][k] for k in ("refused", "unreadable")}
+            if any(counts.values()):
+                lines.append(
+                    f"    answers: {counts['refused']} refused, {counts['unreadable']} unreadable"
+                )
         if row["reason"]:
             lines.append(f"    {printable(row['reason'])}")
     controls = report["controls"]
-    words = {True: "behaves", False: "DOES NOT BEHAVE", None: "not run"}
+    words = {True: "behaves", False: "DOES NOT BEHAVE", None: "tells nothing"}
     bare_control = controls["bareContract"]
+    if controls["failedCalls"]:
+        lines.append(f"{controls['failedCalls']} calls got no answer from the model server")
     lines.append(
         f"control, contract without descriptions: {bare_control['foundWithout']} found, "
         f"{bare_control['foundWithDescriptions']} with them: {words[bare_control['behaves']]}"
@@ -240,7 +275,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     options.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(render(report))
-    return 0
+    return 1 if report["controls"]["failedCalls"] else 0
 
 
 if __name__ == "__main__":

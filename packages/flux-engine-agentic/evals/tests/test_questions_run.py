@@ -108,3 +108,11 @@ def test_the_report_names_each_statement_its_step_and_both_controls(endpoint, tm
 def test_only_a_loopback_address_is_called() -> None:
     with pytest.raises(Exception, match="FLX-4106"):
         run.evaluate(LIBRARY, STATEMENTS, "http://example.org:80", "stand-in")
+
+
+def test_a_server_that_does_not_answer_leaves_both_controls_saying_nothing() -> None:
+    report = run.evaluate(LIBRARY, STATEMENTS, "http://127.0.0.1:1", "m", repeats=1)
+    assert report["controls"]["failedCalls"] > 0
+    assert report["controls"]["bareContract"]["behaves"] is None
+    assert report["controls"]["factLeftOut"]["behaves"] is None
+    assert "got no answer" in run.render(report)

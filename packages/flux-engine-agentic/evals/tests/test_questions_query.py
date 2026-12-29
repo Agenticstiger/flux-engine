@@ -156,3 +156,50 @@ def test_a_statements_file_of_another_shape_is_refused(text: str, tmp_path: Path
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError):
         inputs.load_statements(path)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT count(*) FROM loan CROSS JOIN member ON loan.member_id = member.member_id",
+        "SELECT INTERVAL 2000000000 DAY FROM loan",
+    ],
+)
+def test_a_query_the_check_takes_and_the_database_does_not_ends_in_a_query_error(
+    sql: str, schema, database
+) -> None:
+    with pytest.raises(query.QueryError):
+        database.run(query.allowed(sql, schema).text)
+
+
+def test_whole_numbers_are_exact_and_close_floats_match_in_any_order() -> None:
+    assert not query.same_rows([(2000000,)], [(2000001,)], ordered=False)
+    assert query.outcome_key([(10000000,)], False) != query.outcome_key([(10000049,)], False)
+    assert query.same_rows(
+        [(1.0000000001, 5), (1.0, 7)], [(1.0, 5), (1.0000000001, 7)], ordered=False
+    )
+
+
+def test_a_contract_whose_keys_the_engine_does_not_read_has_none(contract) -> None:
+    old = {**contract.document, "fluidVersion": "0.7.4"}
+    assert all(not expose.unique for expose in query.schema_of(old).exposes)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT replace('" + "a" * 1000 + "', 'a', '" + "a" * 1000 + "') FROM loan, loan, loan",
+        "SELECT " + ", ".join(["days"] * 40) + " FROM loan",
+    ],
+)
+def test_a_result_that_is_too_large_is_refused(sql: str, schema, database, monkeypatch) -> None:
+    monkeypatch.setattr(query, "MAX_RESULT_CHARACTERS", 1_500_000)
+    with pytest.raises(query.QueryError):
+        database.run(sql.replace("loan, loan, loan", "loan"))
+
+
+def test_a_yaml_alias_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "s.yml"
+    path.write_text("- &a {id: a, question: q, sql: s}\n- *a\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="alias"):
+        inputs.load_statements(path)

@@ -18,6 +18,8 @@ from typing import Any, Dict, List, Tuple
 
 import yaml
 
+from flux_engine.seam.coverage import printable
+
 __all__ = [
     "Contract",
     "Statement",
@@ -48,8 +50,12 @@ class Contract:
 
 def _read_yaml(path: Path) -> Any:
     if path.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError(f"{path.name} is over {MAX_FILE_BYTES} bytes")
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+        raise ValueError(f"{printable(path.name)} is over {MAX_FILE_BYTES} bytes")
+    text = path.read_text(encoding="utf-8")
+    # A few lines of aliases can stand for gigabytes of text once the document is written again.
+    if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, yaml.SafeLoader)):
+        raise ValueError(f"{printable(path.name)} uses a YAML alias, which is not read here")
+    return yaml.safe_load(text)
 
 
 def load_contract(bundle: Path) -> Contract:
@@ -59,7 +65,7 @@ def load_contract(bundle: Path) -> Contract:
         raise ValueError(f"a bundle holds one contract here, found {len(found)}")
     document = _read_yaml(found[0])
     if not isinstance(document, dict) or not isinstance(document.get("exposes"), list):
-        raise ValueError(f"{found[0].name} is not a contract with exposes")
+        raise ValueError(f"{printable(found[0].name)} is not a contract with exposes")
     return Contract(found[0], document)
 
 
